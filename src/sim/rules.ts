@@ -228,21 +228,34 @@ export function findWay(b: Board, from: number, to: [number, number], up: number
       }
   };
   expand(from, open, 0, -1, heading);
-  while (heap.size && tries++ < 60000) {
+  const trace = (g: number) => {
+    const list: number[] = [];
+    for (let k = g; k !== -1; k = prev.get(k)!) {
+      const dir = goingDir(k), m = goingNode(k), p = prev.get(k)!, was = p === -1 ? from : goingNode(p);
+      list.unshift(was, dir, nz(m) - nz(was), wire ? 1 : 0);
+    }
+    return list;
+  };
+  // Where the line ends on other track, a train should be able to carry on along it. Meeting it square on is a last resort.
+  let square: number[] | undefined, most = 60000;
+  while (heap.size && tries++ < most) {
     const g = heap.pop()!;
     if (closed.has(g)) continue;
     closed.add(g);
     const n = goingNode(g), d = goingDir(g);
     if (nx(n) === tx && ny(n) === ty && nz(n) === goal) {
-      const list: number[] = [];
-      for (let k = g; k !== -1; k = prev.get(k)!) {
-        const dir = goingDir(k), m = goingNode(k), p = prev.get(k)!;
-        const was = p === -1 ? from : goingNode(p);
-        list.unshift(was, dir, nz(m) - nz(was), wire ? 1 : 0);
-      }
-      return list;
+      if (meets(b, n, d)) return trace(g);
+      if (!square) { square = trace(g); most = tries + 5000; }
+      continue;
     }
     expand(n, [d, (d + 1) & 7, (d - 1) & 7], cost.get(g)!, g, d);
   }
+  return square;
+}
+/** Whether a train arriving somewhere, going that way, could carry on along the track that's there. */
+export function meets(b: Board, n: number, d: number) {
+  const l = b.track.adj.get(n);
+  // The track it arrives by may be there already.
+  return !l?.some(Boolean) || l.some((e, i) => e && i !== back(d) && turn(i, d) <= 1) || !l.some((e, i) => e && i !== back(d));
 }
 export { hash };

@@ -12,3 +12,7 @@ button:disabled { cursor: default; }
 [hidden] { display: none !important; }
 #stage { position: fixed; inset: 0; background: radial-gradient(#0000 40%, #0009), url(/textures/wood.jpg) center / cover #a39384; background-blend-mode: normal, multiply; }
 #board { width: 100%; height: 100%; display: block; touch-action: none; }
+h1, h2, h3 { margin: 0; font-family: var(--title); font-weight: 400; line-height: 1.05; }
+h2 { font-size: 22px; }
+h3 { font: 900 12px/1.2 Nunito, sans-serif; letter-spacing: .02em; color: var(--soft); margin: 8px 0 4px; }
+input, select, textarea { user-select: text; -webkit-user-select: text; }

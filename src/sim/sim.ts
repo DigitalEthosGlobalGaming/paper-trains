@@ -4,7 +4,7 @@
  * player's orders are heard: it never changes how fast trains run or what they earn.
  */
 import {
-  BRAKE, BUILDINGS, COSTS, ENGINES, FUEL_STOP, GOODS, LOAD, LOCKS, MAX_WAGONS, MILESTONES, PAY, SHEET, START_MONEY, SUBSTATION, THINK, TOWN,
+  BRAKE, BUILDINGS, COSTS, ENGINES, FUEL_STOP, GOODS, LIVERIES, LOAD, LOCKS, MAX_WAGONS, MILESTONES, PAY, SHEET, START_MONEY, SUBSTATION, THINK, TOWN,
   TRACK, WAGONS, YARD, goodsFor, type BuildingId, type EngineId, type GoodId, type SignalKind, type StopKind, type WagonId,
 } from './data.ts';
 import { back, cell, cellOf, dist, going, goingNode, hash, Heap, len, node, nx, ny, nz, step } from './grid.ts';
@@ -377,8 +377,8 @@ export class Sim {
   // ---- Players
 
   join(name: string, livery?: number): Player {
-    const taken = new Set([...this.players.values()].map(p => p.livery));
-    const p: Player = { id: this.id(), name, livery: livery ?? [0, 1, 2, 3].find(l => !taken.has(l)) ?? 0, money: START_MONEY, online: true, has: [], done: [], got: {}, income: [0], moved: [0], guided: 0 };
+    const worn = LIVERIES.map((_, l) => [...this.players.values()].filter(p => p.livery === l).length);
+    const p: Player = { id: this.id(), name, livery: livery ?? worn.indexOf(Math.min(...worn)), money: START_MONEY, online: true, has: [], done: [], got: {}, income: [0], moved: [0], guided: 0 };
     this.players.set(p.id, p);
     this.news.players.add(p.id);
     return p;
@@ -951,7 +951,7 @@ export class Sim {
   private names() { return [...[...this.towns.values()].map(t => t.name), ...[...this.track.stops.values()].filter(s => s.kind !== 'platform').map(s => s.name)]; }
   private nameOf(v: Value) { return typeof v === 'object' ? ('town' in v ? this.towns.get(v.town)?.name : this.track.stops.get(v.stop)?.name) ?? 'somewhere that was removed' : String(v); }
   private stopsOf(v: Value): number[] {
-    if (typeof v === 'string') { const p = this.placeNamed(v); if (!p) throw new Fail(`there's no place called "${v}".${guess(v, this.names())}`); v = p; }
+    if (typeof v === 'string') { const p = this.placeNamed(v); if (!p && / gate( \d+)?$/i.test(v)) throw new Fail(`${v} has gone, because its sheet is open. Send this train somewhere new.`); if (!p) throw new Fail(`there's no place called "${v}".${guess(v, this.names())}`); v = p; }
     if (typeof v !== 'object') throw new Fail('that isn\'t a place.');
     if ('town' in v) return this.towns.get(v.town)!.stops;
     if (!this.track.stops.has(v.stop)) throw new Fail('that place was removed.');

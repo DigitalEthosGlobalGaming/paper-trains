@@ -44,6 +44,8 @@ export class Scene {
   private pace = { n: 0, t: 0, calm: 0 };
   private size: [number, number, number] = [0, 0, 0];
   building = false;
+  /** Most pixels to draw for each one on screen. Tests on machines with no graphics card turn it down. */
+  most = Infinity;
   ms = 16;
   private off: () => void;
 
@@ -65,7 +67,12 @@ export class Scene {
     this.scene.add(fill, sun, sun.target, this.table.group, this.track.group, this.places.group, this.trains.group, this.effects.group, this.marks);
     this.off = onSetting(() => { const g = setting<string>('graphics'); this.level = g === 'low' ? 2 : g === 'medium' ? 1 : g === 'high' ? 0 : this.level; this.size[0] = 0; });
     world.on('sheet', ({ sheet, fresh }) => this.sheet(`${sheet.sx},${sheet.sy}`, fresh));
-    world.on('track', nodes => this.track.touch(nodes));
+    world.on('track', nodes => {
+      // Platforms on a sheet that's still turning over wait until it has landed.
+      const now: number[] = [];
+      for (const n of nodes) if (this.flipping(Math.floor(nx(n) / S), Math.floor(ny(n) / S))) this.later.add(n); else now.push(n);
+      if (now.length) this.track.touch(now);
+    });
     world.on('power', () => this.track.touch(world.track.adj.keys(), false));
   }
   /** Draws a world that has just been joined. */
@@ -77,7 +84,7 @@ export class Scene {
     void Promise.all([shape('tree_card', 1), shape('tree_pine', 1), Promise.all(['a', 'b', 'c', 'd'].map(k => shape(`rock_${k}`, 1)))]).then(([tree, pine, rocks]) => {
       // They're made twice as big as a square here.
       const fit = (g: T.BufferGeometry, wide: number) => { g.computeBoundingBox(); const b = g.boundingBox!, s = wide / Math.max(b.max.x - b.min.x, b.max.z - b.min.z); g.translate(-(b.max.x + b.min.x) / 2, -b.min.y, -(b.max.z + b.min.z) / 2); return g.scale(s, s, s); };
-      this.places.seed('tree', [fit(tree, 1.15)]); this.places.seed('pine', [fit(pine, 1.05)]); this.places.seed('rock', rocks.map(r => fit(r, 0.85)));
+      this.places.seed('tree', [fit(tree, 1.15)], blob); this.places.seed('pine', [fit(pine, 1.05)], blob); this.places.seed('rock', rocks.map(r => fit(r, 0.85)));
     });
     this.places.seed('tuft', [0, 1].map(k => { const s = new Soup(); for (let i = 0; i < 6; i++) { const a = i * 1.05 + k, r = 0.05 + (i % 3) * 0.03, x = Math.cos(a) * r, z = Math.sin(a) * r, h = 0.16 + ((i * 7 + k * 3) % 5) * 0.035, w = 0.028, c = rgb(i % 2 ? '#5f8148' : '#86a45e'); for (const f of [1, -1]) s.tri([x - w * f, 0, z], [x + w * f, 0, z], [x + Math.cos(a) * 0.1, h, z + Math.sin(a) * 0.1], c); } return s.mesh(paperMaterial()).geometry; }));
   }
@@ -94,6 +101,7 @@ export class Scene {
       this.board();
     } else if (!s.open && !v.back) { v.back = makeBack(s.sx, s.sy); v.group.add(v.back); this.board(); }
   }
+  private later = new Set<number>();
   private slab?: T.InstancedMesh;
   /** Sets the camera's limits, moves the clutter out and lays thick card under every sheet. */
   private board() {
@@ -137,6 +145,7 @@ export class Scene {
     v.update(dt);
     this.unfold(dt);
     this.table.update(dt);
+    if (this.later.size) { const l = [...this.later].filter(n => !this.flipping(Math.floor(nx(n) / S), Math.floor(ny(n) / S))); if (l.length) { for (const n of l) this.later.delete(n); this.track.touch(l); } }
     this.track.update(v.cx, v.cz, v.cfar);
     this.trains.update(dt, v.cx, v.cz, v.cfar, this.building);
     this.places.update(dt, v.cx, v.cz, v.cfar);
@@ -148,7 +157,7 @@ export class Scene {
   draw(dt: number) {
     const { renderer: r, view: v } = this, l = LEVELS[this.level], canvas = r.domElement, w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h) return;
-    const px = Math.min(devicePixelRatio, l.pixels);
+    const px = Math.min(devicePixelRatio, l.pixels, this.most);
     if (this.size[0] !== w || this.size[1] !== h || this.size[2] !== px) {
       this.size = [w, h, px];
       r.setPixelRatio(px); r.setSize(w, h, false); this.lens.resize(Math.round(w * px), Math.round(h * px)); v.resize(w, h);
@@ -183,5 +192,15 @@ export class Scene {
     for (const s of this.world.track.stops.values()) if (s.kind === 'gate' && Math.floor(nx(s.node) / S) === sx && Math.floor(ny(s.node) / S) === sy) this.places.pop(`sgate${s.node}`, after + 0.5);
   }
   dispose() { this.off(); this.renderer.dispose(); }
+}
+/** A tree from far off: a folded lump the same size and colour as the real one, with a tenth of the folds. */
+function blob(g: T.BufferGeometry) {
+  g.computeBoundingBox();
+  const b = g.boundingBox!, r = b.max.x * 0.96, h = b.max.y, c = g.getAttribute('color'), p = g.getAttribute('position'), mean = [0, 0, 0], s = new Soup();
+  let n = 0;
+  for (let i = 0; i < c.count; i++) if (p.getY(i) > h * 0.3) { n++; mean[0] += c.getX(i); mean[1] += c.getY(i); mean[2] += c.getZ(i); }
+  const at = (k: number, w: number, y: number) => [Math.cos(k * 1.2566) * r * w, h * y, Math.sin(k * 1.2566) * r * w] as [number, number, number], col = (v: number) => mean.map(m => (m / n) * v);
+  for (let k = 0; k < 5; k++) { s.quad(at(k + 1, 0.8, 0.06), at(k, 0.8, 0.06), at(k + 0.5, 1, 0.45), at(k + 1.5, 1, 0.45), col(0.62)); s.tri(at(k + 1.5, 1, 0.45), at(k + 0.5, 1, 0.45), [0, h, 0], col(0.84)); }
+  return s.mesh(paperMaterial()).geometry;
 }
 export { backOut, cell };

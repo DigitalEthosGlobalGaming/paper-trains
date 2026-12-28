@@ -18,13 +18,14 @@ export interface Options {
   world: string;
   cheats?: boolean;
   password?: string;
+  /** Most people at once. Left out, everyone fits. */
   most?: number;
   planner?: Planner;
   /** Stand still while nobody is here. */
   rests?: boolean;
   seed?: number;
 }
-export interface SaveFile { game: 'paper-trains'; saved: string; world: string; tokens: Record<string, number>; sim: SaveData }
+export interface SaveFile { game: 'paper-trains'; saved: string; world: string; tokens: Record<string, number>; /** Whose world it was before it was moved here. The first newcomer takes their place. */ claim?: number; sim: SaveData }
 interface Seat { conn: Conn; player: number; todo: { seq: number; c: unknown }[]; done: [number, string | 0, number?][]; budget: number; chat: number }
 
 const SPARE = 90;
@@ -34,6 +35,10 @@ export class Room {
   readonly options: Options;
   private seats = new Map<Conn, Seat>();
   private tokens: Record<string, number> = {};
+  private claim?: number;
+  /** Where people are pointing, sent together a few times a second so that a full table isn't a flood. */
+  private pointers = new Map<number, [number, number]>();
+  private pointed = 0;
   private last = -1;
   private owed = 0;
   private townsDue = new Set<number>();
@@ -51,11 +56,12 @@ export class Room {
       if (save.game !== 'paper-trains') throw new Error('That isn’t a Paper Trains save');
       this.sim = Sim.load(save.sim, options.planner);
       this.tokens = Object.assign(Object.create(null), save.tokens);
+      this.claim = save.claim;
     } else this.sim = Sim.fresh(options.seed ?? 1, options.planner);
     this.sim.cheats = !!options.cheats;
   }
   get people() { return this.seats.size; }
-  save(): SaveFile { return { game: 'paper-trains', saved: new Date().toISOString(), world: this.options.world, tokens: { ...this.tokens }, sim: this.sim.save() }; }
+  save(): SaveFile { return { game: 'paper-trains', saved: new Date().toISOString(), world: this.options.world, tokens: { ...this.tokens }, ...(this.claim === undefined ? {} : { claim: this.claim }), sim: this.sim.save() }; }
 
   private tell(conn: Conn, m: ToClient) { conn.send(m, () => JSON.stringify(m)); }
   private all(m: ToClient, but?: Conn) {
@@ -74,7 +80,7 @@ export class Room {
         if (!Number.isSafeInteger(m.seq) || seat.todo.length > 200) return;
         seat.todo.push({ seq: m.seq, c: m.c });
         return;
-      case 'cursor': if (seat.budget-- > 0 && spot(m.x, m.y)) this.all({ k: 'cursor', who: seat.player, x: m.x, y: m.y }, conn); return;
+      case 'cursor': if (seat.budget-- > 0 && spot(m.x, m.y)) this.pointers.set(seat.player, [m.x, m.y]); return;
       case 'ping': if (seat.budget > 0 && spot(m.x, m.y)) { seat.budget -= 5; this.all({ k: 'ping', who: seat.player, x: m.x, y: m.y }); } return;
       case 'chat': {
         const text = typeof m.text === 'string' ? m.text.replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim().slice(0, 4000) : '';
@@ -93,13 +99,17 @@ export class Room {
     if (this.options.password && m.password !== this.options.password) return no(m.password ? 'That isn’t the password' : 'This world needs a password');
     const key = sha256(m.token), sim = this.sim;
     let p = sim.players.get(this.tokens[key] ?? -1);
-    if (!p && this.seats.size >= (this.options.most ?? LIVERIES.length)) return no('This world is full');
+    // A world played alone and then put on a server goes to whoever comes first, which is the person who put it there.
+    if (!p && (this.claim !== undefined || conn.local)) { p = sim.players.get(this.claim ?? -1) ?? (conn.local ? [...sim.players.values()][0] : undefined); if (p?.online && [...this.seats.values()].some(s => s.player === p!.id)) p = undefined; if (p) this.tokens[key] = p.id; }
+    if (conn.local) this.claim = p?.id; else if (p?.id === this.claim) this.claim = undefined;
+    if (!p && this.options.most && this.seats.size >= this.options.most) return no('This world is full');
     // Coming back in another tab takes the seat over from the old one.
     if (p) for (const s of [...this.seats.values()]) if (s.player === p.id) { this.tell(s.conn, { k: 'refused', why: 'You opened this world somewhere else' }); this.seats.delete(s.conn); s.conn.close(); }
     if (!p) {
       const taken = [...sim.players.values()].some(x => x.livery === m.livery);
       p = sim.join(tidyName(m.name), Number.isInteger(m.livery) && m.livery! >= 0 && m.livery! < LIVERIES.length && !taken ? m.livery : undefined);
       this.tokens[key] = p.id;
+      if (conn.local) this.claim = p.id;
     } else p.name = tidyName(m.name);
     p.online = true;
     sim.news.players.add(p.id);
@@ -143,6 +153,7 @@ export class Room {
     }
     sim.advance(sim.now + dt);
     this.quiet += dt;
+    if (this.pointers.size && (this.pointed += dt) >= 0.09) { this.pointed = 0; this.all({ k: 'cursors', l: [...this.pointers].map(([who, [x, y]]) => [who, x, y]) }); this.pointers.clear(); }
     this.flush();
     this.slowest = Math.max(this.slowest * 0.999, performance.now() - began);
   }

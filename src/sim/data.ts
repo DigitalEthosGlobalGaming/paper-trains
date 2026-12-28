@@ -18,21 +18,21 @@ export interface Good {
   colour: string;
 }
 export const GOODS: Record<GoodId, Good> = {
-  passengers: { name: 'Passengers', wagon: 'coach', value: 1.1, keeps: 50, colour: '#d29a36' },
-  mail: { name: 'Mail', wagon: 'mailvan', value: 1.3, keeps: 60, colour: '#efe7d4' },
-  coal: { name: 'Coal', wagon: 'hopper', value: 0.9, keeps: 200, colour: '#1e1a22' },
-  logs: { name: 'Logs', wagon: 'flat', value: 0.95, keeps: 200, colour: '#94704b' },
-  planks: { name: 'Planks', wagon: 'flat', value: 1.4, keeps: 200, colour: '#cbb08b' },
-  grain: { name: 'Grain', wagon: 'hopper', value: 1.0, keeps: 160, colour: '#e0b34e' },
-  flour: { name: 'Flour', wagon: 'boxcar', value: 1.5, keeps: 180, colour: '#ddd2ba' },
-  bread: { name: 'Bread', wagon: 'boxcar', value: 2.3, keeps: 60, colour: '#b9803f' },
-  ore: { name: 'Iron ore', wagon: 'hopper', value: 1.0, keeps: 240, colour: '#8c5236' },
-  steel: { name: 'Steel', wagon: 'flat', value: 2.2, keeps: 240, colour: '#aab0b6' },
-  furniture: { name: 'Furniture', wagon: 'boxcar', value: 2.6, keeps: 200, colour: '#a34d2a' },
-  tools: { name: 'Tools', wagon: 'boxcar', value: 3.0, keeps: 220, colour: '#435a7c' },
-  oil: { name: 'Crude oil', wagon: 'tanker', value: 1.3, keeps: 240, colour: '#1e1a22' },
-  diesel: { name: 'Diesel', wagon: 'tanker', value: 2.2, keeps: 240, colour: '#d29a36' },
-  parts: { name: 'Machine parts', wagon: 'boxcar', value: 4.2, keeps: 240, colour: '#85878a' },
+  passengers: { name: 'Passengers', wagon: 'coach', value: 0.66, keeps: 50, colour: '#d29a36' },
+  mail: { name: 'Mail', wagon: 'mailvan', value: 0.78, keeps: 60, colour: '#efe7d4' },
+  coal: { name: 'Coal', wagon: 'hopper', value: 0.54, keeps: 200, colour: '#1e1a22' },
+  logs: { name: 'Logs', wagon: 'flat', value: 0.57, keeps: 200, colour: '#94704b' },
+  planks: { name: 'Planks', wagon: 'flat', value: 0.84, keeps: 200, colour: '#cbb08b' },
+  grain: { name: 'Grain', wagon: 'hopper', value: 0.6, keeps: 160, colour: '#e0b34e' },
+  flour: { name: 'Flour', wagon: 'boxcar', value: 0.9, keeps: 180, colour: '#ddd2ba' },
+  bread: { name: 'Bread', wagon: 'boxcar', value: 1.38, keeps: 60, colour: '#b9803f' },
+  ore: { name: 'Iron ore', wagon: 'hopper', value: 0.6, keeps: 240, colour: '#8c5236' },
+  steel: { name: 'Steel', wagon: 'flat', value: 1.32, keeps: 240, colour: '#aab0b6' },
+  furniture: { name: 'Furniture', wagon: 'boxcar', value: 1.56, keeps: 200, colour: '#a34d2a' },
+  tools: { name: 'Tools', wagon: 'boxcar', value: 1.8, keeps: 220, colour: '#435a7c' },
+  oil: { name: 'Crude oil', wagon: 'tanker', value: 0.78, keeps: 240, colour: '#1e1a22' },
+  diesel: { name: 'Diesel', wagon: 'tanker', value: 1.32, keeps: 240, colour: '#d29a36' },
+  parts: { name: 'Machine parts', wagon: 'boxcar', value: 2.52, keeps: 240, colour: '#85878a' },
 };
 export const GOOD_IDS = Object.keys(GOODS) as GoodId[];
 
@@ -65,10 +65,10 @@ export interface Engine {
 }
 export const ENGINES: Record<EngineId, Engine> = {
   steam1: { name: 'Little steam', cost: 180, speed: 3, pulls: 4, accel: 1.3, fuel: 'coal', range: 900, tank: 10, upkeep: 4 },
-  steam2: { name: 'Big steam', cost: 420, speed: 4.4, pulls: 7, accel: 1.5, fuel: 'coal', range: 1000, tank: 16, upkeep: 8 },
-  diesel: { name: 'Diesel', cost: 900, speed: 6.4, pulls: 8, accel: 2.1, fuel: 'diesel', range: 1800, tank: 16, upkeep: 14 },
-  diesel2: { name: 'Heavy diesel', cost: 1400, speed: 4.8, pulls: 11, accel: 1.9, fuel: 'diesel', range: 1800, tank: 24, upkeep: 18 },
-  electric: { name: 'Electric', cost: 2200, speed: 8.6, pulls: 11, accel: 2.6, fuel: 'wire', range: 1, tank: 0, upkeep: 20 },
+  steam2: { name: 'Big steam', cost: 600, speed: 4.4, pulls: 7, accel: 1.5, fuel: 'coal', range: 1000, tank: 16, upkeep: 10 },
+  diesel: { name: 'Diesel', cost: 1500, speed: 6.4, pulls: 8, accel: 2.1, fuel: 'diesel', range: 1800, tank: 16, upkeep: 22 },
+  diesel2: { name: 'Heavy diesel', cost: 2200, speed: 4.8, pulls: 11, accel: 1.9, fuel: 'diesel', range: 1800, tank: 24, upkeep: 30 },
+  electric: { name: 'Electric', cost: 4000, speed: 8.6, pulls: 11, accel: 2.6, fuel: 'wire', range: 1, tank: 0, upkeep: 45 },
 };
 export const ENGINE_IDS = Object.keys(ENGINES) as EngineId[];
 export const BRAKE = 2.4;
@@ -159,8 +159,9 @@ export const LOAD = { unit: 0.22, tick: 0.5, refuel: 3 };
 /** Seconds a train takes to make up its mind. Path searches run on other threads during it. */
 export const THINK = 0.2;
 
-export const LIVERIES = ['#d29a36', '#a34d2a', '#5c7b8a', '#8a60b6'];
-export const LIVERY_NAMES = ['Mustard', 'Brick red', 'Teal', 'Violet'];
+/** The first four are the design's. The rest are for bigger tables, and past twelve players colours are shared. */
+export const LIVERIES = ['#d29a36', '#a34d2a', '#5c7b8a', '#8a60b6', '#5f8f4e', '#c96f8c', '#e8e0cc', '#3f4f9e', '#8a5a3a', '#4fa59a', '#d9703a', '#6b6f78'];
+export const LIVERY_NAMES = ['Mustard', 'Brick red', 'Teal', 'Violet', 'Green', 'Pink', 'Cream', 'Blue', 'Brown', 'Sea green', 'Orange', 'Grey'];
 
 /** What a player can earn. `need` is an amount of a good delivered, a number of trains running, or a first delivery. */
 export interface Milestone { id: string; name: string; need: { good?: GoodId; trains?: number; first?: true; n: number }; unlocks: string[]; gives: string }

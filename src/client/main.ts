@@ -1,11 +1,114 @@
+import '@fontsource/lilita-one/latin-400.css';
+import '@fontsource/nunito/latin-700.css';
+import '@fontsource/nunito/latin-900.css';
 import './ui/css/base.css';
-import { workerLink } from './net/link.ts';
-import { PROTOCOL } from '../net/protocol.ts';
+import './ui/css/skins.css';
+import './ui/css/game.css';
+import { PROTOCOL, type ToClient } from '../net/protocol.ts';
+import type { SaveFile } from '../server/room.ts';
+import { Sound } from './audio/sound.ts';
+import { Game, type Host } from './game.ts';
+import { addressOf, slowed, socketLink, workerLink, type Link } from './net/link.ts';
+import { download, keep, newId, tokenFor, type Kept } from './saves.ts';
+import { onSetting, setting } from './settings.ts';
 import { World } from './state/world.ts';
-import { Scene } from './render/scene.ts';
-const link = workerLink({ options: { hz: 30, world: 'Test', cheats: true, seed: 1 }, threads: 1 });
-const w = new World(link);
-let s: Scene;
-link.hear = m => { w.hear(m); if (m.k === 'welcome') { s = new Scene(document.querySelector('canvas')!, w); s.begin(); (window as any).g = { w, s }; let last = performance.now(); const f = (t: number) => { requestAnimationFrame(f); const dt = Math.min(0.1, (t - last) / 1000); last = t; s.update(dt); s.draw(dt); }; requestAnimationFrame(f); } };
-link.lost = console.error;
-w.say({ k: 'hello', protocol: PROTOCOL, token: 'x'.repeat(20), name: 'A' });
+import { button, div } from './ui/dom.ts';
+import { takePictures } from './ui/icons.ts';
+import { Menu, player } from './ui/menu.ts';
+
+const ui = document.querySelector<HTMLElement>('#ui')!, stage = document.querySelector<HTMLElement>('#stage')!;
+const sound = new Sound(), query = new URLSearchParams(location.search), lag = Number(query.get('lag')) || 0;
+let game: Game | undefined, link: Link | undefined, mine: Kept | undefined, frame = 0, tries = 0, wanted: { address: string; password?: string } | undefined, saver = 0;
+
+/** Every world gets its own canvas, so nothing of the last one lingers on the graphics card. */
+function canvas() { const c = document.createElement('canvas'); c.id = 'board'; stage.replaceChildren(c); return c; }
+function run() {
+  let last = performance.now();
+  const f = (t: number) => {
+    frame = requestAnimationFrame(f);
+    // Some screens refresh faster than anyone can see, and some browsers call twice for one picture.
+    const dt = Math.min(0.1, (t - last) / 1000);
+    if (dt < 0.0035) return;
+    last = t;
+    try { game!.update(dt); } catch (e) { cancelAnimationFrame(frame); console.error(e); game!.hud.cover('Something tore', div('note', 'The game hit a problem it couldn’t get past. Your world is safe.'), button('Reload', () => location.reload(), 'btn main')); void save(); }
+  };
+  cancelAnimationFrame(frame);
+  frame = requestAnimationFrame(f);
+}
+function stop() { cancelAnimationFrame(frame); clearInterval(saver); game?.dispose(); game = undefined; link?.close(); link = undefined; stage.replaceChildren(); }
+
+/** Joins a world over a link. Rejects with why if it's turned away before it starts. */
+function join(l: Link, host: Host, hello: { token: string; password?: string }): Promise<void> {
+  return new Promise((res, rej) => {
+    const world = new World(l), me = player();
+    let begun = false;
+    const fail = (why: string) => { if (!begun) { l.close(); rej(new Error(why)); } else if (host.local) game?.hud.cover(why, button('Reload', () => location.reload(), 'btn main')); else lost(why); };
+    l.lost = fail;
+    l.hear = (m: ToClient) => {
+      if (m.k === 'refused') { l.lost = () => {}; if (begun) { wanted = undefined; game?.hud.cover(m.why, button('Back to the menu', () => void leave(), 'btn main')); } else fail(m.why); return; }
+      world.hear(m);
+      if (m.k !== 'welcome') return;
+      begun = true; stop(); link = l;
+      menu.hide();
+      game = new Game(world, canvas(), host);
+      ui.replaceChildren(game.root);
+      if (import.meta.env.DEV || query.has('test')) (window as any).g = { w: world, s: game.scene, game, T: null };
+      run();
+      res();
+    };
+    world.say({ k: 'hello', protocol: PROTOCOL, name: me.name, livery: me.livery, ...hello });
+    if (!host.local) setTimeout(() => fail('Nobody answered'), 12000);
+  });
+}
+
+// ---- Worlds on this computer
+let answer: ((s: SaveFile) => void) | undefined;
+const snapshot = () => new Promise<SaveFile>((res, rej) => { if (!game) return rej(new Error('No world')); answer = res; game.world.say({ k: 'save' }); setTimeout(() => rej(new Error('No answer')), 8000); });
+async function save(): Promise<boolean> {
+  if (!mine || !game) return false;
+  const g = game, k = mine;
+  try { const s = await snapshot(), w = g.world; Object.assign(k, { save: s, at: Date.now(), trains: w.trains.size, sheets: w.opened + 1, money: Math.round(w.me.money) }); return await keep({ ...k }); } catch (e) { console.error(e); return false; }
+}
+async function alone(k: Partial<Kept> & { name: string; seed?: number; cheats?: boolean }) {
+  mine = { id: k.id ?? newId(), name: k.name, at: Date.now(), hz: Number(setting<string>('hz')), trains: 0, sheets: 1, money: 0, save: k.save! };
+  await pictures;
+  const cores = navigator.hardwareConcurrency || 4;
+  const l = workerLink({ options: { hz: mine.hz, world: k.name, seed: k.seed, cheats: k.cheats ?? query.has('cheats') }, save: k.save, threads: Math.max(1, Math.min(3, cores - 2)) });
+  await join(lag ? slowed(l, lag) : l, { local: true, sound, leave, save, export: async () => download(k.name, await snapshot()) }, { token: tokenFor('local') });
+  game!.world.on('saved', s => { answer?.(s as SaveFile); answer = undefined; });
+  saver = window.setInterval(() => void save(), 30000);
+  void save();
+}
+onSetting(() => { const hz = Number(setting<string>('hz')); if (mine && game?.host.local && game.world.hz !== hz) game.world.say({ k: 'rate', hz }); });
+
+// ---- Worlds on other computers
+async function away(typed: string, password?: string) {
+  const address = addressOf(typed);
+  mine = undefined;
+  await pictures;
+  const l = socketLink(address);
+  await join(lag ? slowed(l, lag) : l, { local: false, address: new URL(address).host, sound, leave, save: async () => false, export: () => {} }, { token: tokenFor(new URL(address).host), password });
+  wanted = { address: typed, password }; tries = 0;
+}
+/** Keeps trying to get back in, waiting a little longer each time. */
+function lost(why: string) {
+  if (!wanted) return;
+  const w = wanted, wait = Math.min(15, 1.5 ** tries++);
+  game?.hud.cover(`${why}. Trying again…`, button('Back to the menu', () => void leave(), 'btn'));
+  setTimeout(async () => { if (wanted !== w) return; try { await away(w.address, w.password); } catch (e) { if (wanted === w) lost((e as Error).message); } }, wait * 1000);
+}
+async function leave() { wanted = undefined; cancelAnimationFrame(frame); if (mine) await save(); mine = undefined; stop(); ui.replaceChildren(menu.root); await menu.show(); }
+
+const menu = new Menu({ alone, away });
+addEventListener('visibilitychange', () => { if (document.hidden) void save(); });
+addEventListener('pagehide', () => void save());
+ui.append(menu.root);
+await Promise.all([document.fonts.load('20px "Lilita One"'), document.fonts.load('700 16px Nunito')]).catch(() => {});
+const pictures = takePictures();
+await Promise.race([pictures, new Promise(r => setTimeout(r, 1500))]);
+await menu.show();
+void pictures.then(() => menu.pictured());
+const to = query.get('join');
+if (to) void menu.try(() => away(to));
+// Opened from someone's server, the way in is right here.
+else if (!import.meta.env.DEV) fetch('status').then(r => (r.ok ? r.json() : undefined)).then((s: { world: string } | undefined) => { if (s?.world) menu.here(s.world, location.host); }).catch(() => {});

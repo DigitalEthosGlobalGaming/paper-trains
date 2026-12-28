@@ -43,11 +43,12 @@ export class Editor {
     const tab = (v: 'cards' | 'text', t: string) => button(t, () => this.show(v), 'tab', { 'data-view': v });
     this.tabs = div('tabs', tab('cards', 'Cards'), tab('text', 'Text'), button('Undo', () => this.undo(), 'link'));
     this.root.append(this.tabs, this.cards, this.tray, div('text', this.gutter, this.area), this.why);
-    this.area.oninput = () => { this.put(this.area.value, false); };
+    const typed = () => this.put(this.area.value, false);
+    this.area.oninput = typed;
     this.area.onkeydown = e => {
       e.stopPropagation();
-      if (e.key === 'Tab') { e.preventDefault(); this.area.setRangeText('    ', this.area.selectionStart, this.area.selectionEnd, 'end'); this.area.oninput!(new Event('input')); }
-      if (e.key === 'Enter') { const at = this.area.selectionStart, line = this.area.value.slice(0, at).split('\n').at(-1)!, pad = line.match(/^ */)![0] + (/:\s*(#.*)?$/.test(line) ? '    ' : ''); if (pad) { e.preventDefault(); this.area.setRangeText('\n' + pad, at, this.area.selectionEnd, 'end'); this.area.oninput!(new Event('input')); } }
+      if (e.key === 'Tab') { e.preventDefault(); this.area.setRangeText('    ', this.area.selectionStart, this.area.selectionEnd, 'end'); typed(); }
+      if (e.key === 'Enter') { const at = this.area.selectionStart, line = this.area.value.slice(0, at).split('\n').at(-1)!, pad = line.match(/^ */)![0] + (/:\s*(#.*)?$/.test(line) ? '    ' : ''); if (pad) { e.preventDefault(); this.area.setRangeText('\n' + pad, at, this.area.selectionEnd, 'end'); typed(); } }
     };
     this.area.onscroll = () => { this.gutter.style.transform = `translateY(${-this.area.scrollTop}px)`; };
     this.show('cards');

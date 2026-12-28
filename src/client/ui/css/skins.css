@@ -1,4 +1,4 @@
-/* The card everything is cut from. Sprites come from "npm run sprites", and only this file names them.
+/* The card everything is cut from. Only this file names the sprites.
    A skin is a border-image: which part of the sprite is edge, then how wide to draw that edge.
    Edges are drawn at half size or less, so they stay sharp on high-density screens. */
 :root {
@@ -26,7 +26,7 @@
   --slot-open: url(../sprites/slot-cream.webp) 30 / 11px;
   --slot-grey: url(../sprites/slot-grey.webp) 38 fill / 15px;
   /* Reaches past its box, so choosing a slot never moves anything. */
-  --slot-selected: url(../sprites/slot-selected.webp) 34 fill / 14px / 4px;
+  --slot-selected: url(../sprites/slot-selected.webp) 34 / 9px / 4px;
   --trough: url(../sprites/trough.webp) 32 fill / 11px;
   /* Whole sprites, for backgrounds. */
   --image-badge: url(../sprites/badge.webp);
@@ -54,17 +54,8 @@
 .icon-badge {
   --icon: url(../sprites/badge.webp);
 }
-.icon-heart {
-  --icon: url(../sprites/heart.webp);
-}
 .icon-bolt {
   --icon: url(../sprites/bolt.webp);
-}
-.icon-mask {
-  --icon: url(../sprites/mask.webp);
-}
-.icon-skull {
-  --icon: url(../sprites/skull.webp);
 }
 .icon-price {
   --icon: url(../sprites/price.webp);
@@ -87,9 +78,6 @@
 .icon-play {
   --icon: url(../sprites/play.webp);
 }
-.icon-fast {
-  --icon: url(../sprites/fast.webp);
-}
 .icon-gear {
   --icon: url(../sprites/gear.webp);
 }
@@ -104,33 +92,7 @@
 }
 
 /* Browsers only draw a border-image where there's a border. */
-.btn,
-.stat,
-.label,
-.gauge,
-.sheet:not(.menu) > div,
-.sheet input,
-.sheet select,
-#dock,
-#panel,
-.tabs button,
-#bar,
-.menu .page,
-#bar button,
-#bar em,
-#tag,
-#cheats,
-#toast {
-  border: 1px solid transparent;
-  background: none;
-}
-#dock,
-#panel,
-#cheats,
-.sheet:not(.menu) > div,
-.menu .book {
-  filter: drop-shadow(0 5px 7px #0007);
-}
+.btn, .label, .gauge { border: 1px solid transparent; background: none; }
 
 .btn {
   display: inline-flex;
@@ -164,18 +126,16 @@
   border-image: var(--slot-grey);
   color: var(--ink);
 }
-.btn,
-.tabs button,
-#bar button {
+.btn {
   transition:
     transform 0.08s,
     filter 0.08s;
 }
-:is(.btn, .tabs button, #bar button):hover:enabled {
+.btn:hover:enabled {
   filter: brightness(1.08);
   transform: translateY(-1px);
 }
-:is(.btn, .tabs button, #bar button):active:enabled {
+.btn:active:enabled {
   filter: brightness(0.93);
   transform: translateY(2px);
 }
@@ -210,89 +170,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :is(.btn, .tabs button, #bar button):enabled {
+  .btn:enabled {
     transform: none !important;
   }
 }
 
-/* Stands in for artwork that hasn't been made yet. It's meant to look unfinished.
-   <div class="placeholder" data-asset="panel-kraft">   Find them all with: grep -rn "data-asset" apps/client/src */
-.placeholder {
-  position: relative;
-  border: 2px dashed #1e1a22;
-  background: repeating-linear-gradient(45deg, #fff 0 10px, #d9d9d9 10px 20px);
-  color: #1e1a22;
-}
-.placeholder::after {
-  content: 'ART: ' attr(data-asset);
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  padding: 0 4px;
-  background: #1e1a22;
-  color: #fff;
-  font: 700 10px/14px monospace;
-  pointer-events: none;
-}
-
-/* The sticker book's pictures. */
-.sticker-firstMatch {
-  --art: url(../sprites/sticker-firstMatch.webp);
-}
-.sticker-firstWin {
-  --art: url(../sprites/sticker-firstWin.webp);
-}
-.sticker-tenMatches {
-  --art: url(../sprites/sticker-tenMatches.webp);
-}
-.sticker-clean {
-  --art: url(../sprites/sticker-clean.webp);
-}
-.sticker-builder {
-  --art: url(../sprites/sticker-builder.webp);
-}
-.sticker-city {
-  --art: url(../sprites/sticker-city.webp);
-}
-.sticker-upgrader {
-  --art: url(../sprites/sticker-upgrader.webp);
-}
-.sticker-collector {
-  --art: url(../sprites/sticker-collector.webp);
-}
-.sticker-kills {
-  --art: url(../sprites/sticker-kills.webp);
-}
-.sticker-manyKills {
-  --art: url(../sprites/sticker-manyKills.webp);
-}
-.sticker-favourite {
-  --art: url(../sprites/sticker-favourite.webp);
-}
-.sticker-power {
-  --art: url(../sprites/sticker-power.webp);
-}
-.sticker-campaign {
-  --art: url(../sprites/sticker-campaign.webp);
-}
-.sticker-hard {
-  --art: url(../sprites/sticker-hard.webp);
-}
-.sticker-endless {
-  --art: url(../sprites/sticker-endless.webp);
-}
-.sticker-forever {
-  --art: url(../sprites/sticker-forever.webp);
-}
-.sticker-online {
-  --art: url(../sprites/sticker-online.webp);
-}
-.sticker-versus {
-  --art: url(../sprites/sticker-versus.webp);
-}
-.sticker-veteran {
-  --art: url(../sprites/sticker-veteran.webp);
-}
-.sticker-damage {
-  --art: url(../sprites/sticker-damage.webp);
-}

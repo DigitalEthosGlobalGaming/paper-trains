@@ -1,0 +1,327 @@
+/** One world being played: the table, what the pointer and keys do, and everything that happens on it. */
+import { BUILDINGS, GOODS, LIVERIES, LOCKS, MILESTONES, needText, SHEET, type GoodId } from '../sim/data.ts';
+import { cell, nx, ny, nz } from '../sim/grid.ts';
+import type { Command, Town } from '../sim/sim.ts';
+import type { Stop } from '../sim/track.ts';
+import { Feel } from './feel.ts';
+import type { Sound } from './audio/sound.ts';
+import { STEP } from './render/ground.ts';
+import { rgb, type Colour } from './render/paper.ts';
+import { Scene } from './render/scene.ts';
+import { actionFor, setting } from './settings.ts';
+import type { World } from './state/world.ts';
+import { Cards, type Chosen } from './ui/cards.ts';
+import { div } from './ui/dom.ts';
+import { Guide } from './ui/guide.ts';
+import { Hud } from './ui/hud.ts';
+import { Tags } from './ui/tags.ts';
+import { Tools } from './ui/tools.ts';
+
+export interface Host {
+  local: boolean;
+  /** Where the others can join, if there are others. */
+  address?: string;
+  sound: Sound;
+  /** Back to the menu. */
+  leave(): void;
+  save(): Promise<boolean>;
+  export(): void;
+}
+const TAPES: Colour[] = ['gold', 'teal', 'brick', 'bone', '#8a60b6', '#a9c47c'];
+
+export class Game {
+  readonly world: World;
+  readonly scene: Scene;
+  readonly feel: Feel;
+  readonly tools: Tools;
+  readonly hud: Hud;
+  readonly cards: Cards;
+  readonly tags: Tags;
+  readonly guide: Guide;
+  readonly host: Host;
+  readonly root = div('game');
+  chosen?: Chosen;
+  /** Waiting for a click on something with a name. */
+  private pointing?: (name: string) => void;
+  busyView = false;
+  private overlaid = 0;
+  private stale = false;
+  private held = new Set<string>();
+  private pointer = { x: innerWidth / 2, y: innerHeight / 2 };
+  private press?: { x: number; y: number; button: number; far: number; tool: boolean; id: number };
+  private known = new Set<number>();
+  private off = new AbortController();
+  private cursorAt = 0;
+  private frame = 0;
+
+  constructor(world: World, canvas: HTMLCanvasElement, host: Host) {
+    this.world = world; this.host = host;
+    const flash = div('flash');
+    this.scene = new Scene(canvas, world);
+    this.scene.begin();
+    this.feel = new Feel(this.scene, host.sound, flash);
+    this.tools = new Tools(this);
+    this.tags = new Tags(this);
+    this.hud = new Hud(this);
+    this.cards = new Cards(this);
+    this.guide = new Guide(this);
+    this.root.append(this.tags.root, flash, this.hud.root, this.cards.root);
+    this.hud.left.append(this.guide.root);
+    host.sound.scene = this.scene;
+    for (const t of world.towns.keys()) this.known.add(t);
+    this.listen(canvas);
+    this.news();
+    this.whole(true);
+  }
+  get mates() { return !this.host.local; }
+
+  // ---- What tools and cards ask for
+  unlocked(lock: string) { return !lock || !LOCKS[lock] || this.world.has(lock); }
+  lockText(k: string) { return LOCKS[k] ? `${needText(LOCKS[k])} to unlock` : ''; }
+  toast(text: string, bad = false) { this.hud.toast(text, bad); }
+  no(why: string) { this.toast(why, true); this.feel.play('no', 'tiny', undefined, { sound: 'no' }); }
+
+  /** Builds or takes away. It shows, sounds and shakes at once, and only then is the server asked. */
+  build(c: Command, quiet = false) {
+    const { world: w, feel } = this, mine = LIVERIES[w.livery(w.you)] as Colour;
+    if (c.k === 'remove') for (const id of c.stops) { const s = w.track.stops.get(id); if (s) this.scene.places.fold(s); }
+    const spot = this.spotOf(c);
+    if (c.k === 'stop') this.scene.places.pop(`s${c.kind}${c.node}`);
+    if (c.k === 'signal') this.scene.places.pop(`g${c.at}`);
+    let refused = false;
+    const p = w.order(c).then(r => { if (r.why) { refused = true; this.no(r.why); } return r; });
+    if (w.waiting === 0) { void p; return p; }
+    if (!refused && !quiet) {
+      if (c.k === 'build') {
+        const n = c.edges.length / 4;
+        feel.play('lay', n > 14 ? 'medium' : 'small', spot, { sound: 'lay', mine: true, colours: ['liner', 'bed', 'bone'] });
+        // Dust all along it, following the track as it pops up.
+        for (let i = 0; i < c.edges.length; i += 4 * Math.max(1, Math.ceil(n / 24))) { const a = c.edges[i], at = i / 4; setTimeout(() => this.scene.view.cfar < 110 && this.scene.effects.scrap(nx(a), nz(a) * STEP, ny(a), 2, ['liner', 'bed']), Math.min(550, at * 22)); }
+      } else if (c.k === 'stop') setTimeout(() => feel.play('build', 'medium', spot, { sound: 'build', mine: true, colours: [mine, 'navy', 'liner'] }), 60);
+      else if (c.k === 'signal') feel.play('flick', 'small', spot, { sound: 'flick', mine: true, colours: ['wood', mine] });
+      else if (c.k === 'remove') feel.play('remove', c.stops.length || c.edges.length > 12 ? 'medium' : 'small', spot, { sound: 'remove', mine: true, colours: ['bed', 'liner', 'grey'] });
+    }
+    return p;
+  }
+  private spotOf(c: Command) {
+    const t = this.world.track, n = c.k === 'build' ? c.edges[c.edges.length - 4] : c.k === 'stop' ? c.node : c.k === 'signal' ? Math.floor(c.at / 8) : c.k === 'remove' ? (c.stops.length ? t.stops.get(c.stops[0])?.node : c.edges.length ? t.edges.get(c.edges[0])?.a : c.signals.length ? Math.floor(c.signals[0] / 8) : undefined) : undefined;
+    return n === undefined ? undefined : { x: nx(n), y: nz(n) * STEP, z: ny(n) };
+  }
+  async undo() { const r = await this.world.order({ k: 'undo' }); if (r.why) this.no(r.why); else this.feel.play('undo', 'tiny', undefined, { sound: 'remove' }); }
+  choose(c?: Chosen) {
+    this.chosen = c;
+    this.scene.trains.selected = new Set(c?.k === 'train' ? [c.id as number] : []);
+    this.cards.show(c);
+  }
+  /** Everywhere a train could be sent by name. */
+  places() {
+    const w = this.world, out: { name: string; kind: string }[] = [...w.towns.values()].map(t => ({ name: t.name, kind: t.buildings.find(b => b.id !== 'houses' && b.id !== 'post')?.id ?? t.buildings[0]?.id ?? 'houses' }));
+    for (const s of w.track.stops.values()) if (s.name && !['platform', 'substation'].includes(s.kind) && (s.owner === w.you || s.kind === 'gate')) out.push({ name: s.name, kind: s.kind === 'gate' ? 'arrow' : s.kind === 'fuel' ? `${s.fuel}stop` : s.kind });
+    return out;
+  }
+  point(done: (name: string) => void) { this.tools.pick('look'); this.pointing = done; this.hud.say('Click a station, or anything of yours with a name'); this.root.classList.add('pointing'); }
+  private pointed(name?: string) { const f = this.pointing; this.pointing = undefined; this.hud.say(); this.root.classList.remove('pointing'); if (name) f?.(name); }
+  flyTo(c: Chosen) {
+    const { view: v } = this.scene, w = this.world, near = Math.min(v.far, 30);
+    if (c.k === 'train') { const m = this.scene.trains.middle(c.id as number); if (m) v.fly(m.x, m.z, near); }
+    else if (c.k === 'town') { const t = w.towns.get(c.id as number); if (t) v.fly(t.x, t.y, Math.min(v.far, 38)); }
+    else if (c.k === 'stop') { const s = w.track.stops.get(c.id as number); if (s) v.fly(nx(s.node), ny(s.node), near); }
+    else { const [x, z] = String(c.id).split(',').map(Number); v.fly((x + 0.5) * SHEET.size, (z + 0.5) * SHEET.size, 95); }
+  }
+  follow(id: number) { const v = this.scene.view; v.follow = v.follow ? undefined : () => this.scene.trains.middle(id); if (v.follow && v.far > 40) v.far = 26; }
+  whole(at_once = false) {
+    const { view: v } = this.scene, l = [...this.world.sheets.values()].filter(s => s.open), S = SHEET.size;
+    const x0 = Math.min(...l.map(s => s.sx)), x1 = Math.max(...l.map(s => s.sx)) + 1, z0 = Math.min(...l.map(s => s.sy)), z1 = Math.max(...l.map(s => s.sy)) + 1, far = Math.max(1, x1 - x0, z1 - z0) * 88 + 14;
+    const x = ((x0 + x1) / 2) * S, z = ((z0 + z1) / 2) * S;
+    if (at_once) { v.x = v.cx = x; v.z = v.cz = z; v.far = far; v.cfar = setting<boolean>('calm') ? far : far * 1.7; } else v.fly(x, z, far);
+  }
+
+  // ---- Tape along the track: which signals share a stretch, or how busy it is
+  overlay() { this.stale = true; }
+  private tape() {
+    const { tools: t, scene: s, world: w } = this;
+    if (this.busyView) {
+      const most = Math.max(1.2, ...s.trains.use.values());
+      const cold = rgb('teal'), warm = rgb('gold'), hot = rgb('brick');
+      s.track.tape(k => { const v = Math.sqrt((s.trains.use.get(k) ?? 0) / most); const [a, b, q] = v < 0.5 ? [cold, warm, v * 2] : [warm, hot, v * 2 - 1]; return a.map((c, i) => c + (b[i] - c) * q); }, 0.34);
+    } else if (t.tool === 'signals') {
+      // Neighbouring stretches never get the same colour.
+      const got = new Map<number, number>();
+      const colour = (k: number) => {
+        const b = w.track.edges.get(k)?.block;
+        if (!b) return;
+        let c = got.get(b.id);
+        if (c === undefined) {
+          const near = new Set<number>();
+          for (const e of b.edges) for (const n of [e.a, e.b]) for (const o of w.track.adj.get(n) ?? []) if (o?.block && o.block !== b) { const q = got.get(o.block.id); if (q !== undefined) near.add(q); }
+          c = [0, 1, 2, 3, 4, 5].map(i => (i + b.id) % 6).find(i => !near.has(i)) ?? b.id % 6;
+          got.set(b.id, c);
+        }
+        return rgb(TAPES[c]);
+      };
+      s.track.tape(colour, 0.3);
+    } else s.track.tape();
+  }
+
+  // ---- News from the world
+  private news() {
+    const { world: w, feel, scene } = this;
+    w.on('track', () => { if (this.tools.tool === 'signals' || this.busyView) this.stale = true; if (this.tools.tool !== 'look') scene.track.xray(true); });
+    w.on('town', t => { if (this.known.has(t.id)) return; this.known.add(t.id); this.arrive(t); });
+    w.on('sheet', ({ sheet, fresh }) => {
+      if (!fresh) return;
+      const S = SHEET.size, x = (sheet.sx + 0.5) * S, z = (sheet.sy + 0.5) * S, v = scene.view;
+      this.host.sound.at('sheet', Math.max(0.35, Math.min(1, 120 / Math.max(60, Math.hypot(x - v.cx, z - v.cz)))));
+      if (!setting<boolean>('calm') && !this.press) v.fly(x, z, Math.max(120, Math.min(v.far, 170)), 1.2);
+      scene.popSheet(sheet.sx, sheet.sy, 1.45);
+      setTimeout(() => { feel.play('land', 'large', { x, z }, { mine: true, colours: ['liner', 'grass', 'bone', 'gold'] }); const l = [...w.towns.values()].filter(t => t.sx === sheet.sx && t.sy === sheet.sy); this.hud.ribbon(l.map(t => t.name).join(' and ') || 'A new sheet', l.flatMap(t => t.buildings.map(b => b.id)).filter((b, i, a) => b !== 'houses' && a.indexOf(b) === i)); }, 1450);
+      if (this.chosen?.k === 'sheet' && this.chosen.id === `${sheet.sx},${sheet.sy}`) this.choose();
+    });
+    w.on('gone', t => { if (this.chosen?.k === 'train' && this.chosen.id === t.id) this.choose(); });
+    w.on('stop', s => { if (this.chosen?.k === 'stop' && this.chosen.id === s.id && !w.track.stops.has(s.id)) this.choose(); });
+    w.on('undone', ({ c, why }) => { if (c.k === 'build' || c.k === 'stop' || c.k === 'signal' || c.k === 'remove') void why; });
+    w.on('event', e => {
+      if (e.k === 'pay') {
+        const m = scene.trains.drawn.get(e.train), x = m?.x ?? e.at[0], z = m?.z ?? e.at[1], y = m?.y ?? 0, mine = e.player === w.you;
+        this.tags.pay(e.train, e.sum, mine);
+        if (scene.view.cfar < 130) scene.effects.pay(x, y + 0.5, z, Math.min(6, 1 + Math.floor(Math.sqrt(e.sum) / 3)));
+        if (mine) this.hud.earned(e.sum);
+        feel.play('pay', mine && e.sum > 60 ? 'small' : 'tiny', { x, y, z }, { sound: mine ? 'coins' : 'stamp', gap: 260, mine });
+      } else if (e.k === 'cargo') {
+        if (scene.view.cfar > 90) return;
+        const m = scene.trains.drawn.get(e.train), t = w.trains.get(e.train), s = t && w.track.stops.get(t.here);
+        if (!m || !t || !s) return;
+        const on: [number, number, number] = [e.at[0] - 0.5, 0.75, e.at[1] - 0.5], town = s.kind === 'platform' ? w.towns.get(s.of!) : undefined;
+        const off: [number, number, number] = town ? (town.along ? [town.x, 0.4, on[2]] : [on[0], 0.4, town.y]) : [on[0] + 0.9, 0.3, on[2] + 0.9];
+        scene.effects.hop(e.into ? off : on, e.into ? on : off, e.good, Math.min(4, Math.ceil(e.n / 2)));
+        feel.play('cargo', 'tiny', { x: on[0], z: on[2] }, { sound: 'cargo', gap: 200 });
+      } else if (e.k === 'milestone') {
+        const m = MILESTONES.find(q => q.id === e.id);
+        if (m && e.player === w.you) { this.hud.sticker(m); feel.play('sticker', 'large', undefined, { mine: true }); } else if (m) this.toast(`${w.players.get(e.player)?.name ?? 'Someone'} earned a sticker: ${m.name}`);
+      } else if (e.k === 'jam') {
+        const t = e.trains.map(i => w.trains.get(i)).find(q => q && w.mine(q));
+        if (t) this.hud.toast(`${e.trains.length} trains are waiting for each other in a ring`, true, () => { this.choose({ k: 'train', id: t.id }); this.flyTo({ k: 'train', id: t.id }); });
+      } else if (e.k === 'lift') feel.play('lift', 'small', { x: e.at[0], z: e.at[1] }, { sound: 'remove', mine: true });
+    });
+    const flagged = new Set<number>();
+    for (const t of w.trains.values()) if (t.flag) flagged.add(t.id);
+    w.on('train', t => {
+      if (!t.flag) { flagged.delete(t.id); return; }
+      if (flagged.has(t.id)) return;
+      flagged.add(t.id);
+      if (w.mine(t)) { const m = scene.trains.drawn.get(t.id); feel.play('flag', 'small', m, { sound: 'flag', mine: true, colours: ['brick', 'bone'] }); }
+    });
+    w.on('chat', m => { this.hud.chat(m.who, m.text); this.feel.play('chat', 'tiny', undefined, { sound: 'chat' }); });
+    w.on('cursor', m => this.tags.cursor(m.who, m.x, m.y));
+    w.on('ping', m => { this.tags.ping(m.who, m.x, m.y); this.feel.play('ping', 'tiny', undefined, { sound: 'ping' }); });
+  }
+  private arrive(t: Town) { if (this.scene.flipping(t.sx, t.sy)) this.scene.popSheet(t.sx, t.sy, 1.3); }
+
+  // ---- Pointer and keys
+  private listen(canvas: HTMLCanvasElement) {
+    const o: { signal: AbortSignal } = { signal: this.off.signal }, v = this.scene.view;
+    canvas.addEventListener('pointerdown', e => {
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      canvas.setPointerCapture(e.pointerId);
+      this.pointer = { x: e.clientX, y: e.clientY };
+      if (this.press) return;
+      const tool = e.button === 0 && !this.pointing && this.tools.down(e.clientX, e.clientY);
+      this.press = { x: e.clientX, y: e.clientY, button: e.button, far: 0, tool, id: e.pointerId };
+    }, o);
+    canvas.addEventListener('pointermove', e => {
+      const p = this.press, was = this.pointer;
+      this.pointer = { x: e.clientX, y: e.clientY };
+      this.tools.move(e.clientX, e.clientY);
+      if (!p || p.id !== e.pointerId) return;
+      const dx = e.clientX - was.x, dy = e.clientY - was.y;
+      p.far = Math.max(p.far, Math.hypot(e.clientX - p.x, e.clientY - p.y));
+      if (p.tool || p.far < 5) return;
+      this.root.classList.add('moving');
+      if (p.button === 2) v.turn(-dx * 0.006, dy * 0.004); else v.drag(was.x, was.y, e.clientX, e.clientY);
+    }, o);
+    const up = (e: PointerEvent) => {
+      const p = this.press;
+      if (!p || p.id !== e.pointerId) return;
+      this.press = undefined;
+      this.root.classList.remove('moving');
+      if (e.type === 'pointercancel') return;
+      if (p.tool) this.tools.up_(e.clientX, e.clientY);
+      else if (p.far < 5) { if (p.button === 2) { if (!this.tools.cancel()) this.choose(); } else if (p.button === 0) this.click(); }
+    };
+    canvas.addEventListener('pointerup', up, o); canvas.addEventListener('pointercancel', up, o);
+    canvas.addEventListener('dblclick', () => { if (this.tools.tool === 'look' && this.chosen) this.flyTo(this.chosen); }, o);
+    canvas.addEventListener('wheel', e => { e.preventDefault(); const by = Math.exp(Math.max(-140, Math.min(140, e.deltaY * (e.deltaMode ? 30 : 1))) * 0.0016); v.zoom(by, e.clientX, e.clientY); }, { passive: false, ...o });
+    canvas.addEventListener('contextmenu', e => e.preventDefault(), o);
+    const typing = (e: Event) => (e.target as Element).closest?.('input, textarea, select');
+    addEventListener('keydown', (e: KeyboardEvent) => {
+      if (this.hud.blocked || this.hud.binding) return;
+      if (e.key === 'Escape') { if (typing(e)) (e.target as HTMLElement).blur(); else this.escape(); return; }
+      if (typing(e)) return;
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); void this.undo(); return; }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const a = actionFor(e.code) ?? ({ ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' } as Record<string, string>)[e.code];
+      if (!a || (a === 'chat' && (e.target as Element).closest?.('button'))) return;
+      e.preventDefault();
+      if (['left', 'right', 'up', 'down', 'turnLeft', 'turnRight'].includes(a)) { this.held.add(a); this.steer(); return; }
+      if (!e.repeat || a === 'raise' || a === 'lower') this.act(a);
+    }, o);
+    addEventListener('keyup', (e: KeyboardEvent) => { const a = actionFor(e.code) ?? ({ ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' } as Record<string, string>)[e.code]; if (a) { this.held.delete(a); this.steer(); } }, o);
+    addEventListener('blur', () => { this.held.clear(); this.steer(); }, o);
+  }
+  private steer() { const h = this.held, n = (a: string, b: string) => Number(h.has(b)) - Number(h.has(a)); this.scene.view.push = [n('left', 'right'), n('down', 'up'), n('turnLeft', 'turnRight')]; }
+  private escape() {
+    if (this.pointing) this.pointed();
+    else if (this.hud.close()) return;
+    else if (this.tools.cancel()) return;
+    else if (this.busyView) this.act('busy');
+    else if (this.chosen) this.choose();
+    else this.hud.menu();
+  }
+  act(a: string) {
+    const t = this.tools;
+    switch (a) {
+      case 'track': case 'signals': case 'structures': case 'wires': case 'copy': case 'remove': t.pick(t.tool === a ? 'look' : a); if (t.tool !== 'look') this.busyView = false; this.overlay(); break;
+      case 'raise': t.raise(1); break;
+      case 'lower': t.raise(-1); break;
+      case 'spin': t.spin(); break;
+      case 'trains': this.hud.trains(); break;
+      case 'charts': this.hud.charts(); break;
+      case 'book': this.hud.book(); break;
+      case 'busy': this.busyView = !this.busyView; if (this.busyView) t.pick('look'); this.hud.say(this.busyView ? 'Busy track: blue is quiet, red has the most trains' : undefined); this.overlay(); break;
+      case 'home': this.whole(); break;
+      case 'chat': if (this.mates) this.hud.type(); break;
+      case 'ping': { const p = this.scene.view.pick(this.pointer.x, this.pointer.y, this.world.ground); if (p) this.world.say({ k: 'ping', x: p.x, y: p.z }); }
+    }
+    this.hud.refresh();
+  }
+  private click() {
+    this.tools.update();
+    const o = this.tools.over;
+    if (this.pointing) { if (o.place) this.pointed(o.place); else this.feel.play('no', 'tiny', undefined, { sound: 'no' }); return; }
+    const c: Chosen | undefined = o.train ? { k: 'train', id: o.train } : o.stop ? { k: 'stop', id: o.stop } : o.town ? { k: 'town', id: o.town } : o.sheet ? { k: 'sheet', id: o.sheet } : undefined;
+    this.choose(c);
+    if (c) this.feel.play('open', 'tiny', undefined, { sound: 'open' });
+  }
+
+  // ---- Every frame
+  update(dt: number) {
+    const { scene: s, tools: t } = this;
+    s.update(dt);
+    t.update();
+    s.trains.forget(dt);
+    if (this.stale || (this.busyView && performance.now() - this.overlaid > 2000)) { this.stale = false; this.overlaid = performance.now(); this.tape(); }
+    for (const [x, z] of s.places.flicked) if (Math.hypot(x - s.view.cx, z - s.view.cz) < s.view.cfar) { this.feel.play('arm', 'tiny', { x, z }, { sound: 'flick', gap: 90 }); }
+    this.host.sound.trains();
+    this.tags.update(dt);
+    this.guide.frame();
+    if (this.frame++ % 12 === 0) { this.hud.refresh(); this.cards.refresh(); this.guide.refresh(); }
+    this.hud.roll(dt);
+    if (this.mates && performance.now() - this.cursorAt > 90) { const p = s.view.pick(this.pointer.x, this.pointer.y, this.world.ground); this.cursorAt = performance.now(); if (p && (Math.abs(p.x - this.sent[0]) > 0.05 || Math.abs(p.z - this.sent[1]) > 0.05)) { this.sent = [p.x, p.z]; this.world.say({ k: 'cursor', x: Math.round(p.x * 20) / 20, y: Math.round(p.z * 20) / 20 }); } }
+    s.draw(dt);
+  }
+  private sent: [number, number] = [0, 0];
+  dispose() { this.off.abort(); this.host.sound.scene = undefined; this.cards.dispose(); this.scene.dispose(); this.root.remove(); }
+}
+export const goodName = (g: GoodId) => GOODS[g].name;
+export { BUILDINGS, cell };
+export type { Stop };

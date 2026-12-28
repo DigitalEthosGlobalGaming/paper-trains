@@ -51,7 +51,7 @@ export type ToClient =
   | { k: 'welcome'; you: number; hz: number; seed: number; opened: number; cheats: boolean; world: string; state: Delta }
   | { k: 'refused'; why: string }
   | { k: 'tick'; d: Delta; done?: [seq: number, why: string | 0, id?: number][] }
-  | { k: 'cursor'; who: number; x: number; y: number }
+  | { k: 'cursors'; l: [who: number, x: number, y: number][] }
   | { k: 'ping'; who: number; x: number; y: number }
   | { k: 'chat'; who: number; text: string }
   | { k: 'rate'; hz: number }

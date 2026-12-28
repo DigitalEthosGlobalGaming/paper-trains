@@ -46,7 +46,12 @@ export class PlaceView {
   }
   /** Something has just been put up. */
   pop(name: string, after = 0) { this.born.set(name, this.clock + after); }
+  /** Folds something flat that has just been taken away. */
+  fold(s: Stop) { this.leaving.push({ s: { ...s }, t: 0 }); }
+  private leaving: { s: Stop; t: number }[] = [];
+  private flat?: number;
   private popped(name: string, seconds = 0.85) {
+    if (this.flat !== undefined) return this.flat;
     const at = this.born.get(name);
     if (at === undefined) return 1;
     const t = (this.clock - at) / seconds;
@@ -64,13 +69,13 @@ export class PlaceView {
   // ---- Growing things
   plant(k: string, l: Growth[]) { this.grows.set(k, l); this.rough = true; }
   /** The models trees and rocks are made of, once they've loaded. */
-  seed(kind: Growth['kind'], geometries: T.BufferGeometry[]) {
-    for (const g of geometries) { const m = new T.InstancedMesh(g, paperMaterial(), 256); m.count = 0; m.castShadow = kind !== 'tuft'; m.receiveShadow = true; m.frustumCulled = false; this.growers[kind].push(m); this.group.add(m); }
+  seed(kind: Growth['kind'], geometries: T.BufferGeometry[], simpler?: (g: T.BufferGeometry) => T.BufferGeometry) {
+    for (const g of geometries) { const m = new T.InstancedMesh(g, paperMaterial(), 256); m.count = 0; m.castShadow = kind !== 'tuft'; m.receiveShadow = true; m.frustumCulled = false; m.userData = { near: g, far: simpler?.(g) ?? g }; this.growers[kind].push(m); this.group.add(m); }
     this.rough = true;
   }
   private regrow(cx: number, cz: number, distance: number) {
     const w = this.world, reach = Math.max(40, distance * 1.35) + 14, n = new Map<T.InstancedMesh, number>(), m = new T.Matrix4(), q = new T.Quaternion(), up = new T.Vector3(0, 1, 0), p = new T.Vector3(), z = new T.Vector3();
-    for (const l of Object.values(this.growers)) for (const x of l) n.set(x, 0);
+    for (const l of Object.values(this.growers)) for (const x of l) { n.set(x, 0); x.geometry = distance > 52 ? x.userData.far : x.userData.near; }
     const near = (x: number, y: number) => { for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) if (w.track.levels.has((x + i) * 16384 + y + j) || w.track.cells.has((x + i) * 16384 + y + j)) return Math.abs(i) + Math.abs(j) < 1 ? 2 : 1; return 0; };
     for (const [k, l] of this.grows) {
       const [sx, sy] = k.split(',').map(Number);
@@ -102,6 +107,8 @@ export class PlaceView {
     for (const b of this.batches.values()) b.clear();
     for (const t of w.towns.values()) if (seen(t.x, t.y, 10)) this.town(t, dt, distance);
     for (const s of w.track.stops.values()) if (s.kind !== 'platform' && seen(nx(s.node), ny(s.node), 6)) this.stop(s, dt, distance);
+    for (const l of this.leaving) { l.t += dt / 0.28; this.flat = Math.max(0.01, 0.42 * (1 - l.t) ** 2); if (l.t < 1) this.stop(l.s, dt, distance); this.flat = undefined; }
+    if (this.leaving.length) this.leaving = this.leaving.filter(l => l.t < 1);
     this.flicked.length = 0;
     if (distance < 130) for (const s of w.track.signals.values()) { const n = goingNode(s.at); if (seen(nx(n), ny(n))) this.signal(s, dt); }
     for (const s of w.sheets.values()) if (!s.open && seen((s.sx + 0.5) * S, (s.sy + 0.5) * S, S / 2)) {

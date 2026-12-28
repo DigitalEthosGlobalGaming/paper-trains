@@ -110,7 +110,8 @@ export class World {
         for (const [seq, why, id] of m.done ?? []) this.settle(seq, why || undefined, id);
         return;
       }
-      case 'cursor': case 'ping': return this.tell(m.k, m);
+      case 'cursors': for (const [who, x, y] of m.l) if (who !== this.you) this.tell('cursor', { who, x, y }); return;
+      case 'ping': return this.tell('ping', m);
       case 'chat': return this.tell('chat', m);
       case 'rate': this.hz = m.hz; this.clock.reset(); return this.tell('rate', m.hz);
       case 'saved': return this.tell('saved', m.data);

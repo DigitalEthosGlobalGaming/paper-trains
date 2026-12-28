@@ -22,7 +22,7 @@ const HELP = `Paper Trains server
   --name NAME        What the world is called
   --seed N           Seed for a new world
   --password WORD    Ask players for this
-  --players 4        Most players at once
+  --players 0        Most players at once. 0 is no limit. Up to 4 is what the game is tuned for
   --threads N        Threads for finding routes (default: up to 3, 0 for none)
   --autosave 60      Seconds between saves
   --sleep            Stand still while nobody is connected. Without it trains keep running
@@ -31,7 +31,7 @@ const HELP = `Paper Trains server
 const { values: v } = parseArgs({
   options: {
     port: { type: 'string', default: process.env.PORT ?? '8790' }, host: { type: 'string', default: '0.0.0.0' }, tick: { type: 'string', default: '30' }, save: { type: 'string', default: 'saves/world.json' },
-    name: { type: 'string' }, seed: { type: 'string' }, password: { type: 'string', default: process.env.PAPER_TRAINS_PASSWORD }, players: { type: 'string', default: '4' }, threads: { type: 'string' },
+    name: { type: 'string' }, seed: { type: 'string' }, password: { type: 'string', default: process.env.PAPER_TRAINS_PASSWORD }, players: { type: 'string', default: '0' }, threads: { type: 'string' },
     autosave: { type: 'string', default: '60' }, sleep: { type: 'boolean' }, cheats: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   },
 });
@@ -45,7 +45,7 @@ if (existsSync(file)) {
   try { save = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { console.error(`${file} can't be read (${e}). An older copy may be beside it, ending in .bak`); process.exit(1); }
 }
 const room = new Room({
-  hz, world: v.name ?? save?.world ?? 'Our world', cheats: v.cheats, password: v.password || undefined, most: number('players', v.players!, 1, 16),
+  hz, world: v.name ?? save?.world ?? 'Our world', cheats: v.cheats, password: v.password || undefined, most: number('players', v.players!, 0, 10000),
   rests: v.sleep, seed: v.seed === undefined ? Math.floor(Math.random() * 1e6) : Number(v.seed), planner: threads ? pool(threads) : undefined,
 }, save);
 

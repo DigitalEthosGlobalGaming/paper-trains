@@ -2,7 +2,7 @@
 import * as T from 'three';
 import { COSTS, PAY, SHEET, type SignalKind, type StopKind } from '../../sim/data.ts';
 import { back, cell, cellOf, DX, DY, going, goingDir, goingNode, node, nx, ny, nz, step, turn } from '../../sim/grid.ts';
-import { findWay, planSignal, planStop, planTrack, standsOn, stopCost } from '../../sim/rules.ts';
+import { findWay, meets, planSignal, planStop, planTrack, standsOn, stopCost } from '../../sim/rules.ts';
 import type { Command } from '../../sim/sim.ts';
 import { isPlatform, type Stop } from '../../sim/track.ts';
 import type { Game } from '../game.ts';
@@ -31,7 +31,7 @@ export class Tools {
   up = 0;
   hint?: Hint;
   /** What's under the pointer, when only looking. */
-  over: { train?: number; stop?: number; town?: number; sheet?: string } = {};
+  over: { train?: number; stop?: number; town?: number; sheet?: string; /** Its name in routines. */ place?: string } = {};
   private game: Game;
   private marks: T.Group;
   private from?: number;
@@ -42,6 +42,7 @@ export class Tools {
   private at?: { x: number; z: number; y: number };
   private last: [number, number] = [0, 0];
   private stale = true;
+  private looked = 0;
   private plan?: Command;
   private lay?: Layout;
   private ghost?: T.Mesh;
@@ -101,7 +102,7 @@ export class Tools {
     if (this.tool === 'remove' || this.tool === 'copy') { this.corner = [x, z]; this.stale = true; return true; }
     return true;
   }
-  async up_(px: number, py: number) {
+  up_(px: number, py: number) {
     this.move(px, py); this.update();
     const c = this.plan, { game } = this;
     if (this.tool === 'track' || this.tool === 'wires') {
@@ -131,8 +132,12 @@ export class Tools {
   /** Works out what the tool would do here, once for each time something moved. */
   update() {
     const { game } = this, w = game.world;
+    const was = this.at;
     this.at = game.scene.view.pick(this.last[0], this.last[1], w.ground);
+    // The table may have moved under a still pointer, and so may a train.
+    if (!was !== !this.at || (was && this.at && Math.hypot(was.x - this.at.x, was.z - this.at.z) > 0.02) || (this.tool === 'look' && performance.now() - this.looked > 120)) this.stale = true;
     if (!this.stale) return;
+    this.looked = performance.now();
     this.stale = false;
     this.hint = undefined; this.plan = undefined;
     this.square.visible = false;
@@ -165,11 +170,12 @@ export class Tools {
     else if (this.at) {
       const x = Math.round(this.at.x), z = Math.round(this.at.z), o = w.track.cells.get(cell(x, z));
       const near = o ?? [[0, 1], [1, 1], [0, 2]].map(([a, b]) => w.track.cells.get(cell(x + a, z + b))).find(q => q !== undefined && q < 0);
-      if (near !== undefined && near > 0) { const s = w.track.stops.get(near); if (s?.kind === 'platform') over.town = s.of; else if (s?.kind === 'gate') { const [a, b] = [Math.floor(s.of! / 16384) - 8192, (s.of! % 16384) - 8192]; over.sheet = `${a},${b}`; } else if (s) over.stop = s.id; }
+      if (near !== undefined && near > 0) { const s = w.track.stops.get(near); if (s?.kind === 'platform') over.town = s.of; else if (s?.kind === 'gate') { const [a, b] = [Math.floor(s.of! / 16384) - 8192, (s.of! % 16384) - 8192]; over.sheet = `${a},${b}`; over.place = s.name; } else if (s) over.stop = s.id; }
       else if (near !== undefined) over.town = -1 - near;
       else if (w.track.stopAt.get(node(x, z, w.ground.high(x, z)))?.[0] && !isPlatform(w.track.stopAt.get(node(x, z, w.ground.high(x, z)))![0])) over.stop = w.track.stopAt.get(node(x, z, w.ground.high(x, z)))![0].id;
       else { const k = `${Math.floor(x / SHEET.size)},${Math.floor(z / SHEET.size)}`, s = w.sheets.get(k); if (s && !s.open) over.sheet = k; }
     }
+    over.place ??= over.town ? w.towns.get(over.town)?.name : over.stop ? w.track.stops.get(over.stop)?.name : undefined;
     this.over = over;
     game.scene.trains.hovered = over.train ?? 0;
   }
@@ -196,7 +202,8 @@ export class Tools {
     if (!plan.ok) { this.hint = { text: plan.why, bad: true, at: { x, y: y + 0.6, z } }; return; }
     let bridge = 0, tunnel = 0;
     for (const e of plan.edges) { const h = w.ground.high(nx(e.b), ny(e.b)); if (nz(e.b) > h) bridge++; else if (nz(e.b) < h) tunnel++; }
-    this.hint = { text: poor ? 'Not enough money' : [bridge && `${bridge} on bridges`, tunnel && `${tunnel} in tunnels`].filter(Boolean).join(', '), cost: plan.cost, bad: poor, at: { x, y: y + 0.6, z } };
+    const e = list.length - 4, square = !wire && !meets(w.board, step(list[e], list[e + 1], list[e + 2]), list[e + 1]);
+    this.hint = { text: poor ? 'Not enough money' : [square && 'Too sharp for trains to turn here', bridge && `${bridge} on bridges`, tunnel && `${tunnel} in tunnels`].filter(Boolean).join(', '), cost: plan.cost, bad: poor, at: { x, y: y + 0.6, z } };
     if (!poor && plan.edges.length) this.plan = { k: 'build', edges: list };
     else if (!poor) this.hint = { text: wire ? 'That’s wired already' : 'There’s track here already', at: { x, y: y + 0.6, z }, bad: true };
   }
