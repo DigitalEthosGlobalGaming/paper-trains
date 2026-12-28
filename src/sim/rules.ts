@@ -1,0 +1,248 @@
+/** What may be built, and what it costs. The server decides with these, and each screen uses the same ones to show the answer early. */
+import { COSTS, LOCKS, needText, TRACK, type SignalKind, type StopKind } from './data.ts';
+import { back, cell, cellOf, going, goingDir, goingNode, hash, Heap, len, node, nx, ny, nz, step, turn } from './grid.ts';
+import { FOREST, ROCK, WATER, type Ground } from './terrain.ts';
+import { isPlatform, platformEnd, type Edge, type Signal, type Stop, type Track } from './track.ts';
+
+export interface Board { track: Track; ground: Ground }
+export type Plan = { ok: true; cost: number; edges: Edge[]; signals: Signal[] } | { ok: false; why: string; at?: number };
+
+export function squareCost(b: Board, n: number) {
+  const x = nx(n), y = ny(n), z = nz(n), h = b.ground.high(x, y);
+  if (z < h) return TRACK.tunnel;
+  if (z > h) return TRACK.bridge + TRACK.step * (z - h);
+  const k = b.ground.kind(x, y);
+  return k === WATER ? TRACK.water : k === FOREST ? TRACK.forest : k === ROCK ? TRACK.rock : TRACK.flat;
+}
+export const edgeCost = (b: Board, a: number, z: number, d: number) => Math.round(((squareCost(b, a) + squareCost(b, z)) / 2) * len(d));
+export const inTunnel = (g: Ground, n: number) => nz(n) < g.high(nx(n), ny(n));
+
+/** Why track can't go at a place, if it can't. */
+function badSquare(b: Board, n: number, d: number): string | undefined {
+  const x = nx(n), y = ny(n), z = nz(n);
+  if (!b.ground.open(x, y)) return 'That sheet is still face down';
+  if (z > TRACK.top) return 'Too high';
+  const h = b.ground.high(x, y);
+  if (z < h && h - z < TRACK.clear) return 'A tunnel needs more hill over it';
+  const o = b.track.cells.get(cellOf(n));
+  if (o !== undefined) {
+    const s = o > 0 ? b.track.stops.get(o) : undefined;
+    if (s && isPlatform(s)) {
+      const out = n === s.node ? back(s.dir) : n === platformEnd(s) ? s.dir : -1;
+      if (out < 0) return 'Track joins a platform at its ends';
+      if (turn(out, d) > 1) return 'Leave the platform in a straighter line';
+    } else return 'There’s a building in the way';
+  }
+  if (b.track.stopAt.get(n)?.some(s => s.kind === 'depot') ) return 'That’s inside a depot';
+}
+
+/**
+ * Checks some new track. `list` holds four numbers for each square laid: where from, which way, how much it climbs, and
+ * whether to string wire over it.
+ */
+export function planTrack(b: Board, owner: number, list: number[], signals: [number, SignalKind][] = []): Plan {
+  const fresh = new Map<number, Edge>();
+  const levels = new Map<number, number[]>();
+  let cost = 0;
+  const fail = (why: string, at?: number): Plan => ({ ok: false, why, at });
+  if (list.length > 4 * 600) return fail('That’s a lot of track in one go');
+  for (let i = 0; i + 3 < list.length; i += 4) {
+    let a = list[i], d = list[i + 1], dz = list[i + 2];
+    const wire = !!list[i + 3];
+    if (nz(a) + dz < 0) return fail('Too low', a);
+    let z = step(a, d, dz);
+    if (d > 3) { [a, z] = [z, a]; d = back(d); dz = -dz; }
+    const k = going(a, d);
+    const there = b.track.edges.get(k);
+    if (there) {
+      if (there.dz !== dz) return fail('There’s track in the way', a);
+      if (wire && !there.wire && !fresh.has(k)) { fresh.set(k, { ...there, block: undefined, wire: true }); cost += TRACK.wire; }
+      continue;
+    }
+    if (fresh.has(k)) continue;
+    for (const [n, dir] of [[a, d], [z, back(d)]]) {
+      const why = badSquare(b, n, dir);
+      if (why) return fail(why, n);
+      const c = cellOf(n);
+      for (const l of [...(b.track.levels.get(c) ?? []), ...(levels.get(c) ?? [])])
+        if (l !== nz(n) && Math.abs(l - nz(n)) < TRACK.clear) return fail('Too close to the track above or below', n);
+      const l = levels.get(c);
+      if (l) l.push(nz(n)); else levels.set(c, [nz(n)]);
+      if (b.track.hasSignal(n) && b.track.degree(n) >= 2) return fail('Move the signal first', n);
+    }
+    const e: Edge = { k, a, b: z, d, dz, owner, wire, cost: edgeCost(b, a, z, d) + (wire ? TRACK.wire : 0) };
+    for (const x of b.track.crossing(e)) if (x.dz || dz || nz(x.a) !== nz(a)) return fail('Slopes can’t cross', a);
+    fresh.set(k, e);
+    cost += e.cost;
+  }
+  const put: Signal[] = [];
+  const count = (n: number) => {
+    let c = 0;
+    for (let d = 0; d < 8; d++) if (b.track.edgeAt(n, d) || fresh.has(d < 4 ? going(n, d) : -1)) c++;
+    for (const e of fresh.values()) if (e.b === n && !b.track.edgeAt(n, back(e.d))) c++;
+    return c;
+  };
+  for (const [at, kind] of signals) {
+    if (b.track.signals.has(at)) continue;
+    if (count(goingNode(at)) !== 2) return fail('Signals go on plain track, not junctions', goingNode(at));
+    put.push({ at, kind, owner });
+    cost += COSTS.signal[kind];
+  }
+  return { ok: true, cost, edges: [...fresh.values()], signals: put };
+}
+
+/** Checks one signal. A signal already there changes kind, or is taken away by `remove`. */
+export function planSignal(b: Board, owner: number, at: number, kind: SignalKind): { cost: number } | string {
+  const n = goingNode(at), t = b.track;
+  if (!t.adj.has(n)) return 'Signals go beside track';
+  if (t.degree(n) !== 2) return 'Signals go on plain track, not junctions';
+  if (!t.edgeAt(n, goingDir(at))) return 'Point it along the track';
+  if (t.insidePlatform(n)) return 'Signals go outside the platform';
+  const e = t.edgeAt(n, goingDir(at))!;
+  const others = t.adj.get(n)!.filter(x => x && x.owner !== owner && x.owner >= 0);
+  if (others.length === 2 || (e.owner !== owner && others.length)) return 'That’s someone else’s track';
+  const was = t.signals.get(at);
+  if (was?.kind === kind) return 'That signal is already here';
+  if (was && was.owner !== owner) return 'That’s someone else’s signal';
+  return { cost: COSTS.signal[kind] - (was ? COSTS.signal[was.kind] : 0) };
+}
+
+export function stopCost(kind: StopKind): number {
+  return (COSTS as unknown as Record<string, number>)[kind] ?? 0;
+}
+const flatAndFree = (b: Board, x: number, y: number): string | undefined => {
+  if (!b.ground.open(x, y)) return 'That sheet is still face down';
+  if (b.ground.high(x, y)) return 'It needs flat ground';
+  if (b.ground.kind(x, y) === WATER) return 'It needs dry ground';
+  if (b.track.cells.has(cell(x, y))) return 'There’s something here already';
+  if (b.track.levels.has(cell(x, y))) return 'There’s track here';
+};
+/** Checks a depot, fuel stop, siding, yard, waypoint or substation. `dir` is the way out, or the side to stand on. */
+export function planStop(b: Board, kind: StopKind, n: number, dir: number): string | undefined {
+  const x = nx(n), y = ny(n);
+  if (kind === 'platform' || kind === 'gate') return 'Towns build those';
+  if (kind === 'substation') return flatAndFree(b, x, y);
+  if (kind === 'depot') {
+    if (nz(n) || dir & 1) return 'It needs flat ground';
+    const bad = flatAndFree(b, x, y);
+    if (bad) return bad;
+    const front = step(n, dir);
+    if (b.ground.high(nx(front), ny(front))) return 'The doors need open ground in front';
+    return badSquare(b, front, back(dir)) ?? (b.track.hasSignal(front) ? 'Move the signal first' : undefined)
+      ?? ((b.track.levels.get(cellOf(front)) ?? []).some(z => z && z < TRACK.clear) ? 'The doors need open ground in front' : undefined);
+  }
+  if (!b.track.adj.has(n)) return 'Place it on track';
+  if (b.track.cells.has(cellOf(n))) return 'There’s something here already';
+  if (b.track.stopAt.has(n)) return 'There’s something here already';
+  if (b.track.degree(n) > 2) return 'Place it on plain track, not a junction';
+  if (kind === 'waypoint') return;
+  if (nz(n) !== b.ground.high(x, y)) return 'It needs track on the ground';
+  const s = step(n, dir);
+  if (b.ground.high(nx(s), ny(s)) !== nz(n)) return 'It needs level ground beside the track';
+  if (b.track.cells.has(cellOf(s)) || b.track.levels.has(cellOf(s))) return 'It needs a free square beside the track';
+  if (!b.ground.open(nx(s), ny(s)) || b.ground.kind(nx(s), ny(s)) === WATER) return 'It needs dry ground beside the track';
+}
+/** The square a stop's building stands on, if it has one. */
+export const standsOn = (s: { kind: StopKind; node: number; dir: number }) =>
+  s.kind === 'waypoint' || s.kind === 'platform' || s.kind === 'gate' ? undefined
+    : s.kind === 'depot' || s.kind === 'substation' ? cellOf(s.node) : cellOf(step(s.node, s.dir));
+
+export const locked = (has: ReadonlySet<string> | string[], what: string) => {
+  const m = LOCKS[what];
+  return m && !(Array.isArray(has) ? has.includes(what) : has.has(what)) ? m : undefined;
+};
+export const lockText = (what: string) => (LOCKS[what] ? needText(LOCKS[what]) : '');
+
+/**
+ * Finds a good way to lay track between two places: cheap, smooth, and going under hills and over water by itself.
+ * `up` is how high the far end should be. Existing track is free to follow, unless it should keep
+ * `apart`. Gives a list for `planTrack`.
+ */
+export function findWay(b: Board, from: number, to: [number, number], up: number, wire = false, heading = -1, apart = false): number[] | undefined {
+  const [tx, ty] = to;
+  const ends = b.track.levels.get(cell(tx, ty));
+  const goal = ends?.length && !ends.includes(up) ? ends[0] : up;
+  if (nx(from) === tx && ny(from) === ty) return [];
+  const heap = new Heap<number>();
+  const cost = new Map<number, number>(), prev = new Map<number, number>(), closed = new Set<number>();
+  const least = TRACK.flat;
+  const guess = (n: number) => {
+    const ax = Math.abs(nx(n) - tx), ay = Math.abs(ny(n) - ty);
+    return (Math.max(ax, ay) + 0.4142 * Math.min(ax, ay)) * least;
+  };
+  const free = new Map<number, number>();
+  const price = (n: number, d: number) => {
+    const g = going(n, d);
+    let p = free.get(g);
+    if (p === undefined) {
+      p = squareCost(b, n);
+      if (badSquare(b, n, d)) p = Infinity;
+      else {
+        const ls = b.track.levels.get(cellOf(n));
+        if (ls) for (const l of ls) if (l !== nz(n) && Math.abs(l - nz(n)) < TRACK.clear) p = Infinity;
+      }
+      free.set(g, p);
+    }
+    return p;
+  };
+  const push = (g: number, c: number, p: number, n: number) => {
+    if (c >= (cost.get(g) ?? Infinity)) return;
+    cost.set(g, c);
+    prev.set(g, p);
+    heap.push(c + guess(n) * (apart ? 1.6 : 1.05), g);
+  };
+  // A state is a place and the way it was entered.
+  const out = b.track.adj.get(from);
+  const open = [0, 1, 2, 3, 4, 5, 6, 7].filter(d => {
+    if (heading >= 0) return turn(d, heading) <= 1;
+    // Carry on from the end of a line, or branch off smoothly.
+    if (!out || !out.some(Boolean)) return true;
+    return out.some((e, i) => e && turn(back(i), d) <= 1);
+  });
+  const crosses = (a: number, d: number, dz: number) => {
+    const e = d > 3 ? { a: step(a, d, dz), d: back(d), dz: -dz } : { a, d, dz };
+    return b.track.crossing(e).some(x => x.dz || dz || nz(x.a) !== nz(e.a));
+  };
+  let tries = 0;
+  const expand = (n: number, dirs: number[], c: number, g: number, last: number) => {
+    for (const d of dirs)
+      for (let dz = -1; dz <= 1; dz++) {
+        const z = nz(n) + dz;
+        if (z < 0 || z > TRACK.top) continue;
+        const m = step(n, d, dz);
+        const e = b.track.edgeAt(n, d);
+        let add: number;
+        if (e) {
+          if (apart || (e.a === n ? e.dz : -e.dz) !== dz) continue;
+          add = 0.5;
+        } else {
+          const p = price(n, d) + price(m, back(d));
+          if (p === Infinity || crosses(n, d, dz)) continue;
+          // Kept apart, it may only cross other lines squarely, and never curves on to them.
+          if (apart && ((b.track.adj.has(m) && !(nx(m) === tx && ny(m) === ty) && b.track.adj.get(m)!.some((x, i) => x && turn(i, d) !== 2)) || (n !== from && b.track.adj.has(n) && last !== d))) continue;
+          if (b.track.hasSignal(m) || (b.track.hasSignal(n) && n !== from)) continue;
+          add = (p / 2) * len(d) + (b.track.adj.has(m) && !(nx(m) === tx && ny(m) === ty) ? 10 : 0);
+        }
+        add += last >= 0 && last !== d ? 3 : 0;
+        push(going(m, d), c + add + Math.abs(dz) * 2, g, m);
+      }
+  };
+  expand(from, open, 0, -1, heading);
+  while (heap.size && tries++ < 60000) {
+    const g = heap.pop()!;
+    if (closed.has(g)) continue;
+    closed.add(g);
+    const n = goingNode(g), d = goingDir(g);
+    if (nx(n) === tx && ny(n) === ty && nz(n) === goal) {
+      const list: number[] = [];
+      for (let k = g; k !== -1; k = prev.get(k)!) {
+        const dir = goingDir(k), m = goingNode(k), p = prev.get(k)!;
+        const was = p === -1 ? from : goingNode(p);
+        list.unshift(was, dir, nz(m) - nz(was), wire ? 1 : 0);
+      }
+      return list;
+    }
+    expand(n, [d, (d + 1) & 7, (d - 1) & 7], cost.get(g)!, g, d);
+  }
+}
+export { hash };
