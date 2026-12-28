@@ -1,0 +1,14 @@
+:root {
+  --cream: #f4ecd9; --ink: #1e2432; --soft: #4b4a4c; --line: #a8956c; --brick: #8c3214; --navy: #31435f; --mustard: #d29a36; --teal: #5c7b8a; --violet: #8a60b6;
+  --title: 'Lilita One', Nunito, sans-serif;
+}
+* { box-sizing: border-box; min-width: 0; -webkit-tap-highlight-color: transparent; }
+html, body { height: 100%; }
+body { margin: 0; overflow: hidden; background: #3a2a20; color: var(--ink); font: 700 15px/1.3 Nunito, system-ui, sans-serif; overscroll-behavior: none; user-select: none; -webkit-user-select: none; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; touch-action: manipulation; border: 1px solid transparent; background: none; padding: 0; }
+button:disabled { cursor: default; }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; box-shadow: 0 0 0 3px #ffce54; }
+[hidden] { display: none !important; }
+#stage { position: fixed; inset: 0; background: radial-gradient(#0000 40%, #0009), url(/textures/wood.jpg) center / cover #a39384; background-blend-mode: normal, multiply; }
+#board { width: 100%; height: 100%; display: block; touch-action: none; }

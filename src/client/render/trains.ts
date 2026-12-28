@@ -1,0 +1,188 @@
+/** Draws every train in view, worked out from its path and speed at the moment being drawn. */
+import * as T from 'three';
+import { ENGINES, ENGINE_IDS, LIVERIES, WAGON_IDS, GOOD_IDS, WAGONS, type EngineId, type GoodId, type WagonId } from '../../sim/data.ts';
+import { going } from '../../sim/grid.ts';
+import { placeAt, speedAt } from '../../sim/motion.ts';
+import type { Block } from '../../sim/track.ts';
+import { setting } from '../settings.ts';
+import type { Seen, World } from '../state/world.ts';
+import type { Effects } from './effects.ts';
+import { ARROW, CARGO_MODELS, DASH, ENGINE_MODELS, TROUBLE, WAGON_MODELS } from './models.ts';
+import { Batch, fold, rgb, type Colour } from './paper.ts';
+import { indexAt, sample, type Spot } from './way.ts';
+
+const RIDE = 0.075;
+export interface Drawn { id: number; x: number; y: number; z: number; yaw: number; s: number; v: number; hidden: boolean }
+interface Memory extends Drawn { ox: number; oy: number; oz: number; jumps: number; puffed: number; at: number; tip: number }
+const FADE = 0.16, LOST = 4;
+/** Where the smoke comes out, along the engine and up. */
+const STACK: Partial<Record<EngineId, [number, number]>> = { steam1: [0.28, 1.12], steam2: [0.36, 1.0], diesel: [-0.26, 0.95], diesel2: [-0.12, 0.85] };
+
+export class TrainView {
+  readonly group = new T.Group();
+  readonly drawn = new Map<number, Memory>();
+  /** Blocks with a train in them or on its way, and signals a train has been let past. */
+  busy = new Set<Block>();
+  granted = new Set<number>();
+  /** How often trains have used each piece of track lately. */
+  readonly use = new Map<number, number>();
+  selected = new Set<number>();
+  hovered = 0;
+  private engines = {} as Record<EngineId, Batch[]>;
+  private wagons = {} as Record<WagonId, Batch[]>;
+  private cargo = {} as Record<GoodId, Batch[]>;
+  private arrows = new Batch(fold(ARROW), 64); private dashes = new Batch(fold(DASH), 64);
+  private flags = new Batch(fold(TROUBLE), 8);
+  private rings = new Batch(fold(p => { p.col('gold', 1.3).loft([[[0, 0, -0.001], [0.26, 0.4, 0], [-0.26, 0.4, 0]], [[0, 0, 0.05], [0.26, 0.4, 0.05], [-0.26, 0.4, 0.05]]]); }), 8);
+  private all: Batch[] = [];
+  private tints = LIVERIES.map(l => rgb(l as Colour));
+  private world: World; private effects: Effects;
+  private swept = 0;
+  private a: Spot = { x: 0, y: 0, z: 0 }; private b: Spot = { x: 0, y: 0, z: 0 };
+  /** How many were drawn, for the frame counter. */
+  shown = 0;
+
+  constructor(world: World, effects: Effects) {
+    this.world = world; this.effects = effects;
+    const two = (r: Parameters<typeof fold>[0]) => [new Batch(fold(r), 16), new Batch(fold(r, 1), 32, { shadow: false })];
+    for (const id of ENGINE_IDS) this.engines[id] = two(ENGINE_MODELS[id]);
+    for (const id of WAGON_IDS) this.wagons[id] = two(WAGON_MODELS[id]);
+    for (const id of GOOD_IDS) this.cargo[id] = two(CARGO_MODELS[id]);
+    this.all = [...Object.values(this.engines).flat(), ...Object.values(this.wagons).flat(), ...Object.values(this.cargo).flat(), this.arrows, this.dashes, this.flags, this.rings];
+    for (const b of this.all) this.group.add(b.mesh);
+    world.on('gone', t => this.drawn.delete(t.id));
+  }
+  size(t: Seen) { return 1 + t.cars.length; }
+  /** The middle of a train as it's drawn. */
+  middle(id: number): { x: number; y: number; z: number } | undefined {
+    const t = this.world.trains.get(id), d = this.drawn.get(id);
+    if (!t || !d) return;
+    if (t.stored) { const s = this.world.track.stops.get(t.here); if (s) { sample(t.path, 0, this.a); return { ...this.a }; } }
+    sample(t.path, d.s - this.size(t) / 2, this.a);
+    return { x: this.a.x + d.ox, y: this.a.y, z: this.a.z + d.oz };
+  }
+
+  update(dt: number, cx: number, cz: number, distance: number, building: boolean) {
+    const { world: w } = this, now = w.now, steam = setting<boolean>('smoke');
+    const reach = Math.max(34, distance * 1.45), flat = distance > 105, plain = distance > 42 ? 1 : 0;
+    for (const b of this.all) b.clear();
+    this.shown = 0;
+    const fade = Math.exp(-dt / FADE);
+    for (const t of w.trains.values()) {
+      let m = this.drawn.get(t.id);
+      const was = m && { x: m.x, y: m.y, z: m.z, s: m.s };
+      w.catchUp(t);
+      const s = placeAt(t.motion, now), v = speedAt(t.motion, now);
+      sample(t.path, s, this.a);
+      if (!m) this.drawn.set(t.id, (m = { id: t.id, x: this.a.x, y: this.a.y, z: this.a.z, yaw: 0, s, v, hidden: t.stored, ox: 0, oy: 0, oz: 0, jumps: t.jumps, puffed: 0, at: now, tip: 0 }));
+      m.ox *= fade; m.oy *= fade; m.oz *= fade;
+      if (m.jumps !== t.jumps && was) {
+        // News changed where it should be. Carry on from where it was drawn, and slide over.
+        m.jumps = t.jumps;
+        const step = m.v * dt, dx = was.x - this.a.x, dz = was.z - this.a.z, off = Math.hypot(dx, dz);
+        if (!t.stored && !m.hidden && off > step * 1.6 + 0.03 && off < LOST) { const k = (off - step) / off; m.ox = dx * k; m.oy = (was.y - this.a.y) * k; m.oz = dz * k; } else if (off >= LOST) m.ox = m.oy = m.oz = 0;
+      }
+      m.x = this.a.x + m.ox; m.y = this.a.y + m.oy; m.z = this.a.z + m.oz; m.s = s; m.v = v; m.hidden = t.stored;
+      if (t.stored) continue;
+      if (Math.abs(m.x - cx) > reach + 12 || Math.abs(m.z - cz) > reach + 12) continue;
+      this.shown++;
+      this.draw(t, m, flat, plain, steam && distance < 80, dt, building);
+    }
+    for (const b of this.all) b.done();
+    if ((this.swept -= dt) <= 0) { this.swept = 0.15; this.sweep(); }
+  }
+
+  private draw(t: Seen, m: Memory, flat: boolean, plain: number, steam: boolean, dt: number, building: boolean) {
+    const { a, b, world: w } = this, n = this.size(t), tint = this.tints[w.livery(t.owner)], p = t.path;
+    if (flat) {
+      const l = Math.min(n, 9), head = this.pose(p, m.s - 0.9, m, 0.6);
+      this.arrows.push(a.x, a.y + 0.3, a.z, head, tint, 0, 1, 1, 1, 0, 0, 1.9, 1, 1.9);
+      for (let k = 1; k < l; k += 2) { const yaw = this.pose(p, m.s - 1 - k * 1.2, m, 0.6); this.dashes.push(a.x, a.y + 0.3, a.z, yaw, tint, 0, 1, 1, 1, 0, 0, 1.7, 1, 1.5); }
+      if (t.state === 'flagged') { this.pose(p, m.s - 0.9, m, 0.6); this.flags.push(a.x, a.y + 0.4, a.z, 0, tint, w.now * 2, 1, 1, 1, 0, 0, 4); }
+      return;
+    }
+    const dry = w.fuelOf(t, m.s) <= 0 && ENGINES[t.engine].fuel !== 'wire', roll = m.s / 0.1;
+    let last = NaN, tight = 0;
+    for (let k = 0; k < n; k++) {
+      // Pushed from behind, the engine is the last thing in the row, and everything looks the other way.
+      const car = t.flip ? n - 2 - k : k - 1, at = m.s - 0.5 - k;
+      if (at < -0.45) continue;
+      let yaw = this.pose(p, at, m, 0.31);
+      const y = a.y + RIDE, pitch = Math.atan2(b.y, 0.62);
+      if (!Number.isNaN(last)) { let d = yaw - last; if (d > Math.PI) d -= 6.283; if (d < -Math.PI) d += 6.283; tight += (d - tight) * 0.6; }
+      last = yaw;
+      const lean = -tight * Math.min(1, m.v / 4) * 0.28;
+      const x = a.x, z = a.z;
+      if (car < 0) {
+        m.yaw = yaw;
+        const beat = m.v > 0.05 ? Math.sin(m.s * 5) * 0.012 : Math.sin(w.now * 2.6 + t.id) * 0.005, sag = dry ? 0.88 : 1;
+        // Leaning back as it pulls away, and forward as it stops.
+        const pull = Math.max(-1, Math.min(1, (m.v - (m.at || m.v)) / Math.max(dt, 0.004) / 3)); m.at = m.v; m.tip += (pull * 0.035 - m.tip) * Math.min(1, dt * 7);
+        const face = t.flip ? yaw + Math.PI : yaw, up = t.flip ? -pitch : pitch;
+        this.engines[t.engine][plain].push(x, y, z, face, tint, t.flip ? -roll : roll, 1, 1, 1, up + (t.flip ? -m.tip : m.tip) + (dry ? -0.05 : 0), t.flip ? -lean : lean, 1, sag + beat, 1);
+        this.smoke(t, m, x, y, z, face, dry, steam, dt);
+        if (t.state === 'flagged') this.flags.push(x, y + 0.75, z, 0, tint, w.now * 2.4, 1);
+        if (this.selected.has(t.id) || this.hovered === t.id) this.rings.push(x, y + 1.5 + Math.sin(w.now * 4) * 0.08, z, -0.3 + Math.sin(w.now * 1.7) * 0.4, tint, 0, 1, 1, 1, 0, 0, this.selected.has(t.id) ? 1 : 0.7);
+      } else {
+        const c = t.cars[car];
+        this.wagons[c.kind][plain].push(x, y, z, yaw, tint, roll, 1, 1, 1, pitch, lean);
+        if (c.good && c.n > 0) this.cargo[c.good][plain].push(x, y, z, yaw, tint, 0, 1, c.n / WAGONS[c.kind].holds, 1, pitch, lean);
+      }
+      yaw = 0;
+    }
+    void building;
+  }
+  /** Puts a carriage's middle in `a`, and the way it climbs in `b`. Gives the way it looks. */
+  private pose(p: Seen['path'], s: number, m: Memory, half: number) {
+    const { a, b } = this;
+    sample(p, s + half, a); sample(p, s - half, b);
+    let dx = a.x - b.x, dz = a.z - b.z;
+    const dy = a.y - b.y;
+    if (Math.abs(dx) + Math.abs(dz) < 1e-3) { const i = Math.min(p.n.length - 2, indexAt(p, Math.max(0, s))); if (i >= 0) { sample(p, p.c[i + 1], a); sample(p, p.c[i], b); dx = a.x - b.x; dz = a.z - b.z; sample(p, s, a); sample(p, s, b); } }
+    a.x = (a.x + b.x) / 2 + m.ox; a.y = (a.y + b.y) / 2 + m.oy; a.z = (a.z + b.z) / 2 + m.oz; b.y = dy;
+    return Math.atan2(dz, dx);
+  }
+  private smoke(t: Seen, m: Memory, x: number, y: number, z: number, yaw: number, dry: boolean, steam: boolean, dt: number) {
+    const st = STACK[t.engine], c = Math.cos(yaw), s = Math.sin(yaw);
+    if (t.state === 'refuelling' && Math.random() < dt * 14) this.effects.pour(x, y, z, ENGINES[t.engine].fuel === 'diesel');
+    if (t.engine === 'electric') { if (steam && m.v > 1 && Math.random() < dt * 2.5) this.effects.spark(x - 0.02 * c, y + 1.17, z - 0.02 * s); return; }
+    if (!steam || dry || !st || (!m.v && !t.on)) return;
+    // A puff for each beat of the wheels, or a slow one while it waits.
+    const small = t.engine === 'diesel' || t.engine === 'diesel2';
+    m.puffed += m.v > 0.1 ? (m.v * dt) / (small ? 0.9 : 0.5) : dt * 0.7;
+    if (m.puffed < 1) return;
+    m.puffed = 0;
+    this.effects.puff(x + c * st[0], y + st[1], z + s * st[0], small ? 0.09 : t.engine === 'steam2' ? 0.17 : 0.14, small);
+  }
+
+  /** Works out which blocks are taken, from where trains are and how far each has been told it can go. */
+  private sweep() {
+    const { track } = this.world, now = this.world.now;
+    this.busy.clear(); this.granted.clear();
+    for (const t of this.world.trains.values()) {
+      if (t.stored) continue;
+      const p = t.path, s = placeAt(t.motion, now), n = p.d.length, from = Math.min(n - 1, indexAt(p, Math.max(0, s - this.size(t)))), head = indexAt(p, s), to = Math.min(n - 1, indexAt(p, t.motion.x));
+      for (let i = Math.max(0, from); i <= to; i++) {
+        const d = p.d[i], k = d < 4 ? going(p.n[i], d) : going(p.n[i + 1], (d + 4) & 7), b = track.edges.get(k)?.block;
+        if (b) this.busy.add(b);
+        if (i > head) this.granted.add(going(p.n[i], d));
+        if (i === head) this.use.set(k, (this.use.get(k) ?? 0) + 0.15);
+      }
+    }
+  }
+  /** Lets the record of busy track fade, about ten minutes at a time. */
+  forget(dt: number) { const k = Math.exp(-dt / 400); for (const [e, v] of this.use) if (v * k < 0.02) this.use.delete(e); else this.use.set(e, v * k); }
+
+  /** The train nearest the pointer, among those drawn close to it. */
+  pick(px: number, py: number, project: (x: number, y: number, z: number) => [number, number, boolean], scale: number): number {
+    let best = 0, least = Math.max(15, 0.62 * scale);
+    for (const t of this.world.trains.values()) {
+      const m = this.drawn.get(t.id);
+      if (!m || m.hidden) continue;
+      const [hx, hy, ok] = project(m.x, m.y + 0.5, m.z);
+      if (!ok || Math.hypot(hx - px, hy - py) > (this.size(t) + 1.5) * scale + 20) continue;
+      for (let k = 0; k < this.size(t); k++) { sample(t.path, m.s - 0.5 - k, this.a); const [x, y] = project(this.a.x + m.ox, this.a.y + 0.45, this.a.z + m.oz), d = Math.hypot(x - px, y - py); if (d < least) { least = d; best = t.id; } }
+    }
+    return best;
+  }
+}

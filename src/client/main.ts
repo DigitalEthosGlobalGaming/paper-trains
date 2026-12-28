@@ -1,0 +1,11 @@
+import './ui/css/base.css';
+import { workerLink } from './net/link.ts';
+import { PROTOCOL } from '../net/protocol.ts';
+import { World } from './state/world.ts';
+import { Scene } from './render/scene.ts';
+const link = workerLink({ options: { hz: 30, world: 'Test', cheats: true, seed: 1 }, threads: 1 });
+const w = new World(link);
+let s: Scene;
+link.hear = m => { w.hear(m); if (m.k === 'welcome') { s = new Scene(document.querySelector('canvas')!, w); s.begin(); (window as any).g = { w, s }; let last = performance.now(); const f = (t: number) => { requestAnimationFrame(f); const dt = Math.min(0.1, (t - last) / 1000); last = t; s.update(dt); s.draw(dt); }; requestAnimationFrame(f); } };
+link.lost = console.error;
+w.say({ k: 'hello', protocol: PROTOCOL, token: 'x'.repeat(20), name: 'A' });

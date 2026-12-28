@@ -1,0 +1,298 @@
+/* The card everything is cut from. Sprites come from "npm run sprites", and only this file names them.
+   A skin is a border-image: which part of the sprite is edge, then how wide to draw that edge.
+   Edges are drawn at half size or less, so they stay sharp on high-density screens. */
+:root {
+  --panel-cream: url(../sprites/panel-cream.webp) 36 fill / 18px;
+  --panel-navy: url(../sprites/panel-navy.webp) 48 fill / 24px;
+  /* The same card for something only as tall as a button. */
+  --panel-navy-small: url(../sprites/panel-navy.webp) 48 fill / 16px;
+  --panel-kraft: url(../sprites/panel-kraft.webp) 16 fill / 8px;
+  --button-mustard: url(../sprites/button-mustard.webp) 30 fill / 13px;
+  --button-navy: url(../sprites/button-navy.webp) 30 fill / 13px;
+  --button-cream: url(../sprites/button-cream.webp) 30 fill / 13px;
+  --button-brick: url(../sprites/button-brick.webp) 30 fill / 13px;
+  /* Cream on a mustard backing. */
+  --button-backed: url(../sprites/button-backed.webp) 30 fill / 13px;
+  /* Little flat price tags. */
+  --tag-mustard: url(../sprites/button-mustard.webp) 26 fill / 6px;
+  --tag-brick: url(../sprites/button-brick.webp) 26 fill / 6px;
+  --label: url(../sprites/label.webp) 18 fill / 8px;
+  /* The open tab is a different shape, with a foot along the bottom. */
+  --tab-mustard: url(../sprites/tab-mustard.webp) 26 30 25 30 fill / 11px 12px 9px 12px;
+  --tab-navy: url(../sprites/tab-navy.webp) 26 30 25 30 fill / 11px 12px 9px 12px;
+  --tab-brick: url(../sprites/tab-brick.webp) 26 30 25 30 fill / 11px 12px 9px 12px;
+  --slot-cream: url(../sprites/slot-cream.webp) 30 fill / 11px;
+  /* A filled middle covers the element's own background, so anything with a picture there needs this one. */
+  --slot-open: url(../sprites/slot-cream.webp) 30 / 11px;
+  --slot-grey: url(../sprites/slot-grey.webp) 38 fill / 15px;
+  /* Reaches past its box, so choosing a slot never moves anything. */
+  --slot-selected: url(../sprites/slot-selected.webp) 34 fill / 14px / 4px;
+  --trough: url(../sprites/trough.webp) 32 fill / 11px;
+  /* Whole sprites, for backgrounds. */
+  --image-badge: url(../sprites/badge.webp);
+  --image-banner: url(../sprites/banner.webp);
+  --image-bolt: url(../sprites/bolt.webp);
+  --image-close: url(../sprites/close.webp);
+  --image-list-arrow: url(../sprites/list-arrow.webp);
+  --image-slot-cream: url(../sprites/slot-cream.webp);
+  --image-tab-brick: url(../sprites/tab-brick.webp);
+  --image-tab-mustard: url(../sprites/tab-mustard.webp);
+  --image-tab-navy: url(../sprites/tab-navy.webp);
+  --image-tick: url(../sprites/tick.webp);
+}
+
+.icon::before {
+  content: '';
+  flex: none;
+  width: var(--icon-size, 18px);
+  height: var(--icon-size, 18px);
+  background: var(--icon) center / contain no-repeat;
+}
+.icon-coin {
+  --icon: url(../sprites/coin.webp);
+}
+.icon-badge {
+  --icon: url(../sprites/badge.webp);
+}
+.icon-heart {
+  --icon: url(../sprites/heart.webp);
+}
+.icon-bolt {
+  --icon: url(../sprites/bolt.webp);
+}
+.icon-mask {
+  --icon: url(../sprites/mask.webp);
+}
+.icon-skull {
+  --icon: url(../sprites/skull.webp);
+}
+.icon-price {
+  --icon: url(../sprites/price.webp);
+}
+.icon-lock {
+  --icon: url(../sprites/lock.webp);
+}
+.icon-link {
+  --icon: url(../sprites/link.webp);
+}
+.icon-up {
+  --icon: url(../sprites/up.webp);
+}
+.icon-aim {
+  --icon: url(../sprites/aim.webp);
+}
+.icon-pause {
+  --icon: url(../sprites/pause.webp);
+}
+.icon-play {
+  --icon: url(../sprites/play.webp);
+}
+.icon-fast {
+  --icon: url(../sprites/fast.webp);
+}
+.icon-gear {
+  --icon: url(../sprites/gear.webp);
+}
+.icon-camera {
+  --icon: url(../sprites/camera.webp);
+}
+.icon-close {
+  --icon: url(../sprites/close.webp);
+}
+.icon-tick {
+  --icon: url(../sprites/tick.webp);
+}
+
+/* Browsers only draw a border-image where there's a border. */
+.btn,
+.stat,
+.label,
+.gauge,
+.sheet:not(.menu) > div,
+.sheet input,
+.sheet select,
+#dock,
+#panel,
+.tabs button,
+#bar,
+.menu .page,
+#bar button,
+#bar em,
+#tag,
+#cheats,
+#toast {
+  border: 1px solid transparent;
+  background: none;
+}
+#dock,
+#panel,
+#cheats,
+.sheet:not(.menu) > div,
+.menu .book {
+  filter: drop-shadow(0 5px 7px #0007);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 0 16px 3px;
+  border-image: var(--button-navy);
+  color: var(--cream);
+}
+.btn.main,
+.btn[aria-pressed='true'] {
+  border-image: var(--button-mustard);
+  color: var(--ink);
+}
+.btn.light {
+  border-image: var(--button-backed);
+  color: var(--ink);
+}
+.btn.light[aria-pressed='true'] {
+  border-image: var(--button-navy);
+  color: var(--cream);
+}
+.btn.warn {
+  border-image: var(--button-brick);
+  color: #fff6e4;
+}
+/* Grey card with a folded corner always means "not now". */
+.btn:disabled {
+  border-image: var(--slot-grey);
+  color: var(--ink);
+}
+.btn,
+.tabs button,
+#bar button {
+  transition:
+    transform 0.08s,
+    filter 0.08s;
+}
+:is(.btn, .tabs button, #bar button):hover:enabled {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+:is(.btn, .tabs button, #bar button):active:enabled {
+  filter: brightness(0.93);
+  transform: translateY(2px);
+}
+
+/* Words on navy card go on a scrap of cream, so they're as easy to read as on the panels. */
+.label {
+  padding: 3px 10px 5px;
+  border-image: var(--label);
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+/* A strip of folded card in a trough. Its width uncovers more of the strip and never squashes it. */
+.gauge {
+  position: relative;
+  height: 26px;
+  padding: 5px;
+  border-image: var(--trough);
+}
+.gauge b {
+  display: block;
+  height: 100%;
+  background: url(../sprites/charge.webp) left center / auto 140% repeat-x;
+}
+
+/* Anything wrong gets a cross as well as a colour. */
+.bad {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--brick);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.btn, .tabs button, #bar button):enabled {
+    transform: none !important;
+  }
+}
+
+/* Stands in for artwork that hasn't been made yet. It's meant to look unfinished.
+   <div class="placeholder" data-asset="panel-kraft">   Find them all with: grep -rn "data-asset" apps/client/src */
+.placeholder {
+  position: relative;
+  border: 2px dashed #1e1a22;
+  background: repeating-linear-gradient(45deg, #fff 0 10px, #d9d9d9 10px 20px);
+  color: #1e1a22;
+}
+.placeholder::after {
+  content: 'ART: ' attr(data-asset);
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  padding: 0 4px;
+  background: #1e1a22;
+  color: #fff;
+  font: 700 10px/14px monospace;
+  pointer-events: none;
+}
+
+/* The sticker book's pictures. */
+.sticker-firstMatch {
+  --art: url(../sprites/sticker-firstMatch.webp);
+}
+.sticker-firstWin {
+  --art: url(../sprites/sticker-firstWin.webp);
+}
+.sticker-tenMatches {
+  --art: url(../sprites/sticker-tenMatches.webp);
+}
+.sticker-clean {
+  --art: url(../sprites/sticker-clean.webp);
+}
+.sticker-builder {
+  --art: url(../sprites/sticker-builder.webp);
+}
+.sticker-city {
+  --art: url(../sprites/sticker-city.webp);
+}
+.sticker-upgrader {
+  --art: url(../sprites/sticker-upgrader.webp);
+}
+.sticker-collector {
+  --art: url(../sprites/sticker-collector.webp);
+}
+.sticker-kills {
+  --art: url(../sprites/sticker-kills.webp);
+}
+.sticker-manyKills {
+  --art: url(../sprites/sticker-manyKills.webp);
+}
+.sticker-favourite {
+  --art: url(../sprites/sticker-favourite.webp);
+}
+.sticker-power {
+  --art: url(../sprites/sticker-power.webp);
+}
+.sticker-campaign {
+  --art: url(../sprites/sticker-campaign.webp);
+}
+.sticker-hard {
+  --art: url(../sprites/sticker-hard.webp);
+}
+.sticker-endless {
+  --art: url(../sprites/sticker-endless.webp);
+}
+.sticker-forever {
+  --art: url(../sprites/sticker-forever.webp);
+}
+.sticker-online {
+  --art: url(../sprites/sticker-online.webp);
+}
+.sticker-versus {
+  --art: url(../sprites/sticker-versus.webp);
+}
+.sticker-veteran {
+  --art: url(../sprites/sticker-veteran.webp);
+}
+.sticker-damage {
+  --art: url(../sprites/sticker-damage.webp);
+}
