@@ -1,0 +1,319 @@
+/** What the pointer does: laying track, placing signals and buildings, copying, clearing away, and choosing things to look at. */
+import * as T from 'three';
+import { COSTS, PAY, SHEET, type SignalKind, type StopKind } from '../../sim/data.ts';
+import { back, cell, cellOf, DX, DY, going, goingDir, goingNode, node, nx, ny, nz, step, turn } from '../../sim/grid.ts';
+import { findWay, planSignal, planStop, planTrack, standsOn, stopCost } from '../../sim/rules.ts';
+import type { Command } from '../../sim/sim.ts';
+import { isPlatform, type Stop } from '../../sim/track.ts';
+import type { Game } from '../game.ts';
+import { STEP, Soup } from '../render/ground.ts';
+import { DEPOT, FUEL, SIDING, SIGNALS, SUBSTATION_MODEL, WAYPOINT, YARD_MODEL, type Recipe } from '../render/models.ts';
+import { Batch, fold, rgb, type Colour } from '../render/paper.ts';
+import { TrackView } from '../render/track.ts';
+import { LIVERIES } from '../../sim/data.ts';
+
+export type Tool = 'look' | 'track' | 'signals' | 'structures' | 'wires' | 'copy' | 'paste' | 'remove';
+export type Built = Exclude<StopKind, 'platform' | 'gate'>;
+export const BUILT: [kind: Built, fuel: 'coal' | 'diesel' | undefined, name: string, picture: string, lock: string][] = [
+  ['depot', undefined, 'Depot', 'depot', ''], ['fuel', 'coal', 'Coal stop', 'coalstop', 'fuel'], ['fuel', 'diesel', 'Diesel stop', 'dieselstop', 'fuel'], ['siding', undefined, 'Waiting siding', 'siding', 'siding'],
+  ['yard', undefined, 'Storage yard', 'yard', 'yard'], ['waypoint', undefined, 'Waypoint', 'waypoint', 'waypoint'], ['substation', undefined, 'Substation', 'substation', 'substation'],
+];
+export const KINDS: [SignalKind, string][] = [['block', 'Block signal'], ['chain', 'Chain signal'], ['priority', 'Priority signal']];
+interface Layout { edges: [number, number, number, number, number, number][]; signals: [number, number, number, number, SignalKind][]; w: number; h: number }
+export interface Hint { text: string; cost?: number; bad?: boolean; at: { x: number; y: number; z: number } }
+
+export class Tools {
+  tool: Tool = 'look';
+  kind: SignalKind = 'block';
+  twoWay = true;
+  built = 0;
+  /** How many steps above the ground new track ends. */
+  up = 0;
+  hint?: Hint;
+  /** What's under the pointer, when only looking. */
+  over: { train?: number; stop?: number; town?: number; sheet?: string } = {};
+  private game: Game;
+  private marks: T.Group;
+  private from?: number;
+  private heading = -1;
+  private dragged = false;
+  private corner?: [number, number];
+  private spun?: number;
+  private at?: { x: number; z: number; y: number };
+  private last: [number, number] = [0, 0];
+  private stale = true;
+  private plan?: Command;
+  private lay?: Layout;
+  private ghost?: T.Mesh;
+  private ghostMaterial = new T.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.86, depthTest: false, depthWrite: false, side: T.DoubleSide });
+  private models = new Map<string, Batch>();
+  private square: T.Mesh;
+  private seen = '';
+
+  constructor(game: Game) {
+    this.game = game;
+    this.marks = game.scene.marks;
+    const s = new Soup(), c = [0.85, 0.8, 0.65];
+    for (const [a, b] of [[0, 1], [1, 2], [2, 3], [3, 0]]) { const p = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]], q = (i: number, k: number) => [p[i][0] * k, 0, p[i][1] * k]; s.quad(q(a, 1), q(b, 1), q(b, 0.84), q(a, 0.84), c); }
+    this.square = s.mesh(this.ghostMaterial, false);
+    this.square.renderOrder = 6; this.square.visible = false;
+    this.marks.add(this.square);
+    game.world.on('track', () => { this.stale = true; });
+  }
+  pick(t: Tool) {
+    this.tool = t; this.from = undefined; this.heading = -1; this.corner = undefined; this.spun = undefined; this.stale = true; this.plan = undefined; this.seen = '';
+    this.game.scene.building = t !== 'look';
+    this.game.scene.track.xray(t !== 'look');
+    this.game.overlay();
+    this.clear();
+  }
+  get structure() { return BUILT[this.built]; }
+  /** Backs out one step. Says whether there was anything to back out of. */
+  cancel() {
+    if (this.from !== undefined || this.corner) { this.from = undefined; this.corner = undefined; this.heading = -1; this.stale = true; return true; }
+    if (this.tool === 'look') return false;
+    this.pick('look');
+    return true;
+  }
+  raise(by: number) {
+    if (this.tool === 'signals') { const l = KINDS.filter(([k]) => this.game.world.has(k)); if (l.length) this.kind = l[(l.findIndex(([k]) => k === this.kind) + by + l.length) % l.length][0]; }
+    else if (this.tool === 'structures') this.built = (this.built + by + BUILT.length) % BUILT.length;
+    else this.up = Math.max(0, Math.min(6, this.up + by));
+    this.stale = true;
+  }
+  spin() {
+    if (this.tool === 'signals') this.twoWay = !this.twoWay;
+    else if (this.tool === 'paste' && this.lay) this.lay = turned(this.lay);
+    else this.spun = ((this.spun ?? this.shown) + 2) & 7;
+    this.stale = true;
+  }
+  private shown = 0;
+
+  // ---- The pointer
+  move(px: number, py: number) { this.last = [px, py]; this.stale = true; }
+  /** A press. Returns whether the tool wants it, or it should move the camera. */
+  down(px: number, py: number): boolean {
+    this.move(px, py); this.update();
+    if (this.tool === 'look' || !this.at) return false;
+    const x = Math.round(this.at.x), z = Math.round(this.at.z);
+    this.dragged = false;
+    if (this.tool === 'track' || this.tool === 'wires') { if (this.from === undefined) { this.from = this.begin(x, z); this.heading = -1; this.stale = true; this.game.feel.play('tick', 'tiny', undefined, { sound: 'tick' }); } return true; }
+    if (this.tool === 'remove' || this.tool === 'copy') { this.corner = [x, z]; this.stale = true; return true; }
+    return true;
+  }
+  async up_(px: number, py: number) {
+    this.move(px, py); this.update();
+    const c = this.plan, { game } = this;
+    if (this.tool === 'track' || this.tool === 'wires') {
+      if (this.from === undefined || !this.dragged) return;
+      if (!c) { if (this.hint?.bad) this.refuse(this.hint.text); return; }
+      const l = (c as Command & { k: 'build' }).edges, i = l.length - 4, end = step(l[i], l[i + 1], l[i + 2]);
+      this.game.build(c);
+      // Carry on from where it ended.
+      this.from = game.world.track.degree(end) > 1 ? undefined : end; this.heading = l[i + 1]; this.dragged = false; this.plan = undefined; this.stale = true;
+      return;
+    }
+    if (this.tool === 'copy') {
+      const l = this.lay_();
+      this.corner = undefined;
+      if (l) { this.lay = l; this.pick('paste'); game.toast('Copied. Click to lay it down, and turn it first if you like'); } else this.refuse('There’s no track in there to copy');
+      return;
+    }
+    if (this.tool === 'remove') { this.corner = undefined; this.stale = true; if (c) game.build(c); else this.refuse(this.hint?.text ?? 'There’s nothing of yours there'); return; }
+    if (c) { game.build(c); this.spun = undefined; this.stale = true; if (this.tool === 'signals' && this.twoWay) { const s = c as Command & { k: 'signal' }, n = goingNode(s.at), o = game.world.track.adj.get(n)?.findIndex((e, d) => e && d !== goingDir(s.at)); if (o !== undefined && o >= 0 && game.world.track.signals.get(going(n, o))?.kind !== s.kind) game.build({ k: 'signal', at: going(n, o), kind: s.kind }, true); } } else if (this.hint?.bad) this.refuse(this.hint.text);
+  }
+  private refuse(why: string) { this.game.no(why); }
+  private begin(x: number, z: number) {
+    const w = this.game.world, l = w.track.levels.get(cell(x, z)), want = w.ground.high(x, z) + this.up;
+    return node(x, z, l?.length ? l.reduce((a, b) => (Math.abs(b - want) < Math.abs(a - want) ? b : a)) : Math.min(6, want));
+  }
+
+  /** Works out what the tool would do here, once for each time something moved. */
+  update() {
+    const { game } = this, w = game.world;
+    this.at = game.scene.view.pick(this.last[0], this.last[1], w.ground);
+    if (!this.stale) return;
+    this.stale = false;
+    this.hint = undefined; this.plan = undefined;
+    this.square.visible = false;
+    for (const b of this.models.values()) { b.clear(); }
+    const at = this.at;
+    if (!at) { this.shape(); return this.flush(); }
+    const x = Math.round(at.x), z = Math.round(at.z);
+    if (this.tool === 'look') this.look();
+    else if (this.tool === 'track' || this.tool === 'wires') this.track(x, z);
+    else if (this.tool === 'signals') this.signal(at);
+    else if (this.tool === 'structures') this.place(at, x, z);
+    else if (this.tool === 'paste') this.paste(x, z);
+    else this.area(x, z);
+    this.flush();
+  }
+  private flush() { for (const b of this.models.values()) b.done(); }
+  private clear() { this.shape(); this.square.visible = false; this.hint = undefined; for (const b of this.models.values()) b.clear(); this.flush(); }
+  private shape(g?: T.BufferGeometry) {
+    if (this.ghost) { this.marks.remove(this.ghost); this.ghost.geometry.dispose(); this.ghost = undefined; }
+    if (g) { this.ghost = new T.Mesh(g, this.ghostMaterial); this.ghost.renderOrder = 5; this.marks.add(this.ghost); }
+  }
+  private model(name: string, r: Recipe) { let b = this.models.get(name); if (!b) { this.models.set(name, (b = new Batch(fold(r), 2))); this.marks.add(b.mesh); } return b; }
+  private box(x: number, y: number, z: number, sx = 1, sz = 1) { this.square.visible = true; this.square.position.set(x, y + 0.06, z); this.square.scale.set(sx, 1, sz); }
+
+  private look() {
+    const { game } = this, w = game.world, v = game.scene.view, over: Tools['over'] = {};
+    this.shape();
+    const t = game.scene.trains.pick(this.last[0], this.last[1], (x, y, z) => v.project(x, y, z), v.camera.projectionMatrix.elements[5] * innerHeight / 2 / v.cfar);
+    if (t) over.train = t;
+    else if (this.at) {
+      const x = Math.round(this.at.x), z = Math.round(this.at.z), o = w.track.cells.get(cell(x, z));
+      const near = o ?? [[0, 1], [1, 1], [0, 2]].map(([a, b]) => w.track.cells.get(cell(x + a, z + b))).find(q => q !== undefined && q < 0);
+      if (near !== undefined && near > 0) { const s = w.track.stops.get(near); if (s?.kind === 'platform') over.town = s.of; else if (s?.kind === 'gate') { const [a, b] = [Math.floor(s.of! / 16384) - 8192, (s.of! % 16384) - 8192]; over.sheet = `${a},${b}`; } else if (s) over.stop = s.id; }
+      else if (near !== undefined) over.town = -1 - near;
+      else if (w.track.stopAt.get(node(x, z, w.ground.high(x, z)))?.[0] && !isPlatform(w.track.stopAt.get(node(x, z, w.ground.high(x, z)))![0])) over.stop = w.track.stopAt.get(node(x, z, w.ground.high(x, z)))![0].id;
+      else { const k = `${Math.floor(x / SHEET.size)},${Math.floor(z / SHEET.size)}`, s = w.sheets.get(k); if (s && !s.open) over.sheet = k; }
+    }
+    this.over = over;
+    game.scene.trains.hovered = over.train ?? 0;
+  }
+
+  private track(x: number, z: number) {
+    const { game } = this, w = game.world, wire = this.tool === 'wires';
+    const high = w.ground.high(x, z), l = w.track.levels.get(cell(x, z)), up = Math.min(6, high + this.up), y = (l?.[0] ?? up) * STEP;
+    this.box(x, y, z);
+    if (this.from === undefined) { this.shape(); if (this.up) this.hint = { text: `${this.up} up`, at: { x, y: y + 0.6, z } }; this.dragged = false; return; }
+    const fx = nx(this.from), fz = ny(this.from);
+    if (fx === x && fz === z) { this.shape(); return; }
+    this.dragged = true;
+    const key = `${this.from},${x},${z},${this.up},${w.track.version}`;
+    if (key !== this.seen) {
+      this.seen = key;
+      // The way may start in a new direction if the old one leads nowhere good.
+      this.found = findWay(w.board, this.from, [x, z], up, wire, this.heading) ?? (this.heading >= 0 ? findWay(w.board, this.from, [x, z], up, wire) : undefined);
+      if (this.found && this.heading >= 0 && this.found.length / 4 > Math.max(Math.abs(fx - x), Math.abs(fz - z)) * 1.6 + 4) this.found = findWay(w.board, this.from, [x, z], up, wire) ?? this.found;
+    }
+    const list = this.found;
+    if (!list) { this.shape(); this.hint = { text: 'There’s no way to lay track there', bad: true, at: { x, y: y + 0.6, z } }; return; }
+    const plan = planTrack(w.board, w.you, list), poor = plan.ok && plan.cost > w.money;
+    this.shape(TrackView.ghost(list, plan.ok && !poor));
+    if (!plan.ok) { this.hint = { text: plan.why, bad: true, at: { x, y: y + 0.6, z } }; return; }
+    let bridge = 0, tunnel = 0;
+    for (const e of plan.edges) { const h = w.ground.high(nx(e.b), ny(e.b)); if (nz(e.b) > h) bridge++; else if (nz(e.b) < h) tunnel++; }
+    this.hint = { text: poor ? 'Not enough money' : [bridge && `${bridge} on bridges`, tunnel && `${tunnel} in tunnels`].filter(Boolean).join(', '), cost: plan.cost, bad: poor, at: { x, y: y + 0.6, z } };
+    if (!poor && plan.edges.length) this.plan = { k: 'build', edges: list };
+    else if (!poor) this.hint = { text: wire ? 'That’s wired already' : 'There’s track here already', at: { x, y: y + 0.6, z }, bad: true };
+  }
+  private found?: number[];
+
+  /** The nearest place on the track to the pointer. */
+  private nearest(at: { x: number; z: number }, ok: (n: number) => boolean) {
+    const w = this.game.world, px = Math.round(at.x), pz = Math.round(at.z);
+    let best = -1, least = 1.6;
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const l of w.track.levels.get(cell(px + i, pz + j)) ?? []) {
+      const n = node(px + i, pz + j, l), d = Math.hypot(px + i - at.x, pz + j - at.z) - (l === w.ground.high(px + i, pz + j) + this.up ? 0.01 : 0);
+      if (d < least && ok(n)) { least = d; best = n; }
+    }
+    return best;
+  }
+  private signal(at: { x: number; z: number; y: number }) {
+    const w = this.game.world, n = this.nearest(at, q => w.track.degree(q) === 2);
+    this.shape();
+    if (n < 0) { this.hint = undefined; return; }
+    const x = nx(n), z = ny(n), y = nz(n) * STEP, ways = w.track.adj.get(n)!.map((e, d) => (e ? d : -1)).filter(d => d >= 0);
+    // It stands on the right of the trains it's for, so which side the pointer is on says which way it looks.
+    const side = (d: number) => (at.x - x) * -DY[d] + (at.z - z) * DX[d], d = ways.sort((a, b) => side(b) - side(a))[0];
+    const r = planSignal(w.board, w.you, going(n, d), this.kind), other = ways.find(q => q !== d)!;
+    const lock = !w.has(this.kind), both = this.twoWay && w.track.signals.get(going(n, other))?.kind !== this.kind;
+    const cost = typeof r === 'string' ? 0 : r.cost * (both ? 2 : 1), bad = lock || typeof r === 'string' || cost > w.money;
+    for (const q of both ? [d, other] : [d]) { const yaw = Math.atan2(DY[q], DX[q]) + Math.PI / 2; this.model(`signal${this.kind}`, SIGNALS[this.kind]).push(x + Math.cos(yaw) * 0.5, y + 0.05, z + Math.sin(yaw) * 0.5, yaw, rgb((bad ? 'brick' : LIVERIES[w.livery(w.you)]) as Colour), 0, 1, 1, 1); }
+    this.hint = { text: lock ? this.game.lockText(this.kind) : typeof r === 'string' ? r : cost > w.money ? 'Not enough money' : both ? 'Both ways' : 'Trains can only go this way', cost: cost || undefined, bad, at: { x, y: y + 1.5, z } };
+    if (!bad) this.plan = { k: 'signal', at: going(n, d), kind: this.kind };
+  }
+  private place(at: { x: number; z: number; y: number }, x: number, z: number) {
+    const w = this.game.world, [kind, fuel, name, , lock] = this.structure, me = LIVERIES[w.livery(w.you)] as Colour;
+    this.shape();
+    let n = node(x, z, 0), d = this.spun ?? 0;
+    if (kind === 'depot') {
+      // Its doors open on to track that's beside it, if there is any.
+      if (this.spun === undefined) { const near = [0, 2, 4, 6].filter(q => w.track.adj.has(step(n, q))); d = near.find(q => (w.track.adj.get(step(n, q)) ?? []).some((e, i) => e && turn(q, i) <= 1)) ?? near[0] ?? this.shown; }
+    } else if (kind !== 'substation') {
+      const m = this.nearest(at, q => w.track.degree(q) > 0 && !w.track.insidePlatform(q));
+      if (m < 0) { this.hint = { text: 'Place it on track', bad: true, at: { x, y: at.y + 0.8, z } }; this.model(name, STANDS[kind](fuel)).push(x, at.y, z, 0, rgb('brick'), 0, 1, 1, 1); return; }
+      n = m;
+      const free = [0, 1, 2, 3, 4, 5, 6, 7].filter(q => !planStop(w.board, kind, n, q));
+      const lean = (q: number) => (DX[q] * (at.x - nx(n)) + DY[q] * (at.z - ny(n))) / Math.hypot(DX[q], DY[q]) - (q & 1 ? 0.12 : 0);
+      d = this.spun !== undefined ? this.spun : (free.sort((a, b) => lean(b) - lean(a))[0] ?? 2);
+    }
+    this.shown = d;
+    const why = !this.game.unlocked(lock) ? this.game.lockText(lock) : planStop(w.board, kind, n, d), cost = stopCost(kind), poor = cost > w.money, bad = !!why || poor;
+    const c = standsOn({ kind, node: n, dir: d }), bx = c === undefined ? nx(n) : Math.floor(c / 16384) - 8192, bz = c === undefined ? ny(n) : (c % 16384) - 8192, y = nz(n) * STEP;
+    const yaw = Math.atan2(DY[d], DX[d]) - (kind === 'depot' ? 0 : kind === 'substation' || kind === 'waypoint' ? Math.atan2(DY[d], DX[d]) : Math.PI / 2);
+    this.model(name, STANDS[kind](fuel)).push(kind === 'waypoint' ? bx + 0.52 : bx, y + 0.03, kind === 'waypoint' ? bz - 0.52 : bz, yaw, rgb(bad ? 'brick' : me), 0, 1, 1, 1);
+    this.box(bx, y, bz);
+    this.hint = { text: why ?? (poor ? 'Not enough money' : ''), cost, bad, at: { x: bx, y: y + 1.8, z: bz } };
+    if (!bad) this.plan = { k: 'stop', kind, node: n, dir: d, fuel };
+  }
+
+  // ---- Areas
+  private rect(x: number, z: number): [number, number, number, number] { const [a, b] = this.corner ?? [x, z]; return [Math.min(a, x), Math.min(b, z), Math.max(a, x), Math.max(b, z)]; }
+  private area(x: number, z: number) {
+    const w = this.game.world, r = this.rect(x, z), one = !this.corner || (r[0] === r[2] && r[1] === r[3]), inside = (n: number) => { const a = nx(n), b = ny(n); return a >= r[0] && a <= r[2] && b >= r[1] && b <= r[3]; };
+    this.box((r[0] + r[2]) / 2, one ? this.at!.y : 0.02, (r[1] + r[3]) / 2, r[2] - r[0] + 1, r[3] - r[1] + 1);
+    if (this.tool === 'copy') { this.shape(); this.hint = { text: this.corner ? `${r[2] - r[0] + 1} by ${r[3] - r[1] + 1}` : 'Drag over what you want to copy', at: { x, y: 0.8, z } }; return; }
+    const edges: number[] = [], signals: number[] = [], stops: number[] = [];
+    let sum = 0;
+    if (one) {
+      const o = w.track.cells.get(cell(x, z)), s = o !== undefined && o > 0 ? w.track.stops.get(o) : [...(w.track.levels.get(cell(x, z)) ?? [])].map(l => w.track.stopAt.get(node(x, z, l))?.find(q => q.kind === 'waypoint')).find(Boolean);
+      if (s && !isPlatform(s) && s.owner === w.you) { stops.push(s.id); sum += s.cost; }
+      else {
+        const n = this.nearest(this.at!, () => true);
+        if (n >= 0) {
+          const here = [...Array(8).keys()].map(d => going(n, d)).filter(k => w.track.signals.get(k)?.owner === w.you);
+          // Signals go before the track they stand on.
+          if (here.length) for (const k of here) { signals.push(k); sum += COSTS.signal[w.track.signals.get(k)!.kind]; }
+          else {
+            let best: number | undefined, least = 9;
+            w.track.adj.get(n)!.forEach((e, d) => { if (!e) return; const q = Math.hypot(nx(n) + DX[d] / 2 - this.at!.x, ny(n) + DY[d] / 2 - this.at!.z); if (q < least && e.owner === w.you) { least = q; best = e.k; } });
+            if (best !== undefined) { edges.push(best); sum += w.track.edges.get(best)!.cost; }
+          }
+        }
+      }
+    } else {
+      for (const e of w.track.edges.values()) if (e.owner === w.you && inside(e.a) && inside(e.b)) { edges.push(e.k); sum += e.cost; }
+      for (const s of w.track.signals.values()) if (s.owner === w.you && inside(goingNode(s.at))) { signals.push(s.at); sum += COSTS.signal[s.kind]; }
+      for (const s of w.track.stops.values()) if (s.owner === w.you && inside(s.node)) { stops.push(s.id); sum += s.cost; }
+    }
+    if (!edges.length && !signals.length && !stops.length) { this.shape(); this.hint = this.corner && !one ? { text: 'There’s nothing of yours there', bad: true, at: { x, y: 0.9, z } } : undefined; return; }
+    this.shape(TrackView.ghost(edges.slice(0, 1500).flatMap(k => { const e = w.track.edges.get(k)!; return [e.a, e.d, e.dz, 0]; }), false));
+    this.hint = { text: `Gives back ${Math.round(sum * PAY.refund).toLocaleString('en')}`, at: { x, y: 0.9 + this.at!.y, z } };
+    this.plan = { k: 'remove', edges, signals, stops };
+  }
+  private lay_(): Layout | undefined {
+    const w = this.game.world, [x, z] = [Math.round(this.at!.x), Math.round(this.at!.z)], r = this.rect(x, z), inside = (n: number) => nx(n) >= r[0] && nx(n) <= r[2] && ny(n) >= r[1] && ny(n) <= r[3];
+    const edges: Layout['edges'] = [], signals: Layout['signals'] = [];
+    for (const e of w.track.edges.values()) if (e.owner >= 0 && inside(e.a) && inside(e.b)) edges.push([nx(e.a) - r[0], ny(e.a) - r[1], nz(e.a), e.d, e.dz, Number(e.wire)]);
+    for (const s of w.track.signals.values()) { const n = goingNode(s.at); if (inside(n)) signals.push([nx(n) - r[0], ny(n) - r[1], nz(n), goingDir(s.at), s.kind]); }
+    return edges.length ? { edges, signals, w: r[2] - r[0] + 1, h: r[3] - r[1] + 1 } : undefined;
+  }
+  private paste(x: number, z: number) {
+    const w = this.game.world, l = this.lay;
+    if (!l) return;
+    const ox = x - Math.floor(l.w / 2), oz = z - Math.floor(l.h / 2), wires = w.has('wire');
+    const edges = l.edges.flatMap(([a, b, c, d, dz, wire]) => [node(ox + a, oz + b, c), d, dz, wires ? wire : 0]);
+    const signals = l.signals.filter(s => w.has(s[4])).map(([a, b, c, d, kind]) => [going(node(ox + a, oz + b, c), d), kind] as [number, SignalKind]);
+    const plan = planTrack(w.board, w.you, edges, signals), poor = plan.ok && plan.cost > w.money, bad = !plan.ok || poor;
+    this.shape(TrackView.ghost(edges, !bad));
+    for (const [k, kind] of signals.slice(0, 200)) { const n = goingNode(k), yaw = Math.atan2(DY[goingDir(k)], DX[goingDir(k)]) + Math.PI / 2; this.model(`signal${kind}`, SIGNALS[kind]).push(nx(n) + Math.cos(yaw) * 0.5, nz(n) * STEP + 0.05, ny(n) + Math.sin(yaw) * 0.5, yaw, rgb(bad ? 'brick' : 'bone'), 0, 1, 1, 1); }
+    this.hint = { text: plan.ok ? (poor ? 'Not enough money' : '') : plan.why, cost: plan.ok ? plan.cost : undefined, bad, at: { x, y: 1.2, z } };
+    if (!bad) this.plan = { k: 'build', edges, signals };
+  }
+}
+/** A quarter turn to the right. */
+function turned(l: Layout): Layout {
+  const t = (x: number, z: number): [number, number] => [l.h - 1 - z, x];
+  return {
+    w: l.h, h: l.w,
+    edges: l.edges.map(([x, z, y, d, dz, w]) => { const [a, b] = t(x, z), q = (d + 2) & 7; if (q < 4) return [a, b, y, q, dz, w]; return [a + DX[q], b + DY[q], y + dz, back(q), -dz, w]; }),
+    signals: l.signals.map(([x, z, y, d, k]) => [...t(x, z), y, (d + 2) & 7, k] as Layout['signals'][number]),
+  };
+}
+const STANDS: Record<Built, (fuel?: 'coal' | 'diesel') => Recipe> = { depot: () => DEPOT, fuel: f => FUEL[f ?? 'coal'], siding: () => SIDING, yard: () => YARD_MODEL, waypoint: () => WAYPOINT, substation: () => SUBSTATION_MODEL };
+export { cellOf };
+export type { Stop };

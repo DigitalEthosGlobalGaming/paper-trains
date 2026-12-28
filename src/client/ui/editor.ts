@@ -1,0 +1,304 @@
+/** The routine editor: one routine seen as cards or as text. The text is the truth, and cards are a way of writing it. */
+import { GOOD_IDS, GOODS, LOCKS, needText, type GoodId } from '../../sim/data.ts';
+import { compile, FUNCTIONS, goodNamed, hasBody, LOCKED_WORDS, readLine, show, writeLine, type Expr, type Line, type LineKind } from '../../sim/routine.ts';
+import { button, div, el, fill, pic, span } from './dom.ts';
+import { picture } from './icons.ts';
+
+export interface Hosts {
+  has(what: string): boolean;
+  /** Everywhere a train could be sent. */
+  places(): { name: string; kind: string }[];
+  /** Waits for a click on something with a name. */
+  choose(done: (name: string) => void): void;
+  changed(text: string): void;
+}
+const FAMILY: Record<string, string> = { go: 'move', through: 'move', refuel: 'move', load: 'cargo', unload: 'cargo', wait: 'wait', stop: 'wait', loop: 'control', if: 'control', else: 'control', while: 'control', let: 'control', when: 'when', comment: 'note', blank: 'note' };
+const NEW: [LineKind, string, string][] = [
+  ['go', 'Go to', "go('')"], ['load', 'Load', 'load until full or 30s'], ['unload', 'Unload', 'unload until empty'], ['wait', 'Wait', 'wait(10s)'], ['refuel', 'Refuel', "refuel('')"],
+  ['loop', 'Repeat', 'loop:'], ['if', 'If', 'if full:'], ['else', 'Otherwise', 'else:'], ['when', 'Whenever', 'when fuel < 20%:'], ['through', 'Through', "through('')"], ['while', 'While', 'while not full:'], ['let', 'Remember', "let place = closest('coal')"], ['stop', 'Stop', 'stop()'], ['comment', 'Note', '# '],
+];
+const WORDS: Partial<Record<LineKind, string>> = { go: 'Go to', through: 'Go through', refuel: 'Refuel at', load: 'Load', unload: 'Unload', wait: 'Wait', stop: 'Stop here', loop: 'Repeat forever', if: 'If', else: 'Otherwise', while: 'While', when: 'Whenever', let: 'Remember' };
+const parse = (s: string): Expr | undefined => { const l = readLine(`wait until ${s}`); return typeof l === 'string' ? undefined : l.e; };
+
+export class Editor {
+  readonly root = div('editor');
+  text = '';
+  /** The line the train is on, counting from 1, and a line that went wrong. */
+  line = 0;
+  fault?: { line: number; msg: string };
+  view: 'cards' | 'text' = 'cards';
+  private host: Hosts;
+  private area = el('textarea', { spellcheck: false, className: 'code', 'aria-label': 'Routine as text' });
+  private gutter = div('gutter');
+  private cards = div('cards');
+  private tray = div('new-cards');
+  private why = div('why');
+  private chosen = -1;
+  private popup?: HTMLElement;
+  private past: string[] = [];
+  private tabs: HTMLElement;
+
+  constructor(host: Hosts) {
+    this.host = host;
+    const tab = (v: 'cards' | 'text', t: string) => button(t, () => this.show(v), 'tab', { 'data-view': v });
+    this.tabs = div('tabs', tab('cards', 'Cards'), tab('text', 'Text'), button('Undo', () => this.undo(), 'link'));
+    this.root.append(this.tabs, this.cards, this.tray, div('text', this.gutter, this.area), this.why);
+    this.area.oninput = () => { this.put(this.area.value, false); };
+    this.area.onkeydown = e => {
+      e.stopPropagation();
+      if (e.key === 'Tab') { e.preventDefault(); this.area.setRangeText('    ', this.area.selectionStart, this.area.selectionEnd, 'end'); this.area.oninput!(new Event('input')); }
+      if (e.key === 'Enter') { const at = this.area.selectionStart, line = this.area.value.slice(0, at).split('\n').at(-1)!, pad = line.match(/^ */)![0] + (/:\s*(#.*)?$/.test(line) ? '    ' : ''); if (pad) { e.preventDefault(); this.area.setRangeText('\n' + pad, at, this.area.selectionEnd, 'end'); this.area.oninput!(new Event('input')); } }
+    };
+    this.area.onscroll = () => { this.gutter.style.transform = `translateY(${-this.area.scrollTop}px)`; };
+    this.show('cards');
+  }
+  show(v: 'cards' | 'text') { this.view = v; this.root.dataset.view = v; for (const b of this.tabs.querySelectorAll<HTMLElement>('[data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === v)); this.draw(); }
+  /** Shows a routine from outside, such as when another train is chosen. */
+  set(text: string) { this.text = text; this.past = []; this.chosen = -1; this.area.value = text; this.draw(); }
+  private put(text: string, card = true) { if (text === this.text) return; this.past.push(this.text); if (this.past.length > 100) this.past.shift(); this.text = text; if (card || this.area.value !== text) this.area.value = text; this.draw(); this.host.changed(text); }
+  private undo() { const t = this.past.pop(); if (t === undefined) return; this.text = t; this.area.value = t; this.draw(); this.host.changed(t); }
+  get faults() { return this.text.trim() ? compile(this.text, { has: k => this.host.has(k) }).faults : []; }
+  mark(line: number, fault?: { line: number; msg: string }) { if (line === this.line && fault?.msg === this.fault?.msg && fault?.line === this.fault?.line) return; this.line = line; this.fault = fault; this.draw(); }
+
+  private get lines() { return this.text.split('\n'); }
+  private draw() {
+    const faults = this.faults, bad = this.fault ?? faults[0];
+    fill(this.why, bad ? `${bad.line}${bad.msg}` : '', () => (bad ? [span('bad', `Line ${bad.line}: ${bad.msg}`)] : []));
+    if (this.view === 'text') {
+      const wrong = new Set(faults.map(f => f.line));
+      if (this.fault) wrong.add(this.fault.line);
+      fill(this.gutter, this.lines.length + ':' + this.line + ':' + [...wrong], () => this.lines.map((_, i) => div(`${wrong.has(i + 1) ? 'wrong' : ''} ${this.line === i + 1 ? 'here' : ''}`, String(i + 1))));
+      return;
+    }
+    fill(this.tray, NEW.map(([, , t]) => this.lockOf(t)?.id ?? '').join(), () => NEW.map(([kind, name, text]) => { const lock = this.lockOf(text), b = button(name, () => (lock ? 0 : this.add(text)), `new ${FAMILY[kind]}`, { title: lock ? `${needText(lock)} to unlock` : 'Click to add it, or drag it into place', disabled: false }); if (lock) { b.classList.add('locked'); b.append(el('small', {}, needText(lock))); } else this.dragging(b, () => [text], -1); return b; }));
+    this.stack(faults);
+  }
+  private lockOf(text: string) { const w = text.match(/\w+/)?.[0] ?? '', k = LOCKED_WORDS[w]; return k && !this.host.has(k) ? LOCKS[k] : undefined; }
+
+  // ---- Cards
+  private stack(faults: { line: number; msg: string }[]) {
+    const raw = this.lines, top = this.cards.scrollTop, root = div('stack');
+    const nest: { indent: number; into: HTMLElement }[] = [{ indent: -1, into: root }];
+    root.append(this.gap(0, 0));
+    raw.forEach((s, i) => {
+      const l = readLine(s), indent = s.match(/^ */)![0].length;
+      if (typeof l !== 'string' && l.kind === 'blank') return;
+      while (nest.length > 1 && indent <= nest.at(-1)!.indent) nest.pop();
+      const into = nest.at(-1)!.into, wrong = faults.find(f => f.line === i + 1) ?? (this.fault?.line === i + 1 ? this.fault : undefined);
+      const card = this.card(l, s, i, !!wrong);
+      if (wrong) card.title = wrong.msg;
+      if (typeof l !== 'string' && hasBody(l.kind)) {
+        const inner = div('inner'), wrap = div(`fold ${FAMILY[l.kind]}`, card, inner);
+        inner.append(this.gap(i + 1, indent + 4));
+        into.append(wrap, this.gap(this.endOf(i), indent));
+        nest.push({ indent, into: inner });
+      } else into.append(card, this.gap(i + 1, indent));
+    });
+    if (!root.querySelector('.card')) root.append(div('empty', 'Click a card below, or drag it here.'));
+    this.cards.replaceChildren(root);
+    this.cards.scrollTop = top;
+  }
+  /** Where the lines under a line stop. */
+  private endOf(i: number) {
+    const raw = this.lines, at = raw[i].match(/^ */)![0].length;
+    let j = i + 1, end = j;
+    while (j < raw.length) { if (raw[j].trim()) { if (raw[j].match(/^ */)![0].length <= at) break; end = j + 1; } j++; }
+    return end;
+  }
+  private gap(line: number, indent: number) { const g = div('gap'); g.dataset.line = String(line); g.dataset.indent = String(indent); return g; }
+  private card(l: Line | string, raw: string, i: number, wrong: boolean) {
+    const kind = typeof l === 'string' ? 'torn' : FAMILY[l.kind], c = div(`card ${kind}${wrong ? ' wrong' : ''}${this.line === i + 1 ? ' here' : ''}${this.chosen === i ? ' chosen' : ''}`);
+    c.dataset.line = String(i);
+    c.onclick = e => { if ((e.target as Element).closest('button, input')) return; this.chosen = this.chosen === i ? -1 : i; this.draw(); };
+    if (this.line === i + 1) c.append(span('clip'));
+    if (typeof l === 'string') { const f = el('input', { value: raw.trim(), className: 'raw', 'aria-label': 'This line as text' }); f.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') f.blur(); }; f.onchange = () => this.line_(i, raw.match(/^ */)![0] + f.value); c.append(f); }
+    else if (l.kind === 'comment') { const f = el('input', { value: l.note, className: 'raw', placeholder: 'A note to yourself', 'aria-label': 'Note' }); f.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') f.blur(); }; f.onchange = () => this.line_(i, ' '.repeat(l.indent) + '# ' + f.value); c.append(f); }
+    else {
+      const set = (e: Expr) => this.line_(i, writeLine({ ...l, e }));
+      c.append(span('word', WORDS[l.kind] ?? l.kind));
+      if (l.kind === 'let') { const f = el('input', { value: l.what, className: 'raw name', 'aria-label': 'Name to remember it by' }); f.onkeydown = e => e.stopPropagation(); f.onchange = () => this.line_(i, writeLine({ ...l, what: f.value.replace(/\W/g, '') || 'place' })); c.append(f, span('word', 'as')); }
+      if (l.kind === 'load' || l.kind === 'unload') { c.append(this.good(l.what as GoodId | undefined, 'anything', g => this.line_(i, writeLine({ ...l, what: g }))), span('word', 'until')); }
+      if (l.kind === 'wait' && l.until) c.append(span('word', 'until'));
+      if (l.e) c.append(['go', 'through', 'refuel', 'let'].includes(l.kind) ? this.place(l.e, set) : l.kind === 'wait' && !l.until ? this.number(l.e as Expr & { t: 'num' }, 's', set) : this.condition(l.e, set));
+      if (l.note) c.append(span('sticky', l.note));
+    }
+    c.append(button('×', () => this.cut(i), 'bin', { title: 'Take this card out' }));
+    this.dragging(c, () => this.lines.slice(i, this.endOf(i)), i);
+    return c;
+  }
+  private line_(i: number, s: string) { const l = this.lines; l[i] = s; this.put(l.join('\n')); }
+  private cut(i: number) { const l = this.lines; l.splice(i, this.endOf(i) - i); this.chosen = -1; this.put(l.join('\n')); }
+  private add(text: string) {
+    const l = this.lines, sel = this.chosen >= 0 && this.chosen < l.length ? this.chosen : -1;
+    let at = l.length, pad = 0;
+    while (at > 0 && !l[at - 1].trim()) at--;
+    if (sel >= 0) { const s = l[sel], r = readLine(s); pad = s.match(/^ */)![0].length; if (typeof r !== 'string' && hasBody(r.kind)) { at = sel + 1; pad += 4; } else at = sel + 1; }
+    else if (at > 0 && !/^(when|loop)/.test(text)) { const s = l[at - 1], r = readLine(s); pad = s.match(/^ */)![0].length + (typeof r !== 'string' && hasBody(r.kind) ? 4 : 0); }
+    if (/^when/.test(text)) { at = 0; pad = 0; }
+    this.insert(at, pad, [text]);
+    this.chosen = at;
+    this.draw();
+    if (/''/.test(text)) this.cards.querySelector<HTMLElement>(`.card[data-line="${at}"] .slot`)?.click();
+  }
+  private insert(at: number, indent: number, add: string[]) {
+    const l = this.text.trim() ? this.lines : [], first = add[0].match(/^ */)![0].length;
+    l.splice(Math.min(at, l.length), 0, ...add.map(s => ' '.repeat(Math.max(0, indent + s.match(/^ */)![0].length - first)) + s.trimStart()));
+    this.put(l.join('\n'));
+  }
+  /** Lets a card be picked up and put down between others. */
+  private dragging(e: HTMLElement, take: () => string[], from: number) {
+    e.onpointerdown = down => {
+      if (down.button || (down.target as Element).closest('input, .slot, .bin')) return;
+      let copy: HTMLElement | undefined, aim: HTMLElement | undefined;
+      const move = (m: PointerEvent) => {
+        if (!copy) { if (Math.hypot(m.clientX - down.clientX, m.clientY - down.clientY) < 6) return; copy = e.cloneNode(true) as HTMLElement; copy.classList.add('lifted'); document.body.append(copy); this.root.classList.add('dropping'); }
+        copy.style.left = `${m.clientX + 6}px`; copy.style.top = `${m.clientY - 14}px`;
+        let least = 60;
+        const was = aim;
+        aim = undefined;
+        for (const g of this.cards.querySelectorAll<HTMLElement>('.gap')) {
+          const n = Number(g.dataset.line);
+          if (from >= 0 && n > from && n < this.endOf(from)) continue;
+          const r = g.getBoundingClientRect(), d = Math.abs(m.clientY - (r.top + r.height / 2)) + Math.max(0, r.left - m.clientX) * 0.6 + Math.max(0, m.clientX - r.right);
+          if (d < least || (d === least && m.clientX > r.left)) { least = d; aim = g; }
+        }
+        if (was !== aim) { was?.classList.remove('aim'); aim?.classList.add('aim'); }
+      };
+      const stop = () => {
+        removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', stop);
+        copy?.remove(); this.root.classList.remove('dropping'); aim?.classList.remove('aim');
+      };
+      const up = () => {
+        const g = aim, held = !!copy;
+        stop();
+        if (!held) return;
+        // A press that dragged something shouldn't also click it.
+        addEventListener('click', c => { c.stopPropagation(); }, { capture: true, once: true });
+        setTimeout(() => document.body.click(), 0);
+        if (!g) return;
+        const add = take(), n = Number(g.dataset.line), pad = Number(g.dataset.indent);
+        if (from >= 0) { const l = this.lines, end = this.endOf(from); if (n === from && pad === l[from].match(/^ */)![0].length) return; l.splice(from, end - from); const at = n > from ? n - (end - from) : n, first = add[0].match(/^ */)![0].length; l.splice(at, 0, ...add.map(s => ' '.repeat(Math.max(0, pad + s.match(/^ */)![0].length - first)) + s.trimStart())); this.put(l.join('\n')); }
+        else this.insert(n, pad, add);
+      };
+      addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', stop);
+    };
+  }
+
+  // ---- Slots
+  private slot(label: string, open: (b: HTMLElement) => void, picture_ = '', empty = false) { const b = button('', () => open(b), `slot${empty ? ' none' : ''}`); if (picture_) b.append(pic(picture_)); b.append(label); return b; }
+  private menu(at: HTMLElement, ...kids: (Node | string)[]) {
+    this.close();
+    const p = div('picker', ...kids), r = at.getBoundingClientRect();
+    document.body.append(p);
+    const h = p.offsetHeight, w = p.offsetWidth;
+    p.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, r.left))}px`; p.style.top = `${r.bottom + h + 8 < innerHeight ? r.bottom + 4 : Math.max(8, r.top - h - 4)}px`;
+    this.popup = p;
+    const away = (e: Event) => { if (!p.contains(e.target as Node)) { this.close(); removeEventListener('pointerdown', away, true); } };
+    setTimeout(() => addEventListener('pointerdown', away, true));
+    return p;
+  }
+  close() { this.popup?.remove(); this.popup = undefined; }
+  private pick(at: HTMLElement, l: { label: string; pic?: string; lock?: string; head?: boolean; do?: () => void }[]) {
+    this.menu(at, ...l.map(o => { if (o.head) return div('head', o.label); const b = button('', () => { if (o.lock) return; this.close(); o.do?.(); }, `option${o.lock ? ' locked' : ''}`); if (o.pic) b.append(pic(o.pic)); b.append(o.label); if (o.lock) b.append(el('small', {}, o.lock)); return b; }));
+  }
+  private good(g: GoodId | undefined, none: string, set: (g?: GoodId) => void) {
+    return this.slot(g ? GOODS[g].name.toLowerCase() : none, b => this.pick(b, [...(none ? [{ label: none, do: () => set(undefined) }] : []), ...GOOD_IDS.map(x => ({ label: GOODS[x].name, pic: picture(x), do: () => set(x) }))]), g ? picture(g) : '');
+  }
+  private place(e: Expr, set: (e: Expr) => void): HTMLElement {
+    const label = e.t === 'str' ? e.v || 'choose a place' : e.t === 'call' ? `${{ closest: 'the closest', most_waiting: 'most waiting:', most_wanted: 'most wanted:' }[e.f] ?? e.f}` : show(e);
+    const b = this.slot(label, at => {
+      const need = (k: string) => (this.host.has(LOCKED_WORDS[k]) ? undefined : needText(LOCKS[LOCKED_WORDS[k]]));
+      const fn = (f: string, arg: string): Expr => ({ t: 'call', f, args: [{ t: 'str', v: arg }] });
+      this.pick(at, [
+        { label: 'Point at it on the table', do: () => this.host.choose(n => set({ t: 'str', v: n })) },
+        { label: 'By name', head: true }, ...this.host.places().map(p => ({ label: p.name, pic: picture(p.kind), do: () => set({ t: 'str', v: p.name }) })),
+        { label: 'Wherever is best', head: true }, { label: 'the closest…', lock: need('closest'), do: () => set(fn('closest', 'coal')) }, { label: 'most waiting of…', lock: need('most_waiting'), do: () => set(fn('most_waiting', 'passengers')) }, { label: 'most wanted of…', lock: need('most_wanted'), do: () => set(fn('most_wanted', 'passengers')) },
+      ]);
+    }, '', e.t === 'str' && !e.v);
+    if (e.t !== 'call') return b;
+    const arg = e.args[0], v = arg?.t === 'str' ? arg.v : '', g = goodNamed(v), near = FUNCTIONS[e.f].args[0] === 'near';
+    const name = { fuel: 'fuel stop', depot: 'depot', siding: 'siding', yard: 'yard' } as Record<string, string>;
+    return span('pair', b, this.slot(g ? GOODS[g].name.toLowerCase() : name[v] ?? v, at => this.pick(at, [...(near ? Object.entries(name).map(([k, n]) => ({ label: n, do: () => set({ ...e, args: [{ t: 'str', v: k }] }) })) : []), ...GOOD_IDS.map(x => ({ label: GOODS[x].name, pic: picture(x), do: () => set({ ...e, args: [{ t: 'str', v: x }] }) }))]), g ? picture(g) : ''));
+  }
+  private number(e: Expr & { t: 'num' }, u: '' | '%' | 's', set: (e: Expr) => void) {
+    const f = el('input', { type: 'number', min: '0', value: String(e.v), className: 'number', 'aria-label': u === 's' ? 'Seconds' : u === '%' ? 'Percent' : 'Amount' });
+    f.onkeydown = k => { k.stopPropagation(); if (k.key === 'Enter') f.blur(); };
+    f.onchange = () => set({ t: 'num', v: Math.max(0, Number(f.value) || 0), u });
+    return span('pair', f, u === 's' ? 'seconds' : u);
+  }
+  /** A condition as a row of small pieces joined by "and" or "or". Anything trickier is left as text. */
+  private condition(e: Expr, set: (e: Expr) => void): HTMLElement {
+    const out = span('condition');
+    if (e.t === 'bin' && (e.op === 'or' || e.op === 'and')) {
+      const op = e.op;
+      out.append(this.condition(e.a, a => set({ ...e, a })), this.slot(op, () => set({ ...e, op: op === 'or' ? 'and' : 'or' })), this.condition(e.b, b => set({ ...e, b })), button('×', () => set(e.a), 'bin small', { title: 'Take the last part out' }));
+      return out;
+    }
+    const not = e.t === 'not' ? e : undefined, x = not ? not.a : e, wrap = (y: Expr) => set(not ? { ...not, a: y } : y);
+    const names: [string, string][] = [['full', 'full'], ['empty', 'empty'], ['30s', 'some time has passed'], ['cargo > 50%', 'how full it is'], ["cargo('coal') > 10", 'how much of a good it has'], ['fuel < 20%', 'fuel'], ["waiting('', 'coal') > 20", 'goods waiting somewhere'], ["wanted('', 'coal') > 20", 'room on a town’s shelf']];
+    const menu = (at: HTMLElement) => this.pick(at, [...names.map(([s, n]) => ({ label: n, do: () => { const y = parse(s); if (y) wrap(y); } })), { label: 'More', head: true }, { label: not ? 'take away “not”' : 'not…', do: () => set(not ? x : { t: 'not', a: x }) }, { label: 'or…', do: () => set({ t: 'bin', op: 'or', a: e, b: { t: 'num', v: 30, u: 's' } }) }, { label: 'and…', do: () => set({ t: 'bin', op: 'and', a: e, b: { t: 'name', v: 'full' } }) }]);
+    if (not) out.append(span('word', 'not'));
+    if (x.t === 'num' && x.u === 's') out.append(this.number(x, 's', wrap), this.slot('…', menu));
+    else if (x.t === 'name' && (x.v === 'full' || x.v === 'empty')) out.append(this.slot(x.v, menu));
+    else if (x.t === 'bin' && ['<', '>', '<=', '>=', '==', '!='].includes(x.op) && x.b.t === 'num' && (x.a.t === 'name' || x.a.t === 'call')) {
+      const a = x.a, words: Record<string, string> = { fuel: 'fuel', cargo: a.t === 'call' ? 'its' : 'how full', waiting: 'waiting at', wanted: 'wanted at' }, k = a.t === 'call' ? a.f : a.v;
+      out.append(this.slot(words[k] ?? k, menu));
+      if (a.t === 'call') a.args.forEach((arg, i) => { const swap = (y: Expr) => wrap({ ...x, a: { ...a, args: a.args.map((z, j) => (j === i ? y : z)) } }); if (FUNCTIONS[a.f].args[i] === 'place') out.append(this.place(arg, swap)); else out.append(this.good(arg.t === 'str' ? goodNamed(arg.v) : undefined, '', g => swap({ t: 'str', v: g ?? 'coal' }))); });
+      const signs: Record<string, string> = { '<': 'below', '>': 'above', '<=': 'at most', '>=': 'at least', '==': 'exactly', '!=': 'not' }, order = ['<', '>', '==', '<=', '>='];
+      out.append(this.slot(signs[x.op], b => this.pick(b, order.map(o => ({ label: signs[o], do: () => wrap({ ...x, op: o }) })))), this.number(x.b, (x.b.u || (k === 'fuel' || (k === 'cargo' && a.t === 'name') ? '%' : '')) as '', y => wrap({ ...x, b: y })));
+    } else {
+      const f = el('input', { value: show(x), className: 'raw', 'aria-label': 'Condition as text' });
+      f.onkeydown = k => { k.stopPropagation(); if (k.key === 'Enter') f.blur(); };
+      f.onchange = () => { const y = parse(f.value); if (y) wrap(y); else f.classList.add('wrong'); };
+      out.append(f, this.slot('…', menu));
+    }
+    return out;
+  }
+}
+
+/** Everything an AI needs to write a routine that works in this world. */
+export function helpForAI(places: { name: string; kind: string }[], has: (k: string) => boolean): string {
+  const lock = (k: string) => (has(k) ? '' : ` (locked: ${needText(LOCKS[k]).toLowerCase()})`);
+  return `Write a routine for a train in the game Paper Trains. Answer with the routine only, as plain text.
+
+A routine runs from top to bottom, and each action finishes before the next starts. Indent with 4 spaces. # starts a comment.
+A routine without "loop:" repeats from the top. Deliveries pay more the further and faster they go.
+
+Actions
+  go(place)                 drive there
+  load until CONDITION      take on cargo that fits the wagons. load 'coal' until ... takes only coal
+  unload until CONDITION    deliver. Ends by itself if the town wants no more
+  wait(30s)                 stay put. Also: wait until CONDITION
+  refuel(place)             go to a fuel stop and fill the tank
+  through(waypoint)         go by way of a waypoint without stopping${lock('waypoint')}
+  stop()                    halt until the player starts it again
+
+Places
+  'Name'                    one of the names below, in quotes
+  closest('coal')           the nearest that makes, wants or holds it. Also 'fuel', 'depot', 'siding', 'yard'${lock('closest')}
+  most_waiting('coal')      the station with the most of it waiting${lock('most')}
+  most_wanted('coal')       the station with the emptiest shelf for it${lock('most')}
+
+Conditions
+  full, empty, 30s, 2m, cargo > 50%, cargo('coal') > 10, fuel < 20%, waiting(place, 'coal') > 20, wanted(place, 'coal') > 20
+  Join them with and, or, not, <, >, ==, <=, >=
+
+Control
+  loop:                     repeat what's indented under it forever
+  if CONDITION: / else:${lock('if')}
+  while CONDITION:${lock('while')}
+  let name = closest('coal')${lock('let')}
+  when CONDITION:           at the top level only. Interrupts the train when the condition becomes true, then it carries on${lock('when')}
+
+Goods: ${GOOD_IDS.join(', ')}
+Places in this world: ${places.map(p => `'${p.name}'`).join(', ')}
+
+Example
+${has('when') && has('closest') ? "when fuel < 20%:\n    refuel(closest('fuel'))\n\n" : ''}loop:
+    go('${places[0]?.name ?? 'Thistleford'}')
+    load until full or 30s
+    go('${places[1]?.name ?? 'Cindermoor'}')
+    unload until empty
+
+What I want this train to do: `;
+}
