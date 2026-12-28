@@ -89,7 +89,7 @@ wss.on('connection', (ws: WebSocket) => {
   let alive = true;
   const beat = setInterval(() => { if (!alive) return ws.terminate(); alive = false; ws.ping(); }, 15000);
   ws.on('pong', () => { alive = true; });
-  ws.on('message', d => { try { room.receive(conn, JSON.parse(String(d)) as ToServer); } catch { ws.close(); } });
+  ws.on('message', d => { try { room.receive(conn, JSON.parse(String(d)) as ToServer); } catch (e) { if (!(e instanceof SyntaxError)) console.error(e); ws.close(); } });
   ws.on('close', () => { clearInterval(beat); room.leave(conn); });
   ws.on('error', () => ws.terminate());
 });
