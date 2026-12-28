@@ -67,7 +67,11 @@ export class PlaceView {
   }
 
   // ---- Growing things
-  plant(k: string, l: Growth[]) { this.grows.set(k, l); this.rough = true; }
+  plant(k: string, l: Growth[], fresh = false) { this.grows.set(k, l); this.rough = true; if (fresh) this.sprouting.set(k, this.clock); }
+  /** Woods on a sheet that has just landed spring up in a wave from its fold. */
+  private sprouting = new Map<string, number>();
+  /** Whether a sheet is still turning over, so nothing stands on it yet. */
+  waiting: (sx: number, sy: number) => boolean = () => false;
   /** The models trees and rocks are made of, once they've loaded. */
   seed(kind: Growth['kind'], geometries: T.BufferGeometry[], simpler?: (g: T.BufferGeometry) => T.BufferGeometry) {
     for (const g of geometries) { const m = new T.InstancedMesh(g, paperMaterial(), 256); m.count = 0; m.castShadow = kind !== 'tuft'; m.receiveShadow = true; m.frustumCulled = false; m.userData = { near: g, far: simpler?.(g) ?? g }; this.growers[kind].push(m); this.group.add(m); }
@@ -80,6 +84,7 @@ export class PlaceView {
     for (const [k, l] of this.grows) {
       const [sx, sy] = k.split(',').map(Number);
       if (Math.abs((sx + 0.5) * S - cx) > reach + S / 2 || Math.abs((sy + 0.5) * S - cz) > reach + S / 2) continue;
+      const since = this.sprouting.has(k) ? this.clock - this.sprouting.get(k)! : 9;
       for (const g of l) {
         if (Math.abs(g.x - cx) > reach || Math.abs(g.z - cz) > reach) continue;
         if ((g.kind === 'tuft' && distance > 70) || (g.kind === 'rock' && distance > 190)) continue;
@@ -90,7 +95,8 @@ export class PlaceView {
         if (!all.length) continue;
         const mesh = all[g.look % all.length], i = n.get(mesh)!;
         if (i >= mesh.instanceMatrix.count) { const bigger = new T.InstancedBufferAttribute(new Float32Array(mesh.instanceMatrix.count * 32), 16); (bigger.array as Float32Array).set(mesh.instanceMatrix.array); mesh.instanceMatrix = bigger; }
-        const s = g.size * (beside ? 0.72 : 1);
+        let s = g.size * (beside ? 0.72 : 1);
+        if (since < 1.2) { const t = Math.min(1, Math.max(0, (since - Math.abs(g.x - (sx + 0.5) * S) / S * 1.3) / 0.45)); if (!t) continue; s *= 1 + 2.4 * (t - 1) ** 3 + 1.4 * (t - 1) ** 2; }
         m.compose(p.set(g.x, g.y, g.z), q.setFromAxisAngle(up, g.turn), z.set(s, s, s));
         mesh.setMatrixAt(i, m);
         n.set(mesh, i + 1);
@@ -102,11 +108,12 @@ export class PlaceView {
   update(dt: number, cx: number, cz: number, distance: number) {
     this.clock += dt;
     const g = this.grown;
+    for (const [k, at] of this.sprouting) { this.rough = true; if (this.clock - at > 1.3) this.sprouting.delete(k); }
     if (this.rough || Math.hypot(cx - g.x, cz - g.z) > 9 || distance > g.far * 1.12 || distance < g.far * 0.6) { this.rough = false; this.grown = { x: cx, z: cz, far: distance }; this.regrow(cx, cz, distance); }
     const { world: w } = this, reach = Math.max(40, distance * 1.4) + 8, seen = (x: number, z: number, r = 0) => Math.abs(x - cx) < reach + r && Math.abs(z - cz) < reach + r;
     for (const b of this.batches.values()) b.clear();
-    for (const t of w.towns.values()) if (seen(t.x, t.y, 10)) this.town(t, dt, distance);
-    for (const s of w.track.stops.values()) if (s.kind !== 'platform' && seen(nx(s.node), ny(s.node), 6)) this.stop(s, dt, distance);
+    for (const t of w.towns.values()) if (seen(t.x, t.y, 10) && !this.waiting(t.sx, t.sy)) this.town(t, dt, distance);
+    for (const s of w.track.stops.values()) if (s.kind !== 'platform' && seen(nx(s.node), ny(s.node), 6) && !(s.kind === 'gate' && this.waiting(Math.floor(nx(s.node) / S), Math.floor(ny(s.node) / S)))) this.stop(s, dt, distance);
     for (const l of this.leaving) { l.t += dt / 0.28; this.flat = Math.max(0.01, 0.42 * (1 - l.t) ** 2); if (l.t < 1) this.stop(l.s, dt, distance); this.flat = undefined; }
     if (this.leaving.length) this.leaving = this.leaving.filter(l => l.t < 1);
     this.flicked.length = 0;

@@ -23,7 +23,8 @@ const LEVELS: Level[] = [
   { pixels: 1, shadow: 1024, lens: false, ao: false },
 ];
 const backOut = (t: number) => { const b = t - 1; return 1 + 2.2 * b * b * b + 1.2 * b * b; };
-interface SheetView { back?: T.Group; face?: T.Group; group: T.Group; open: boolean; flip: number }
+import type { Growth } from './ground.ts';
+interface SheetView { back?: T.Group; face?: T.Group; group: T.Group; open: boolean; flip: number; grows?: Growth[] }
 
 export class Scene {
   readonly renderer: T.WebGLRenderer;
@@ -60,6 +61,7 @@ export class Scene {
     this.trains = new TrainView(world, this.effects);
     this.track = new TrackView(world);
     this.places = new PlaceView(world, this.trains, this.effects);
+    this.places.waiting = (sx, sy) => this.flipping(sx, sy);
     this.scene.background = new T.Color('#3a2a20');
     this.scene.fog = new T.Fog('#3a2a20', 400, 1200);
     const fill = new T.HemisphereLight('#e3ebf6', '#a08870', 1.05), { sun } = this;
@@ -96,8 +98,8 @@ export class Scene {
       v.open = true;
       const land = w.ground.land(s.sx, s.sy)!, { group, grows } = makeSheet(s.sx, s.sy, land, s.biome);
       v.face = group; v.group.add(group);
-      this.places.plant(k, grows);
-      if (fresh) v.flip = 0; else if (v.back) { v.group.remove(v.back); v.back = undefined; }
+      if (fresh) { v.flip = 0; v.grows = grows; } else this.places.plant(k, grows);
+      if (!fresh && v.back) { v.group.remove(v.back); v.back = undefined; }
       this.board();
     } else if (!s.open && !v.back) { v.back = makeBack(s.sx, s.sy); v.group.add(v.back); this.board(); }
   }
@@ -131,7 +133,7 @@ export class Scene {
         // Swung about its near edge, lifting in the middle.
         const turn = new T.Matrix4().makeTranslation(x, Math.sin(a) * S * 0.24, 0).multiply(new T.Matrix4().makeRotationZ(a)).multiply(new T.Matrix4().makeTranslation(-x, 0, 0));
         if (v.back) { const b = a - Math.PI, m = new T.Matrix4().makeTranslation(x, Math.sin(a) * S * 0.24 - 0.12, 0).multiply(new T.Matrix4().makeRotationZ(b)).multiply(new T.Matrix4().makeTranslation(-x, 0, 0)); v.back.matrixAutoUpdate = false; v.back.matrix.copy(m); v.back.visible = a > Math.PI / 2; }
-        if (v.face) { v.face.matrixAutoUpdate = false; v.face.matrix.copy(turn); v.face.visible = a <= Math.PI / 2; if (t >= 1) { v.face.matrix.identity(); if (v.back) { v.group.remove(v.back); v.back = undefined; } } }
+        if (v.face) { v.face.matrixAutoUpdate = false; v.face.matrix.copy(turn); v.face.visible = a <= Math.PI / 2; if (t >= 1) { v.face.matrix.identity(); if (v.grows) { this.places.plant(k, v.grows, true); v.grows = undefined; } if (v.back) { v.group.remove(v.back); v.back = undefined; } } }
       }
     }
   }

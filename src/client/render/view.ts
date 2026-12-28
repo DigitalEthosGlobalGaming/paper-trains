@@ -26,7 +26,7 @@ export class View {
   private canvas: HTMLElement;
   constructor(canvas: HTMLElement) { this.canvas = canvas; }
 
-  resize(w: number, h: number) { this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); }
+  resize(w: number, h: number) { this.measure(); this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); }
   shake(by: number) { this.trauma = Math.min(1, this.trauma + by); }
   /** Glides somewhere, pulling back on the way if it's far. */
   fly(x: number, z: number, far = this.far, seconds = 1.1) {
@@ -101,8 +101,12 @@ export class View {
     camera.updateProjectionMatrix(); camera.updateMatrixWorld();
   }
 
+  /** Where the picture sits in the window. Kept, because asking the page for it for every tag is slow. */
+  private box = { left: 0, top: 0, width: 1, height: 1 };
+  measure() { this.box = this.canvas.getBoundingClientRect(); }
+
   private aim(px: number, py: number) {
-    const r = this.canvas.getBoundingClientRect();
+    const r = this.box;
     ray.setFromCamera(new T.Vector2(((px - r.left) / r.width) * 2 - 1, 1 - ((py - r.top) / r.height) * 2), this.camera);
     return ray.ray;
   }
@@ -120,7 +124,7 @@ export class View {
   level(px: number, py: number, y: number): [number, number] | undefined { return this.aim(px, py).intersectPlane(new T.Plane(new T.Vector3(0, 1, 0), -y), hit) ? [hit.x, hit.z] : undefined; }
   /** Screen position of a place on the board, and whether it's in front of the camera. */
   project(x: number, y: number, z: number): [number, number, boolean] {
-    const r = this.canvas.getBoundingClientRect(), p = hit.set(x, y, z).project(this.camera);
+    const r = this.box, p = hit.set(x, y, z).project(this.camera);
     return [r.left + ((p.x + 1) / 2) * r.width, r.top + ((1 - p.y) / 2) * r.height, p.z < 1];
   }
 }

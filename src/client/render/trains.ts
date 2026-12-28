@@ -13,7 +13,7 @@ import { indexAt, sample, type Spot } from './way.ts';
 
 const RIDE = 0.075;
 export interface Drawn { id: number; x: number; y: number; z: number; yaw: number; s: number; v: number; hidden: boolean }
-interface Memory extends Drawn { ox: number; oy: number; oz: number; jumps: number; puffed: number; at: number; tip: number }
+interface Memory extends Drawn { ox: number; oy: number; oz: number; os: number; jumps: number; puffed: number; at: number; tip: number }
 const FADE = 0.16, LOST = 4;
 /** Where the smoke comes out, along the engine and up. */
 const STACK: Partial<Record<EngineId, [number, number]>> = { steam1: [0.28, 1.12], steam2: [0.36, 1.0], diesel: [-0.26, 0.95], diesel2: [-0.12, 0.85] };
@@ -72,15 +72,23 @@ export class TrainView {
       let m = this.drawn.get(t.id);
       const was = m && { x: m.x, y: m.y, z: m.z, s: m.s };
       w.catchUp(t);
-      const s = placeAt(t.motion, now), v = speedAt(t.motion, now);
+      const told = placeAt(t.motion, now), v = speedAt(t.motion, now);
+      if (m) m.os *= fade;
+      let s = told + (m?.os ?? 0);
       sample(t.path, s, this.a);
-      if (!m) this.drawn.set(t.id, (m = { id: t.id, x: this.a.x, y: this.a.y, z: this.a.z, yaw: 0, s, v, hidden: t.stored, ox: 0, oy: 0, oz: 0, jumps: t.jumps, puffed: 0, at: now, tip: 0 }));
+      if (!m) this.drawn.set(t.id, (m = { id: t.id, x: this.a.x, y: this.a.y, z: this.a.z, yaw: 0, s, v, hidden: t.stored, ox: 0, oy: 0, oz: 0, os: 0, jumps: t.jumps, puffed: 0, at: now, tip: 0 }));
       m.ox *= fade; m.oy *= fade; m.oz *= fade;
       if (m.jumps !== t.jumps && was) {
         // News changed where it should be. Carry on from where it was drawn, and slide over.
         m.jumps = t.jumps;
+        m.os = 0; s = told; sample(t.path, s, this.a);
         const step = m.v * dt, dx = was.x - this.a.x, dz = was.z - this.a.z, off = Math.hypot(dx, dz);
-        if (!t.stored && !m.hidden && off > step * 1.6 + 0.03 && off < LOST) { const k = (off - step) / off; m.ox = dx * k; m.oy = (was.y - this.a.y) * k; m.oz = dz * k; } else if (off >= LOST) m.ox = m.oy = m.oz = 0;
+        if (!t.stored && !m.hidden && off > step * 1.6 + 0.03 && off < LOST) {
+          // Along the rails if it was somewhere on them, so that it never cuts a corner across the grass.
+          const along = this.nearest(t.path, was.x, was.z, told);
+          if (along !== undefined) { m.ox = m.oy = m.oz = 0; m.os = along - told; m.os -= Math.sign(m.os) * Math.min(Math.abs(m.os), step); s = told + m.os; sample(t.path, s, this.a); }
+          else { const k = (off - step) / off; m.ox = dx * k; m.oy = (was.y - this.a.y) * k; m.oz = dz * k; }
+        } else if (off >= LOST) m.ox = m.oy = m.oz = 0;
       }
       m.x = this.a.x + m.ox; m.y = this.a.y + m.oy; m.z = this.a.z + m.oz; m.s = s; m.v = v; m.hidden = t.stored;
       if (t.stored) continue;
@@ -90,6 +98,15 @@ export class TrainView {
     }
     for (const b of this.all) b.done();
     if ((this.swept -= dt) <= 0) { this.swept = 0.15; this.sweep(); }
+  }
+
+  /** How far along a path a spot is, if it's on it and not far from `s`. */
+  private nearest(p: Seen['path'], x: number, z: number, s: number): number | undefined {
+    const far = (at: number) => { sample(p, at, this.a); return Math.hypot(this.a.x - x, this.a.z - z); };
+    let best = s, least = 9;
+    for (let d = -LOST * 1.5; d <= LOST * 1.5; d += 0.25) { const at = s + d; if (at < 0) continue; const f = far(at); if (f < least) { least = f; best = at; } }
+    for (let h = 0.125; h > 0.005; h /= 2) for (const at of [best - h, best + h]) { const f = far(at); if (f < least) { least = f; best = at; } }
+    return least < 0.12 ? best : undefined;
   }
 
   private draw(t: Seen, m: Memory, flat: boolean, plain: number, steam: boolean, dt: number, building: boolean) {
