@@ -2,7 +2,9 @@
 
 Lay track across a kitchen table, give every train a routine, and earn new sheets of paper to build on. It runs in a browser, alone or with friends. The design is in [docs](docs).
 
-You need [Node](https://nodejs.org) 22.18 or newer.
+**[Play it in your browser](https://digitalethosglobalgaming.github.io/paper-trains/)**, on your own. Every push to `main` updates that page. It has no server for friends, and because it is https it can only join one that has a secure (`wss://`) address, such as through a tunnel. To play together at home, run it yourself as below.
+
+To run it yourself you need [Node](https://nodejs.org) 22.18 or newer.
 
 ```
 npm install
