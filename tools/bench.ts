@@ -4,6 +4,7 @@
  *   npm run bench                          the usual set of worlds, small to far past the design target
  *   npm run bench -- --quick               two small ones, to check that it works
  *   npm run bench -- --only 200x2500       one world. Add "smart" (200x1000smart) for trains that choose where to go
+ *   npm run bench -- --only detour         trains whose line is blocked now and then, with another way round
  *   npm run bench -- --json FILE           keep the numbers
  *
  * A world is built, run for a while and saved, then each kind of measurement loads it in a process of its own, one after
@@ -27,9 +28,11 @@ import { PROTOCOL } from '../src/net/protocol.ts';
 import { Room, type Conn } from '../src/server/room.ts';
 import type { ThreadedPlanner } from '../src/server/planner.ts';
 import { pool } from '../src/server/threads.ts';
-import type { GoodId } from '../src/sim/data.ts';
-import { nx, ny, nz } from '../src/sim/grid.ts';
+import { MILESTONES, type GoodId } from '../src/sim/data.ts';
+import { going, nx, ny, nz, step } from '../src/sim/grid.ts';
 import { findWay } from '../src/sim/rules.ts';
+import { platformEnd, type Ask } from '../src/sim/track.ts';
+import { firstLine, must, passing, TWO } from '../test/helpers.ts';
 import { News, Sim, type SaveData } from '../src/sim/sim.ts';
 import { stress } from './stress.ts';
 
@@ -44,13 +47,14 @@ type Row = [name: string, share: number];
 // ---- Which part of the server a function belongs to. The nearest one up the stack decides.
 const PARTS: [string, RegExp][] = [
   ['Finding routes', /^track\.ts:(search|run|seg|offer)$/],
-  ['Listing busy blocks for each route', /^sim\.ts:(busy|question)$/],
-  ['Signals and blocks', /^sim\.ts:(extend|release|wakeBlock|poke|unwait|first|jam|rehold|letGo)$/],
+  // `busy` listed every busy block in the world until 0.3, and has only told other threads what changed since.
+  ['Asking for routes', /^sim\.ts:(busy|question|puzzle)$/],
+  ['Signals and blocks', /^sim\.ts:(extend|release|wakeBlock|poke|unwait|first|hold|jam|rehold|letGo)$/],
   ['Planning motion', /^(motion\.ts:.+|sim\.ts:(replan|plan|head|topSpeed|fuelAt|decideAt|endPoint|onMove))$/],
   ['Paths (joining and turning)', /^sim\.ts:(setPath|turnBack|arrive|store)$/],
   ['Towns and industry', /^sim\.ts:(updateTown|setFlows|flowAt|power|hasPower)$/],
   ['Loading and pay', /^sim\.ts:(handleCargo|addLot|fare|check|earn|fill|center)$/],
-  ['Routines', /^(routine\.ts:.+|sim\.ts:(run|look|value|choose|distances|depart|known|think|starts|onWake|recompile|rest|stopsOf|placeNamed|truth|townOf|canHandle|fail))$/],
+  ['Routines', /^(routine\.ts:.+|sim\.ts:(run|look|value|choose|distances|depart|known|think|starts|otherWay|otherWayIn|stay|onWake|recompile|rest|stopsOf|placeNamed|truth|townOf|canHandle|fail))$/],
   ['Track changes', /^(track\.ts:(settle|addEdge|removeEdge|crossing|setSignal|addStop)|sim\.ts:(settle|command))$/],
   ['Event queue and clock', /^sim\.ts:(advance|handle)$/],
   ['Writing messages (JSON)', /^bench\.ts:send$/],
@@ -193,7 +197,8 @@ function prepare(c: Case, file: string) {
   writeFileSync(file, JSON.stringify(sim.save()));
   return { built, warmed: performance.now() - t0 };
 }
-const load = (file: string, planner?: ThreadedPlanner) => { const s = Sim.load(JSON.parse(readFileSync(file, 'utf8')) as SaveData, planner); s.cheats = true; for (let i = 0; i < 20 * HZ; i++) quietly(s); return s; };
+/** Runs on a little after loading, unless other threads are to answer: they'd have no chance to while this goes flat out. */
+const load = (file: string, planner?: ThreadedPlanner) => { const s = Sim.load(JSON.parse(readFileSync(file, 'utf8')) as SaveData, planner); s.cheats = true; if (!planner) for (let i = 0; i < 20 * HZ; i++) quietly(s); return s; };
 
 async function measure(c: Case, file: string) {
   const seconds = Number(v.seconds), players = Number(v.players);
@@ -248,6 +253,62 @@ async function measure(c: Case, file: string) {
     once: { save: time(() => JSON.stringify(room.save()), 3), saveMB: text.length / MB, load: time(() => Sim.load(JSON.parse(text).sim), 1), join: time(() => seat(sim, 1), 3), joinMB: got.first / MB, edit: edits.length ? q(edits.sort((a, b) => a - b), 0.5) : null, editWorst: edits.at(-1) ?? null },
   };
 }
+interface Inside { live: Map<number, { turns: number }>; otherWay?: (t: unknown, l: { turns: number }) => void }
+/** Counts the questions about routes, how long in game time each answer took, and the trains that changed their minds. */
+function watch(sim: Sim) {
+  const w = { asked: 0, looks: 0, turned: 0, waits: [] as number[] };
+  const p = sim.planner, ask = p.ask.bind(p);
+  p.ask = (s, train, q) => {
+    const from = s.now, get = ask(s, train, q);
+    let got = false;
+    if ((q as { now?: unknown }).now) w.looks++; else w.asked++;
+    return () => { const a = get(); if (a && !got) { got = true; w.waits.push(s.now - from); } return a!; };
+  };
+  const inside = sim as unknown as Inside, was = inside.otherWay;
+  if (was) inside.otherWay = function (this: Sim, t, l) { const n = l.turns; was.call(this, t, l); if (l.turns > n) w.turned++; };
+  return w;
+}
+const FARE = 300;
+/** How trains get on, rather than how fast it runs. No threads, so it's the same every time. */
+function fare(c: Case | undefined, file: string, shut: number) {
+  const sim = c ? load(file) : undefined, d = sim ? undefined : detour(shut), s = sim ?? d!.sim;
+  const seconds = d ? 3600 : FARE, w = watch(s), trains = [...s.trains.values()], made = () => trains.reduce((a, t) => a + t.made, 0), was = made();
+  const mean: Record<string, number> = {};
+  let longest = 0;
+  for (let i = 1; i <= seconds; i++) {
+    d?.each(i);
+    for (let k = 0; k < 10; k++) s.advance(s.now + 0.1);
+    s.news = new News();
+    for (const t of trains) { mean[t.state] = (mean[t.state] ?? 0) + 1 / trains.length / seconds; if (t.state === 'signal' && !t.flag?.jam) longest = Math.max(longest, s.now - t.since); }
+  }
+  return { ...w, waits: undefined, seconds, mean, longest, jammed: trains.filter(t => t.flag?.jam).length, earned: made() - was, clashes: s.clashes().length, trains: trains.length };
+}
+/** The first two towns, joined both ways, with a second way round part of the line out. Now and then something blocks the main way for `shut` seconds, and then it's clear for a minute. */
+function detour(shut: number) {
+  const { s, p, a, b } = firstLine(false);
+  // Back again by a line of its own, or trains would meet head on.
+  const home = findWay(s, platformEnd(b), [nx(a.node), ny(a.node)], 0, false, 0, true);
+  if (!home) throw new Error('No way back');
+  must(s, p, { k: 'build', edges: home });
+  const depot = (must(s, p, { k: 'stop', kind: 'depot', node: step(a.node, 4), dir: 0 }) as { id: number }).id;
+  for (const m of MILESTONES) p.has.push(...m.unlocks);
+  const { straight: l } = passing(s, p, platformEnd(a), b.id);
+  // Signals along the rest, so that all four trains can be out at once.
+  for (const [x, y] of [[a, b], [b, a]]) {
+    const way = s.track.search({ starts: [{ node: platformEnd(x), dir: 0, cost: 0 }], via: [], targets: [y.id], length: 1, wire: false, path: true, train: 0, busy: [] } as Ask).way!;
+    let n = way.from, since = 0;
+    const signals: [number, 'block'][] = [];
+    way.dirs.forEach((dir, i) => {
+      if (s.track.hasSignal(n)) since = 0;
+      else if (++since >= 9 && i < way.dirs.length - 9 && s.track.degree(n) === 2 && !s.track.insidePlatform(n) && !l.includes(n) && !s.track.stopAt.has(n)) { signals.push([going(n, dir), 'block']); since = 0; }
+      n = step(n, dir);
+    });
+    must(s, p, { k: 'build', edges: [], signals });
+  }
+  for (let i = 0; i < 4; i++) { must(s, p, { k: 'buy', depot, engine: 'steam1', cars: ['coach', 'coach'], routine: TWO, on: true }); for (let k = 0; k < 200; k++) s.advance(s.now + 0.1); }
+  const block = s.track.adj.get(l[1])!.find(e => e && l.includes(e.a) && l.includes(e.b))!.block!, ghost = 1e9;
+  return { sim: s, each(i: number) { if (i % (shut + 60) < shut && !block.holders.length) block.holders.push(ghost); if (i % (shut + 60) >= shut && block.holders.includes(ghost)) { block.holders = block.holders.filter(h => h !== ghost); (s as unknown as { wakeBlock(b: unknown): void }).wakeBlock(block); } } };
+}
 /** What the memory in use is for, by which code asked for it. The whole life of a world is watched. */
 function memory(c: Case) {
   inspector.connect();
@@ -263,21 +324,31 @@ async function paced(file: string, threads: number) {
   gc();
   // Time for the threads to have read the whole track.
   await new Promise(r => setTimeout(r, 2000));
-  if (planner) planner.early = planner.late = 0;
-  const steps: number[] = [], cpu = process.cpuUsage(), t0 = performance.now(), from = sim.now;
-  await new Promise<void>(done => { const beat = () => { const t = performance.now(), was = sim.now; room.advance(t); if (sim.now > was) steps.push(performance.now() - t); if (t - t0 > 10000) done(); else setTimeout(beat, 400 / HZ); }; beat(); });
+  const w = watch(sim);
+  let steps: number[] = [], cpu = process.cpuUsage(), t0 = 0, from = 0;
+  const run = (ms: number) => {
+    steps = []; w.waits.length = 0; cpu = process.cpuUsage(); from = sim.now; room.dropped = 0;
+    if (planner) planner.early = planner.late = 0;
+    t0 = performance.now();
+    return new Promise<void>(done => { const beat = () => { const t = performance.now(), was = sim.now; room.advance(t); if (sim.now > was) steps.push(performance.now() - t); if (t - t0 > ms) done(); else setTimeout(beat, 400 / HZ); }; beat(); });
+  };
+  // Settles down first, then counts.
+  await run(6000);
+  await run(12000);
   const real = (performance.now() - t0) / 1000, use = process.cpuUsage(cpu);
+  const main = steps.reduce((a, b) => a + b, 0) / 1000 / real;
   steps.sort((a, b) => a - b);
-  return { threads, speed: (sim.now - from) / real, dropped: room.dropped, core: (use.user + use.system) / 1e6 / real, p50: q(steps, 0.5), p99: q(steps, 0.99), worst: q(steps, 1), early: planner?.early ?? 0, late: planner?.late ?? 0 };
+  w.waits.sort((a, b) => a - b);
+  return { threads, main, asked: w.waits.length, wait: w.waits.reduce((a, b) => a + b, 0) / (w.waits.length || 1), longest: w.waits.at(-1) ?? 0, speed: (sim.now - from) / real, dropped: room.dropped, core: (use.user + use.system) / 1e6 / real, p50: q(steps, 0.5), p99: q(steps, 0.99), worst: q(steps, 1), early: planner?.early ?? 0, late: planner?.late ?? 0 };
 }
 
 if (v.child) {
-  const { mode, c, threads, file } = JSON.parse(v.child);
-  const out = mode === 'prepare' ? prepare(c, file) : mode === 'memory' ? memory(c) : mode === 'paced' ? await paced(file, threads) : await measure(c, file);
+  const { mode, c, threads, shut, file } = JSON.parse(v.child);
+  const out = mode === 'prepare' ? prepare(c, file) : mode === 'fare' ? fare(c, file, shut) : mode === 'memory' ? memory(c) : mode === 'paced' ? await paced(file, threads) : await measure(c, file);
   process.stdout.write('\n@@' + JSON.stringify(out) + '\n', () => process.exit(0));
 } else {
   const usual = v.quick ? ['24x150', '50x250'] : ['24x120', '100x500', '200x1000', '200x1000smart', '200x2500', '400x2000', '800x4000', '1600x8000'];
-  const cases = (v.only ? v.only.split(',') : usual).map(s => { const m = /^(\d+)x(\d+)(smart)?$/.exec(s); if (!m) throw new Error(`Not a world: ${s}`); return { towns: +m[1], trains: +m[2], smart: !!m[3] }; });
+  const cases = (v.only ? v.only.split(',').filter(x => x !== 'detour') : usual).map(s => { const m = /^(\d+)x(\d+)(smart)?$/.exec(s); if (!m) throw new Error(`Not a world: ${s}`); return { towns: +m[1], trains: +m[2], smart: !!m[3] }; });
   const child = (o: object) => {
     const args = [fileURLToPath(import.meta.url), '--child', JSON.stringify(o), '--players', v.players!, '--warm', v.warm!, '--seconds', v.seconds!];
     const r = spawnSync(process.execPath, args, { encoding: 'utf8', maxBuffer: 1e9 });
@@ -288,20 +359,24 @@ if (v.child) {
   const pc = (x: number) => (x * 100).toFixed(1) + '%', f = (x: number | null, d = 2) => (x === null ? '-' : x.toFixed(d));
   const list = (rows: Row[]) => rows.map(([n, x]) => `    ${pc(x).padStart(6)}  ${n}`).join('\n');
   console.log(`${cpus()[0].model}, ${(totalmem() / 2 ** 30).toFixed(0)} GB, Node ${process.version}. A step at ${HZ} Hz has ${(1000 / HZ).toFixed(1)} ms.`);
+  const fared = (g: any) => `Over ${g.seconds}s of game: ${pc(g.mean.moving ?? 0)} moving, ${pc(g.mean.signal ?? 0)} at signals, ${pc(g.mean.thinking ?? 0)} thinking, ${g.jammed} jammed. Earned ${Math.round(g.earned).toLocaleString('en')}. ${g.asked} routes asked for, ${g.looks} looks for another way, ${g.turned} changed. Longest at a signal ${f(g.longest, 0)}s`;
   const all: object[] = [];
+  if (!v.only || v.only.split(',').includes('detour')) for (const shut of [60, 300]) { const g = child({ mode: 'fare', shut }); all.push({ detour: g, shut }); console.log(`\n== Four trains and another way round, with the main way blocked for ${shut}s, then clear for 60s\n  ${fared(g)}`); }
   const dir = mkdtempSync(join(tmpdir(), 'paper-trains-bench-'));
   process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
   for (const c of cases) {
     const file = join(dir, `${c.towns}x${c.trains}${c.smart}.json`), b = child({ mode: 'prepare', c, file });
     const r = { ...child({ mode: 'measure', c, file }), ...b }, p = [0, 3].map(threads => child({ mode: 'paced', file, threads }));
     // This has to watch the world being built, which takes minutes for the very large ones.
+    const g = child({ mode: 'fare', c, file });
     const m = c.towns <= 400 ? child({ mode: 'memory', c }) : undefined;
     rmSync(file);
-    all.push({ ...r, memory: m, paced: p });
+    all.push({ ...r, memory: m, paced: p, fare: g });
     console.log(`\n== ${c.towns} towns, ${r.made} trains${c.smart ? ' that choose where to go' : ''} (${r.squares} squares of track, ${r.blocks} blocks, ${r.sheets} sheets; built in ${f(r.built / 1000, 1)}s)`);
     console.log(`  Trains: ${JSON.stringify(r.states)}${r.clashes ? `  CLASHES: ${r.clashes}` : ''}`);
     for (const [n, x] of [['Game alone ', r.alone], [`+ ${r.players} players`, r.served]] as const) console.log(`  ${n}: ${f(x.speed, 0)}x real speed. Step: mean ${f(x.mean)} ms, middle ${f(x.p50)}, 99% ${f(x.p99)}, worst ${f(x.worst)}. Garbage collection ${pc(x.gc)}, longest ${f(x.gcWorst, 1)} ms`);
-    for (const x of p) console.log(`  Real speed, ${x.threads} route threads: ${f(x.speed)}x, ${pc(x.core)} of a core, step 99% ${f(x.p99)} ms, worst ${f(x.worst)}, dropped ${f(x.dropped, 1)}s, answers early ${x.early} late ${x.late}`);
+    for (const x of p) console.log(`  Real speed, ${x.threads} route threads: ${f(x.speed)}x, ${pc(x.core)} of a core (${pc(x.main)} on the main thread), step 99% ${f(x.p99)} ms, worst ${f(x.worst)}, dropped ${f(x.dropped, 1)}s, routes answered after ${f(x.wait)}s of game time on average, longest ${f(x.longest)}s, in time ${x.early}, late ${x.late}`);
+    console.log(`  ${fared(g)}`);
     console.log(`  Each player: ${f(r.kb, 0)} KB/s, ${f(r.kb * r.packed, 0)} KB/s compressed`);
     console.log(`  In one go: save ${f(r.once.save, 0)} ms (${f(r.once.saveMB, 1)} MB), someone joining ${f(r.once.join, 0)} ms (${f(r.once.joinMB, 1)} MB), one track edit ${f(r.once.edit, 1)} ms, worst ${f(r.once.editWorst, 1)}, load ${f(r.once.load, 0)} ms`);
     console.log(`  Memory: ${f(r.used, 0)} MB in use by the world, ${f(r.rss, 0)} MB process. Garbage made: ${f(r.garbage.all, 1)} MB for each second of game`);

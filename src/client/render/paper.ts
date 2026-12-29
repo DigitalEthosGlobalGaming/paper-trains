@@ -31,6 +31,7 @@ export class Paper {
   private m = new T.Matrix4();
   private colour: [number, number, number] = rgb('cream');
   private own = 0;
+  private glows = 0;
   private skin: Skin = 'paper';
   private move: [number, number, number, number] = [0, 0, 0, 0];
   private shown = 0;
@@ -60,6 +61,9 @@ export class Paper {
   /** Shown once the thing is more than this full, from 0 to 1. */
   piece(full: number, f: () => void) { const was = this.shown; this.shown = full; f(); this.shown = was; return this; }
 
+  /** Whatever's drawn here shines after dark. */
+  lit(f: () => void) { const was = this.glows; this.glows = 1; f(); this.glows = was; return this; }
+
   /** A flat cut-out. Corners go round it either way, and `middle` is a point on the inner side. */
   face(pts: V[], middle?: V) {
     let q = pts.map(v => new T.Vector3(...v).applyMatrix4(this.m));
@@ -75,7 +79,7 @@ export class Paper {
       const shade = tint * (0.8 + 0.2 * Math.min(1, Math.max(0, v.y) / 0.5)) * (n.y < -0.5 ? 0.7 : 1);
       this.p.push(v.x, v.y, v.z); this.n.push(n.x, n.y, n.z); this.u.push(uu, vv);
       this.c.push((this.colour[0] / 0.7486) * shade, (this.colour[1] / 0.7486) * shade, (this.colour[2] / 0.7486) * shade);
-      this.mv.push(...this.move); this.ex.push(this.own, this.shown);
+      this.mv.push(...this.move); this.ex.push(this.own, this.shown, this.glows);
       this.height = Math.max(this.height, v.y);
     };
     if (this.skin === 'flute') {
@@ -113,6 +117,14 @@ export class Paper {
     if (caps) { this.face(rings[0], mid); this.face(rings.at(-1)!, mid); }
     return this;
   }
+  /** The inside of something hollow: the same rings, seen from within. */
+  lining(rings: V[][]) {
+    for (let i = 0; i + 1 < rings.length; i++) {
+      const a = rings[i], b = rings[i + 1], all = [...a, ...b], c = [0, 1, 2].map(k => all.reduce((s, v) => s + v[k], 0) / all.length);
+      for (let k = 0; k < a.length; k++) { const f = [a[k], a[(k + 1) % a.length], b[(k + 1) % a.length], b[k]]; this.face(f, [0, 1, 2].map(j => (f.reduce((s, v) => s + v[j], 0) / 4) * 2 - c[j]) as V); }
+    }
+    return this;
+  }
   box(w: number, h: number, d: number, x = 0, y = 0, z = 0, top = 1) {
     const r = (s: number, yy: number): V[] => [[x - (w / 2) * s, yy, z - (d / 2) * s], [x + (w / 2) * s, yy, z - (d / 2) * s], [x + (w / 2) * s, yy, z + (d / 2) * s], [x - (w / 2) * s, yy, z + (d / 2) * s]];
     return this.loft([r(1, y), r(top, y + h)]);
@@ -146,13 +158,17 @@ export class Paper {
     return this;
   }
   /** A dark window or door on a wall, facing along z. */
-  pane(w: number, h: number, x: number, y: number, z: number, c: Colour = 'navy', deep = 0.02) { return this.col(c).box(w, h, deep, x, y, z); }
+  pane(w: number, h: number, x: number, y: number, z: number, c: Colour = 'navy', deep = 0.02) {
+    // Glass is slate, and so are the little windows of cabs: those light up.
+    if (c !== 'slate' && !(c === 'ink' && w <= 0.14)) return this.col(c).box(w, h, deep, x, y, z);
+    return this.lit(() => this.col(c).box(w, h, deep, x, y, z));
+  }
   get size() { return this.p.length / 3; }
 
   build(): T.BufferGeometry {
     const g = new T.BufferGeometry();
     const set = (name: string, l: number[], k: number) => g.setAttribute(name, new T.BufferAttribute(new Float32Array(l), k));
-    set('position', this.p, 3); set('normal', this.n, 3); set('uv', this.u, 2); set('color', this.c, 3); set('aMove', this.mv, 4); set('aMore', this.ex, 2);
+    set('position', this.p, 3); set('normal', this.n, 3); set('uv', this.u, 2); set('color', this.c, 3); set('aMove', this.mv, 4); set('aMore', this.ex, 3);
     g.userData.height = this.height;
     return g;
   }
@@ -174,7 +190,7 @@ const texture = (path: string, srgb: boolean) => {
   return t;
 };
 const MOVES = /* glsl */ `
-attribute vec4 aMove; attribute vec2 aMore; attribute vec3 iTint; attribute vec4 iAnim; uniform float uTall;
+attribute vec4 aMove; attribute vec3 aMore; attribute vec3 iTint; attribute vec4 iAnim; uniform float uTall;
 mat3 aboutX(float a) { float c = cos(a), s = sin(a); return mat3(1., 0., 0., 0., c, s, 0., -s, c); }
 mat3 aboutY(float a) { float c = cos(a), s = sin(a); return mat3(c, 0., -s, 0., 1., 0., s, 0., c); }
 mat3 aboutZ(float a) { float c = cos(a), s = sin(a); return mat3(c, s, 0., -s, c, 0., 0., 0., 1.); }
@@ -207,15 +223,46 @@ vec3 paperMove(vec3 p) {
   }
   return p;
 }`;
+/** How dark it is, from 0 to 1. */
+export const night = { value: 0 };
+/** The wind, for things that grow: which way and how hard along x and z, and the time it has been blowing. */
+export const breeze = { value: new T.Vector3() };
+function sway(m: T.Material, bend: number) {
+  m.onBeforeCompile = s => {
+    s.uniforms.uBreeze = breeze;
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform vec3 uBreeze;').replace('#include <begin_vertex>', `#include <begin_vertex>
+#ifdef USE_INSTANCING
+  {
+    vec2 at = instanceMatrix[3].xz;
+    float push = .6 + .4 * sin(uBreeze.z * 1.7 - dot(at, uBreeze.xy) * .9 + at.x * .31) + .15 * sin(uBreeze.z * 4.3 + at.x * 1.9 + at.y * 2.3);
+    // Into the plant's own directions, so every one leans the same way however it was turned.
+    vec3 w = transpose(mat3(instanceMatrix)) * vec3(uBreeze.x, 0., uBreeze.y) / dot(instanceMatrix[0].xyz, instanceMatrix[0].xyz);
+    transformed += w * (push * position.y * position.y * ${bend.toFixed(3)});
+  }
+#endif`);
+  };
+  m.customProgramCacheKey = () => `sway${bend}`;
+}
+/** Materials for something that bends in the wind: more for a tuft of grass than for a tree. */
+export function swaying(bend: number): { material: T.MeshStandardMaterial; depth: T.MeshDepthMaterial } {
+  const material = paperMaterial().clone(), depth = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking });
+  sway(material, bend); sway(depth, bend);
+  return { material, depth };
+}
 export const maps = { color: undefined as unknown as T.Texture, normal: undefined as unknown as T.Texture };
 let paper: T.MeshStandardMaterial | undefined;
 function weave(m: T.Material, tall: { value: number }, colour: boolean) {
   m.onBeforeCompile = s => {
     s.uniforms.uTall = tall;
+    s.uniforms.uNight = night;
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${MOVES}`).replace('#include <begin_vertex>', 'vec3 transformed = paperMove(position);');
     if (colour) s.vertexShader = s.vertexShader
       .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = paperTurn() * normal;')
-      .replace('#include <color_vertex>', 'vColor = vec4(color.rgb * mix(vec3(1.), iTint / vec3(.6), aMore.x), 1.);');
+      .replace('#include <color_vertex>', 'vColor = vec4(color.rgb * mix(vec3(1.), iTint / vec3(.6), aMore.x), 1.);\nvGlow = aMore.z;')
+      .replace('#include <common>', '#include <common>\nvarying float vGlow;');
+    if (colour) s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uNight; varying float vGlow;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1., .66, .28) * (vGlow * uNight * 1.5);');
   };
 }
 export function paperMaterial() {

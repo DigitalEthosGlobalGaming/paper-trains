@@ -1,11 +1,12 @@
 /** Finds routes on its own copy of the track, so the thread running the world doesn't have to. */
-import { Track, type Ask } from '../sim/track.ts';
+import { Track, type Answer } from '../sim/track.ts';
 import { applyOps, type ToSearcher } from './planner.ts';
 
-const track = new Track();
-export function handle(m: ToSearcher, reply: (m: unknown) => void) {
+const own = new Track();
+export function handle(m: ToSearcher, reply: (m: { id: number; a: Answer }) => void, track = own) {
   if ('ops' in m) return applyOps(track, m.ops);
-  reply({ id: m.id, a: track.search(m.q as Ask) });
+  for (let i = 0; i < m.busy.length; i += 2) { const b = track.blocks.get(m.busy[i]); if (b) b.holders = m.busy[i + 1] ? [m.busy[i + 1]] : []; }
+  reply({ id: m.id, a: track.search(m.q) });
 }
 const w = globalThis as unknown as { postMessage?: (m: unknown) => void; onmessage?: unknown };
 if (typeof process !== 'undefined' && process.versions?.node) {

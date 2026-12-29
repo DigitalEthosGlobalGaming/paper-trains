@@ -26,7 +26,7 @@ export interface Options {
   seed?: number;
 }
 export interface SaveFile { game: 'paper-trains'; saved: string; world: string; tokens: Record<string, number>; /** Whose world it was before it was moved here. The first newcomer takes their place. */ claim?: number; sim: SaveData }
-interface Seat { conn: Conn; player: number; todo: { seq: number; c: unknown }[]; done: [number, string | 0, number?][]; budget: number; chat: number }
+interface Seat { conn: Conn; player: number; todo: { seq: number; c: unknown }[]; done: [number, string | 0, number?][]; budget: number; chat: number; watch?: number; told?: string }
 
 const SPARE = 90;
 export class Room {
@@ -89,6 +89,7 @@ export class Room {
       }
       case 'rate': if (conn.local && [10, 20, 30, 60, 120].includes(m.hz)) { this.hz = m.hz; this.all({ k: 'rate', hz: m.hz }); } return;
       case 'pause': if (conn.local) this.paused = !!m.on; return;
+      case 'watch': if (Number.isSafeInteger(m.train) && seat.budget-- > 0) { seat.watch = m.train; seat.told = undefined; } return;
       case 'save': if (conn.local) this.tell(conn, { k: 'saved', data: this.save() }); return;
     }
   }
@@ -155,7 +156,19 @@ export class Room {
     this.quiet += dt;
     if (this.pointers.size && (this.pointed += dt) >= 0.09) { this.pointed = 0; this.all({ k: 'cursors', l: [...this.pointers].map(([who, [x, y]]) => [who, x, y]) }); this.pointers.clear(); }
     this.flush();
+    if ((this.looked += dt) >= 0.2) { this.looked = 0; this.watchers(); }
     this.slowest = Math.max(this.slowest * 0.999, performance.now() - began);
+  }
+  private looked = 0;
+  /** Tells whoever has a train of theirs open how it's getting on. */
+  private watchers() {
+    for (const s of this.seats.values()) {
+      if (!s.watch || this.sim.trains.get(s.watch)?.owner !== s.player) continue;
+      const seen = this.sim.peek(s.watch);
+      if (!seen) continue;
+      const m: ToClient = { k: 'watched', train: s.watch, ...seen }, text = JSON.stringify(m);
+      if (text !== s.told) { s.told = text; s.conn.send(m, () => text); }
+    }
   }
   private flush() {
     const d = this.delta(), full = Object.keys(d).length > 1;
@@ -175,7 +188,7 @@ export class Room {
     if (w & NEW.path) o.p = packPath(t.path);
     if (w & (NEW.motion | NEW.path)) { const m = t.motion; o.m = [m.t, m.s, m.v, m.a, m.b, m.m, m.x, t.fuel, t.fs, Number(t.stored)]; }
     if (w & NEW.cargo) o.g = t.cars.map(c => [c.good ?? '', c.n]);
-    if (w & NEW.state) o.s = { on: t.on, state: t.state, here: t.here, line: t.line, ...(t.flag ? { flag: { ...t.flag } } : {}), made: Math.round(t.made), spent: Math.round(t.spent), recent: Math.round(t.recent.reduce((a, b) => a + b, 0)) };
+    if (w & NEW.state) o.s = { on: t.on, state: t.state, here: t.here, line: t.line, ...(t.flag ? { flag: { ...t.flag } } : {}), ...(t.behind ? { behind: t.behind } : {}), ...(t.full ? { full: t.full } : {}), made: Math.round(t.made), spent: Math.round(t.spent), recent: Math.round(t.recent.reduce((a, b) => a + b, 0)) };
     return o;
   }
   private everything(): Delta {

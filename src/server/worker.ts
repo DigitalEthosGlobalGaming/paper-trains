@@ -11,7 +11,7 @@ let room: Room | undefined;
 function searchers(count: number): Searcher[] {
   return Array.from({ length: count }, () => {
     const w = new Worker(new URL('./search-worker.ts', import.meta.url), { type: 'module' });
-    return { post: m => w.postMessage(m), listen: f => { w.onmessage = e => f(e.data); } };
+    return { post: m => w.postMessage(m), listen: f => { w.onmessage = e => f(e.data); }, failed: f => { w.onerror = w.onmessageerror = f; }, stop: () => w.terminate() };
   });
 }
 port.onmessage = (e: MessageEvent<Boot | ToServer>) => {

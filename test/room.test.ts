@@ -37,6 +37,7 @@ describe('room', () => {
     expect(r.sim.now).toBeLessThan(1.01);
     const done = a.got.flatMap(m => (m.k === 'tick' ? m.done ?? [] : []));
     expect(done).toEqual([[1, 'Nothing to undo'], [2, 'That made no sense']]);
-    for (const c of [null, 3, {}, { k: 'buy', depot: 1, engine: 'steam1', cars: 'x' }, { k: 'run', trains: [1.5], on: true }]) expect(goodCommand(c)).toBe(false);
+    for (const c of [null, 3, {}, { k: 'buy', depot: 1, engine: 'steam1', cars: 'x' }, { k: 'research' }, { k: 'run', trains: [1.5], on: true }]) expect(goodCommand(c)).toBe(false);
+    for (const c of [{ k: 'research', what: 'if' }, { k: 'guide', step: 2 }, { k: 'undo' }]) expect(goodCommand(c)).toBe(true);
   });
 });

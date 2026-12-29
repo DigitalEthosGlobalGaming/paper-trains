@@ -34,6 +34,11 @@ export function townName(seed: number, used: Set<string>): string {
   }
 }
 
+const GATES = 'Lantern Foxglove Pilgrim Drover Saddler Magpie Tollhouse Cobbler Weaver Kingfisher Postbox Tinker Almanac Bramley Chandler Dovecote Falconer Glover Harvest Inkwell Kestrel Ladder Marigold Nightjar Orchard Packhorse Quarry Ribbon Sexton Thimble Vintner Whistle Bellows Compass Heron Mason Pepper Sundial Tanner Windmill'.split(' ');
+export function gateName(seed: number, used: (name: string) => boolean): string {
+  for (let i = 0; ; i++) { const n = `${GATES[Math.floor(hash(seed, i, 73) * GATES.length)]} Gate${i > 120 ? ` ${i}` : ''}`; if (!used(n)) return n; }
+}
+
 /** Lays a town out: two platforms either side of an island, with buildings above and below. */
 export function planTown(name: string, x: number, y: number, along: 0 | 2, length: number, ids: BuildingId[], seed: number): TownPlan {
   const buildings: Placed[] = [];

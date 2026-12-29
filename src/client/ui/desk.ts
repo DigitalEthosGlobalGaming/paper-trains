@@ -7,6 +7,7 @@ import { doing } from './cards.ts';
 import { button, div, el, fill, icon, pic, span } from './dom.ts';
 import { Editor, helpForAI, placesIn } from './editor.ts';
 import { picture } from './icons.ts';
+import { Shelf } from './shelf.ts';
 
 interface Part { title: string; text: string; /** What it's about, as something to look for in the desk. */ on?: string; /** Moves on by itself when this comes true. */ done?(): boolean; /** Can be passed over. */ next?: string; help?: [string, () => void] }
 
@@ -23,6 +24,8 @@ export class Desk {
   private face = div('desk-face');
   private lesson = div('lesson');
   private research = div('row');
+  private shelf?: Shelf;
+  private left = div('tabs');
   private parts: Part[] = [];
   private part = -1;
 
@@ -44,6 +47,14 @@ export class Desk {
     ed.set(this.drafts.get(id) ?? t.routine);
     ed.side.append(div('row', button('Help for an AI', async () => { try { await navigator.clipboard.writeText(helpForAI(game.places(), k => w.has(k))); game.toast('Copied. Paste it to an AI, then paste its answer over the text'); } catch { game.no('The browser wouldn’t let it be copied'); } }, 'link', { title: 'Copies everything an AI needs to write a routine for this world' }), button('Show me how this works', () => this.teach(), 'link')));
     ed.pieces.append(this.research);
+    const shelf = (this.shelf = new Shelf({
+      text: () => ed.text, name: () => this.train?.name ?? 'Routine', no: s => game.no(s),
+      use: s => { ed.replace(s); game.feel.play('done', 'tiny', undefined, { sound: 'done' }); },
+      gone: (name, undo) => game.hud.toast(`Threw out ${name}`, false, undo, 'Undo'),
+    }));
+    this.left = div('tabs', ...([['cards', 'Cards'], ['library', 'Library']] as const).map(([k, name]) => button(name, () => this.side(k), 'tab', { 'data-side': k })));
+    ed.pieces.prepend(this.left); ed.pieces.append(shelf.root);
+    this.side('cards');
     this.root.replaceChildren(div('paper-card desk-card', div('head', this.face, this.state, this.bar, button('', () => this.close(), icon('close'), { title: 'Close', 'aria-label': 'Close' })), ed.root), this.lesson);
     this.root.hidden = false;
     this.lesson.hidden = true; this.part = -1;
@@ -53,6 +64,14 @@ export class Desk {
     if (!setting<boolean>('taught')) this.teach();
     this.refresh();
   }
+  /** What's down the left: cards to add, or routines that were kept. */
+  private side(k: 'cards' | 'library') {
+    this.ed!.pieces.dataset.side = k;
+    for (const b of this.left.querySelectorAll<HTMLElement>('[data-side]')) b.setAttribute('aria-pressed', String(b.dataset.side === k));
+    if (k === 'library') this.shelf!.draw();
+  }
+  /** Takes another train's routine as a start for this one. */
+  private copy(at: HTMLElement, from: Seen[]) { this.ed!.pick(at, from.map(t => ({ label: t.name, pic: picture(t.engine), do: () => { this.ed!.replace(t.routine); this.game.feel.play('done', 'tiny', undefined, { sound: 'done' }); } }))); }
   close(quiet = false) {
     if (!this.ed) return false;
     if (this.ed.close() && !quiet) return true;
@@ -91,19 +110,24 @@ export class Desk {
     }); });
   }
 
+  /** The train whose routine is open. */
+  get watching() { return this.ed && !this.root.hidden ? this.id : 0; }
   refresh() {
     const { ed, game } = this, t = this.train, w = game.world;
     if (!ed) return;
     if (!t) { this.close(true); return; }
     if (t.routine !== this.was) { if (!this.drafts.has(t.id)) ed.set(t.routine); this.was = t.routine; }
     const draft = this.draft(t.id) !== undefined, empty = !ed.text.trim(), says = t.flag ? t.flag.msg : doing(w, t);
+    ed.watch(!draft && w.watched?.train === t.id ? w.watched : undefined);
     ed.mark(t.on && !draft ? t.line : 0, t.flag && !draft && t.flag.line ? { line: t.flag.line, msg: t.flag.msg } : undefined);
     fill(this.face, t.name + t.engine, () => [pic(picture(t.engine), '', 'pic big'), el('h2', {}, `${t.name}’s routine`)]);
     fill(this.state, says + !!t.flag, () => [span(t.flag ? 'bad' : '', says.replace(/^./, c => c.toUpperCase()))]);
-    fill(this.bar, `${draft}${empty}${t.on}${!!t.flag}${w.has('copy')}`, () => [
+    const others = [...w.trains.values()].filter(o => w.mine(o) && o.id !== t.id && o.routine.trim()).sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
+    fill(this.bar, `${draft}${empty}${t.on}${!!t.flag}${w.has('copy')}${others.map(o => o.id + o.name)}`, () => [
       button('Undo', () => ed.undo(), 'link'),
       draft && t.routine.trim() && button('Put it back', () => { this.drafts.delete(t.id); ed.set(t.routine); this.refresh(); }, 'link', { title: 'Go back to the routine it’s using now' }),
       empty && button('Fill it in for two stations', () => this.between(), 'btn light small'),
+      others.length > 0 && button('Copy from…', e => this.copy(e.currentTarget as HTMLElement, others.map(o => w.trains.get(o.id)!).filter(o => o)), 'btn light small'),
       !empty && w.has('copy') && button('Give to others', () => game.hud.trains('all', ed.text), 'btn light small'),
       draft && t.on && !t.flag && button('Use this routine', () => void this.give(), 'btn main small use'),
       t.on && !t.flag ? button('Stop', () => void game.world.order({ k: 'run', trains: [t.id], on: false }), `btn small ${icon('pause')}`) : button('Go', () => void this.go(), `btn main small go ${icon('play')}`),
@@ -115,6 +139,7 @@ export class Desk {
 
   // ---- The lesson
   private teach() {
+    this.side('cards');
     const { game } = this, ed = this.ed!, w = game.world, towns = [...w.towns.values()].sort((x, y) => x.id - y.id), a = towns.find(t => t.name === 'Thistleford')?.name ?? towns[0].name, b = towns.find(t => t.name === 'Cindermoor')?.name ?? towns[1]?.name ?? a;
     const kinds = () => ed.kinds, count = (k: string) => kinds().filter(x => x === k).length, goes = () => placesIn(ed.text);
     const end: Part = { title: 'That’s all there is to it', text: 'Drag cards to move them, and press × to take one out. New cards come from Research as you deliver more.', on: '.pieces .row', next: 'Done' };

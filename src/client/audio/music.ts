@@ -2,9 +2,10 @@ import { Band } from './band.ts';
 import type { Desk } from './engine.ts';
 import type { PieceName } from './score.ts';
 
-const CALM: PieceName[] = ['paper', 'menu', 'string'];
+const DAY: PieceName[] = ['paper', 'branch', 'menu', 'sunday', 'string', 'whistle'];
+const NIGHT: PieceName[] = ['lamps', 'sleeper'];
 /** Seconds a piece goes on for, and the quiet after it. People play this for hours, so music comes and goes. */
-const PLAYS = 170, RESTS = 45;
+const PLAYS = 150, RESTS = 25;
 
 export class Music {
   private band: Band;
@@ -13,12 +14,13 @@ export class Music {
   private was = 0;
   constructor(desk: Desk) { this.band = new Band(desk.context, desk.music); }
   /** Call often. `busy` is how much is going on, 0 to 1, and fills out the band. */
-  tick(where: 'menu' | 'table', busy: number, now: number) {
+  tick(where: 'menu' | 'table', busy: number, now: number, night = false) {
     const dt = Math.min(1, now - this.was);
     this.was = now;
     if (where === 'menu') { this.at = 0; return this.band.play('menu', 0.1); }
     this.at += dt;
     if (this.at > PLAYS + RESTS) { this.at = 0; this.turn++; }
-    this.band.play(this.at < PLAYS ? CALM[this.turn % CALM.length] : undefined, 0.15 + busy * 0.6);
+    const set = night ? NIGHT : DAY;
+    this.band.play(this.at < PLAYS ? set[this.turn % set.length] : undefined, 0.15 + busy * 0.6);
   }
 }

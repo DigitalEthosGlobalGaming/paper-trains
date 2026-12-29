@@ -87,7 +87,7 @@ function wall(soup: Soup, a: number[], b: number[], low: number, side: readonly 
   f.forEach((v, q) => { if (v > 0) { ix += x0 + c[q][0] / F; iz += z0 + c[q][1] / F; n++; } });
   ix = ix / n - (x0 + (i + 0.5) / F); iz = iz / n - (z0 + (j + 0.5) / F);
   const dx = b[0] - a[0], dz = b[2] - a[2];
-  if (dz * ix - dx * iz > 0) [a, b] = [b, a];
+  if (dz * ix - dx * iz < 0) [a, b] = [b, a];
   const y = a[1], m = y - lip;
   const l = Math.hypot(b[0] - a[0], b[2] - a[2]), u = (a[0] + a[2]) * 0.4;
   soup.quad([a[0], m, a[2]], [b[0], m, b[2]], b, a, side, [u, 0.1, u + l * 0.4, 0.1, u + l * 0.4, 0.05, u, 0.05]);
@@ -120,14 +120,17 @@ export function makeSheet(sx: number, sy: number, land: Land, biome: number): { 
   const rag = (i: number, j: number) => { const e = Math.min(i, j, N - i, N - j) / F; return e + 0.42 + (noise((i + sx * N) * 0.35, (j + sy * N) * 0.35, 31) - 0.5) * 0.7 + (hash(i + sx * N, j + sy * N, 32) - 0.5) * 0.16; };
   let any = false;
   for (const k of land.kind) if (k === WATER) { any = true; break; }
-  cut(soup, (i, j) => Math.min(rag(i, j), any ? -wet(i - 1, j - 1) : 1), X, Z, lift, -0.24, green, { blocks: 8, from: -4, to: N + 4, lip: 0.06 });
+  cut(soup, (i, j) => Math.min(rag(i, j), any ? -wet(i - 1, j - 1) : 1), X, Z, lift, -0.24, green, { blocks: 8, from: -4, to: N + 4, lip: 0.06, side: green.map(v => v * 1.07) });
   // A slightly lighter sheet of grass lies on the first here and there.
-  cut(soup, (i, j) => Math.min(rag(i, j) - 1.6, any ? -wet(i - 1, j - 1) - 0.36 : 1, noise((i + sx * N) / 19, (j + sy * N) / 19, 41) - 0.6 + (hash(i + sx * N, j + sy * N, 42) - 0.5) * 0.03), X, Z, lift + 0.028, lift, green, { shade: 1.09, lip: 0.028, side: rgb('#c9cda6') });
+  cut(soup, (i, j) => Math.min(rag(i, j) - 1.6, any ? -wet(i - 1, j - 1) - 0.36 : 1, noise((i + sx * N) / 19, (j + sy * N) / 19, 41) - 0.6 + (hash(i + sx * N, j + sy * N, 42) - 0.5) * 0.03), X, Z, lift + 0.005, lift + 0.005, green, { shade: 1.06, lip: 0 });
   const paper = soup.mesh(paperMaterial());
   group.add(paper);
   if (any) {
-    const w = new Soup(), c = rgb('water');
+    const w = new Soup(), shore = new Soup(), c = rgb('water');
     w.quad([X + 0.5, -0.2, Z + 0.5], [X + 0.5, -0.2, Z + S - 0.5], [X + S - 0.5, -0.2, Z + S - 0.5], [X + S - 0.5, -0.2, Z + 0.5], c);
+    // The water is a sheet of its own laid under the grass, with a paler one between them that shows all round the shore.
+    cut(shore, (i, j) => { const v = wet(i - 1, j - 1); return Math.min(0.26 - v, v + 0.42, rag(i, j)); }, X, Z, -0.115, -0.2, rgb('#7fa3ab'), { lip: 0.035, side: rgb('#dfe6dc') });
+    group.add(shore.mesh(paperMaterial()));
     // Ripples are bits of tape.
     for (let y = 1; y < S - 1; y++) for (let x = 1; x < S - 1; x++) if (land.kind[y * S + x] === WATER && hash(x + sx * S, y + sy * S, 51) > 0.8 && land.kind[y * S + x - 1] === WATER && land.kind[y * S + x + 1] === WATER) {
       const cx = X + 0.5 + x + hash(x, y, 52) * 0.5, cz = Z + 0.5 + y, l = 0.3 + hash(x, y, 53) * 0.4;

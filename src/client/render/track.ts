@@ -70,9 +70,12 @@ export class TrackView {
     if (fresh) list.forEach((n, i) => this.born.set(n, first + Math.min(0.55, i * 0.022)));
     for (const n of list) { const k = key(n); let p = this.patches.get(k); if (!p) this.patches.set(k, (p = { nodes: new Set(), cx: (Math.floor(nx(n) / PATCH) + 0.5) * PATCH, cz: (Math.floor(ny(n) / PATCH) + 0.5) * PATCH })); p.nodes.add(n); }
   }
+  /** Whether the last drawing marked where each player's track begins. */
+  private shared = false;
   /** Builds a few patches again, and shows the right detail for how far off the camera is. */
   update(cx: number, cz: number, distance: number, most = 3) {
     let n = 0;
+    if (this.world.players.size > 1 !== this.shared) { this.shared = !this.shared; for (const k of this.patches.keys()) this.stale.add(k); }
     const order = [...this.stale].sort((a, b) => this.far(a, cx, cz) - this.far(b, cx, cz));
     for (const k of order) { if (n++ >= most) break; this.stale.delete(k); this.build(k); }
     const reach = Math.max(70, distance * 1.7);
@@ -157,7 +160,8 @@ export class TrackView {
       }
     }
     // A small tab in the owner's colour where their stretch begins.
-    if (!inside && (nz(n) || true)) for (const d of out) {
+    // With only one player there's nobody to tell apart.
+    if (!inside && this.world.players.size > 1) for (const d of out) {
       const e = a[d]!;
       if (e.owner < 0 || out.some(o => o !== d && a[o]!.owner === e.owner)) continue;
       const c = rgb(LIVERIES[this.world.livery(e.owner)] as `#${string}`), l = len(d), ux = DX[d] / l, uz = DY[d] / l, bx = x + ux * 0.3, bz = z + uz * 0.3, yy = y + (ys[d] - y) * 0.6 + 0.055;
@@ -243,13 +247,7 @@ export class TrackView {
   /** A stretch of track lit up in a colour for the ways trains can go along it, from three numbers a square. */
   static stretch(list: number[], ahead: boolean, behind: boolean): T.BufferGeometry {
     const s = new Soup(), c = rgb(ahead && behind ? 'teal' : ahead || behind ? 'gold' : 'brick');
-    for (let i = 0; i + 2 < list.length; i += 3) line(s, list[i], list[i + 1], list[i + 2], 0.42, 0.18, c, true);
-    // The arrows go on last, and face up like the line does, so they lie on top.
-    for (let i = 3; i + 2 < list.length && (ahead || behind); i += 9) {
-      const [n, d, dz] = list.slice(i, i + 3), k = (behind && (!ahead || i % 2 === 0) ? -1 : 1) / Math.hypot(DX[d], DY[d]), fx = DX[d] * k, fz = DY[d] * k;
-      const x = nx(n) + DX[d] / 2, z = ny(n) + DY[d] / 2, y = (nz(n) + dz / 2) * STEP + 0.24, p = (f: number, side: number) => [x + fx * f - fz * side, y, z + fz * f + fx * side];
-      for (const [grow, c] of [[1.3, rgb('cream')], [1, rgb('ink')]] as const) { const t = p(0.8 * grow, 0), l = p(-0.55 * grow, 0.62 * grow), r = p(-0.55 * grow, -0.62 * grow); s.quad(t, r, l, l, c); }
-    }
+    for (let i = 0; i + 2 < list.length; i += 3) line(s, list[i], list[i + 1], list[i + 2], 0.26, 0.15, c);
     return s.mesh(new T.Material(), false).geometry;
   }
   /** The shape of track that hasn't been laid yet, from four numbers a square. */

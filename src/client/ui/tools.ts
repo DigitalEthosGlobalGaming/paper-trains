@@ -7,7 +7,7 @@ import type { Command } from '../../sim/sim.ts';
 import { isPlatform, type Stop } from '../../sim/track.ts';
 import type { Game } from '../game.ts';
 import { STEP, Soup } from '../render/ground.ts';
-import { DEPOT, FUEL, SIDING, SIGNALS, SUBSTATION_MODEL, WAYPOINT, YARD_MODEL, type Recipe } from '../render/models.ts';
+import { CHEVRON, DEPOT, FUEL, SIDING, SIGNALS, SUBSTATION_MODEL, WAYPOINT, YARD_MODEL, type Recipe } from '../render/models.ts';
 import { Batch, fold, rgb, type Colour } from '../render/paper.ts';
 import { TrackView } from '../render/track.ts';
 import { LIVERIES } from '../../sim/data.ts';
@@ -125,7 +125,7 @@ export class Tools {
     if (this.tool === 'copy') {
       const l = this.lay_();
       this.corner = undefined;
-      if (l) { this.lay = l; this.pick('paste'); game.toast('Copied. Click to lay it down, and turn it first if you like'); } else this.refuse('There’s no track in there to copy');
+      if (l) { this.lay = l; this.pick('paste'); game.toast('Copied'); } else this.refuse('There’s no track in there to copy');
       return;
     }
     if (this.tool === 'remove') { this.corner = undefined; this.stale = true; if (c) game.build(c); else this.refuse(this.hint?.text ?? 'There’s nothing of yours there'); return; }
@@ -149,6 +149,7 @@ export class Tools {
     this.stale = false;
     this.hint = undefined; this.plan = undefined;
     this.square.visible = false;
+    game.scene.places.unlight();
     for (const b of this.models.values()) { b.clear(); }
     const at = this.at;
     if (!at) { this.shape(); return this.flush(); }
@@ -162,18 +163,18 @@ export class Tools {
     this.flush();
   }
   private flush() { for (const b of this.models.values()) b.done(); }
-  private clear() { this.shape(); this.square.visible = false; this.hint = undefined; for (const b of this.models.values()) b.clear(); this.flush(); }
+  private clear() { this.shape(); this.square.visible = false; this.hint = undefined; this.game.scene.places.unlight(); for (const b of this.models.values()) b.clear(); this.flush(); }
   private shape(g?: T.BufferGeometry) {
     if (this.ghost) { this.marks.remove(this.ghost); this.ghost.geometry.dispose(); this.ghost = undefined; }
     if (g) { this.ghost = new T.Mesh(g, this.ghostMaterial); this.ghost.renderOrder = 5; this.marks.add(this.ghost); }
   }
-  private model(name: string, r: Recipe) { let b = this.models.get(name); if (!b) { this.models.set(name, (b = new Batch(fold(r), 2))); this.marks.add(b.mesh); } return b; }
+  private model(name: string, r: Recipe) { let b = this.models.get(name); if (!b) { this.models.set(name, (b = new Batch(fold(r), 2))); this.marks.add(b.mesh); if (name === 'way') { (b.mesh.material as T.Material).transparent = true; b.mesh.renderOrder = 7; } } return b; }
   private box(x: number, y: number, z: number, sx = 1, sz = 1) { this.square.visible = true; this.square.position.set(x, y + 0.06, z); this.square.scale.set(sx, 1, sz); }
 
   private look() {
     const { game } = this, w = game.world, v = game.scene.view, over: Tools['over'] = {};
     this.shape();
-    const t = game.scene.trains.pick(this.last[0], this.last[1], (x, y, z) => v.project(x, y, z), v.camera.projectionMatrix.elements[5] * innerHeight / 2 / v.cfar);
+    const t = game.picking ? 0 : game.scene.trains.pick(this.last[0], this.last[1], (x, y, z) => v.project(x, y, z), v.camera.projectionMatrix.elements[5] * innerHeight / 2 / v.cfar);
     if (t) over.train = t;
     else if (this.at) {
       const x = Math.round(this.at.x), z = Math.round(this.at.z), o = w.track.cells.get(cell(x, z));
@@ -184,8 +185,28 @@ export class Tools {
       else { const k = `${Math.floor(x / SHEET.size)},${Math.floor(z / SHEET.size)}`, s = w.sheets.get(k); if (s && !s.open) over.sheet = k; }
     }
     over.place ??= over.town ? w.towns.get(over.town)?.name : over.stop ? w.track.stops.get(over.stop)?.name : undefined;
+    if (game.picking) this.aim(over);
+    else {
+      // Whatever a click would choose is lit, gently.
+      const g = game.scene.places.glow;
+      g.soft = true; g.colour = 'gold';
+      if (over.town) g.towns.add(over.town); else if (over.stop) g.stops.add(over.stop);
+    }
+    document.body.classList.toggle('can-pick', game.picking && !!over.place);
     this.over = over;
     game.scene.trains.hovered = over.train ?? 0;
+  }
+
+  /** While a place is being chosen for a routine: finds the one under the pointer, or close to it, and lights it up. */
+  private aim(over: Tools['over']) {
+    const { world: w, scene } = this.game, ok = new Set(this.game.places().map(p => p.name)), glow = scene.places.glow;
+    const spots = [...[...w.towns.values()].map(t => ({ name: t.name, town: t.id, stop: 0, x: t.x, z: t.y, y: [0, 3.3] })), ...[...w.track.stops.values()].filter(s => !isPlatform(s) || s.kind === 'gate').map(s => ({ name: s.name, town: 0, stop: s.id, x: nx(s.node) + (s.dir ? 0 : s.length / 2), z: ny(s.node) + (s.dir ? s.length / 2 : 0), y: [nz(s.node) * STEP, nz(s.node) * STEP + 2] }))].filter(s => ok.has(s.name));
+    let best = spots.find(s => s.name === over.place), least = 46;
+    if (!best) for (const s of spots) for (const y of s.y) { const [px, py, on] = scene.view.project(s.x, y, s.z), d = Math.hypot(px - this.last[0], py - this.last[1]); if (on && d < least) { least = d; best = s; } }
+    over.place = best?.name;
+    if (!best) return;
+    glow.colour = 'gold';
+    if (best.town) glow.towns.add(best.town); else glow.stops.add(best.stop);
   }
 
   private track(x: number, z: number) {
@@ -239,6 +260,11 @@ export class Tools {
     this.model(`signal${this.kind}`, SIGNALS[this.kind]).push(x + Math.cos(yaw) * 0.5, y + 0.05, z + Math.sin(yaw) * 0.5, yaw, rgb((bad ? 'brick' : LIVERIES[w.livery(w.you)]) as Colour), 0, 1, 1, 1);
     const { list, ahead, behind } = this.stretch(n, d, other);
     this.shape(TrackView.stretch(list, ahead, behind));
+    // One every third square, by turns each way where trains can go both ways.
+    if (ahead || behind) for (let i = list.length > 3 ? 3 : 0; i < list.length; i += 9) {
+      const [m, q, dz] = list.slice(i, i + 3), turned = behind && (!ahead || i % 2 === 0);
+      this.model('way', CHEVRON).push(nx(m) + DX[q] / 2, (nz(m) + dz / 2) * STEP + 0.17, ny(m) + DY[q] / 2, Math.atan2(DY[q], DX[q]) + (turned ? Math.PI : 0));
+    }
     const says = ahead && behind ? 'Trains can go both ways' : ahead ? 'One way, along the arrows' : behind ? 'One way, against this signal' : 'Signals here point against each other, so nothing gets through';
     this.hint = { text: lock ? this.game.lockText(this.kind) : typeof r === 'string' ? `${r}. ${says}` : cost > w.money ? 'Not enough money' : says, cost: cost || undefined, bad, at: { x, y: y + 1.5, z } };
     if (!bad) this.plan = { k: 'signal', at: going(n, d), kind: this.kind };
@@ -306,12 +332,11 @@ export class Tools {
       const o = w.track.cells.get(cell(x, z)), s = o !== undefined && o > 0 ? w.track.stops.get(o) : [...(w.track.levels.get(cell(x, z)) ?? [])].map(l => w.track.stopAt.get(node(x, z, l))?.find(q => q.kind === 'waypoint')).find(Boolean);
       if (s && !isPlatform(s) && s.owner === w.you) { stops.push(s.id); sum += s.cost; }
       else {
-        const n = this.nearest(this.at!, () => true);
-        if (n >= 0) {
-          const here = [...Array(8).keys()].map(d => going(n, d)).filter(k => w.track.signals.get(k)?.owner === w.you);
-          // Signals go before the track they stand on.
-          if (here.length) for (const k of here) { signals.push(k); sum += COSTS.signal[w.track.signals.get(k)!.kind]; }
-          else {
+        const n = this.nearest(this.at!, () => true), sign = this.signalNear();
+        // A signal goes before the track it stands on.
+        if (sign !== undefined) { signals.push(sign); sum += COSTS.signal[w.track.signals.get(sign)!.kind]; }
+        else if (n >= 0) {
+          {
             let best: number | undefined, least = 9;
             w.track.adj.get(n)!.forEach((e, d) => { if (!e) return; const q = Math.hypot(nx(n) + DX[d] / 2 - this.at!.x, ny(n) + DY[d] / 2 - this.at!.z); if (q < least && e.owner === w.you) { least = q; best = e.k; } });
             if (best !== undefined) { edges.push(best); sum += w.track.edges.get(best)!.cost; }
@@ -325,8 +350,28 @@ export class Tools {
     }
     if (!edges.length && !signals.length && !stops.length) { this.shape(); this.hint = this.corner && !one ? { text: 'There’s nothing of yours there', bad: true, at: { x, y: 0.9, z } } : undefined; return; }
     this.shape(TrackView.ghost(edges.slice(0, 1500).flatMap(k => { const e = w.track.edges.get(k)!; return [e.a, e.d, e.dz, 0]; }), false));
-    this.hint = { text: `Gives back ${Math.round(sum * PAY.refund).toLocaleString('en')}`, at: { x, y: 0.9 + this.at!.y, z } };
+    const { glow } = this.game.scene.places, single = edges.length + signals.length + stops.length === 1;
+    if (single && signals.length) { const k = signals[0], n = goingNode(k), yaw = Math.atan2(DY[goingDir(k)], DX[goingDir(k)]) + Math.PI / 2; this.box(nx(n) + Math.cos(yaw) * 0.5, nz(n) * STEP, ny(n) + Math.sin(yaw) * 0.5, 0.6, 0.6); }
+    const name = single && (signals.length ? KINDS.find(([k]) => k === w.track.signals.get(signals[0])!.kind)![1] : stops.length ? w.track.stops.get(stops[0])!.name : 'Track');
+    glow.colour = 'brick';
+    for (const i of stops.slice(0, 200)) glow.stops.add(i);
+    for (const i of signals.slice(0, 400)) glow.signals.add(i);
+    this.hint = { text: `${name ? `${name}, gives` : 'Gives'} back ${Math.round(sum * PAY.refund).toLocaleString('en')}`, at: { x, y: 0.9 + this.at!.y, z } };
     this.plan = { k: 'remove', edges, signals, stops };
+  }
+  /** The player's own signal nearest the pointer, going by where its post stands or by the whole of it on the screen. */
+  private signalNear() {
+    const w = this.game.world, v = this.game.scene.view, at = this.at!;
+    let best: number | undefined, least = 0.62;
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) for (const l of w.track.levels.get(cell(Math.round(at.x) + i, Math.round(at.z) + j)) ?? []) for (let d = 0; d < 8; d++) {
+      const n = node(Math.round(at.x) + i, Math.round(at.z) + j, l), k = going(n, d);
+      if (w.track.signals.get(k)?.owner !== w.you) continue;
+      const yaw = Math.atan2(DY[d], DX[d]) + Math.PI / 2, x = nx(n) + Math.cos(yaw) * 0.5, z = ny(n) + Math.sin(yaw) * 0.5, y = nz(n) * STEP;
+      const [ax, ay] = v.project(x, y, z), [bx, by] = v.project(x, y + 1, z), tall = Math.max(1, Math.hypot(bx - ax, by - ay)), t = Math.max(0, Math.min(1, ((this.last[0] - ax) * (bx - ax) + (this.last[1] - ay) * (by - ay)) / tall ** 2));
+      const far = Math.min(Math.hypot(x - at.x, z - at.z), (Math.hypot(this.last[0] - ax - (bx - ax) * t, this.last[1] - ay - (by - ay) * t) / tall) * 1.6);
+      if (far < least) { least = far; best = k; }
+    }
+    return best;
   }
   private lay_(): Layout | undefined {
     const w = this.game.world, [x, z] = [Math.round(this.at!.x), Math.round(this.at!.z)], r = this.rect(x, z), inside = (n: number) => nx(n) >= r[0] && nx(n) <= r[2] && ny(n) >= r[1] && ny(n) <= r[3];

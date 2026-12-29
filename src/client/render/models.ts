@@ -29,6 +29,7 @@ export const ENGINE_MODELS: Record<EngineId, Recipe> = {
     p.col('navy').box(0.48, 0.05, 0.6, -0.24, 0.83, 0, 0.9);
     p.fine(() => { p.col('ink').box(0.14, 0.06, 0.4, -0.38, 0.51); p.col('brass').drum(8, 0.06, 0.02, 0.09, 0.04, 0.6); });
     buffers(p, 0.46); buffers(p, -0.46);
+    p.lit(() => p.col('bone').box(0.04, 0.08, 0.08, 0.45, 0.46));
   },
   /** Long boiler, two domes and a tender of coal. */
   steam2(p) {
@@ -36,7 +37,7 @@ export const ENGINE_MODELS: Record<EngineId, Recipe> = {
     p.col('navy').box(0.94, 0.09, 0.48, 0, 0.14);
     p.col('livery').tubeX(10, 0.21, 0.21, -0.1, 0.34, 0.46);
     p.col('ink').tubeX(10, 0.215, 0.2, 0.34, 0.46, 0.46);
-    p.fine(() => { for (const x of [0.02, 0.2]) p.col('brass').tubeX(10, 0.217, 0.217, x, x + 0.03, 0.46); p.col('bone').tubeX(8, 0.07, 0.06, 0.45, 0.49, 0.62); });
+    p.fine(() => { for (const x of [0.02, 0.2]) p.col('brass').tubeX(10, 0.217, 0.217, x, x + 0.03, 0.46); p.lit(() => p.col('bone').tubeX(8, 0.07, 0.06, 0.45, 0.49, 0.62)); });
     p.col('ink').stack(8, [[0.09, 0], [0.08, 0.24], [0.12, 0.3]], 0.36, 0.64);
     for (const x of [0.2, 0.04]) p.col('brass').stack(8, [[0.08, 0], [0.08, 0.1], [0.03, 0.16]], x, 0.64);
     p.col('livery').box(0.2, 0.52, 0.5, -0.19, 0.23);
@@ -59,6 +60,7 @@ export const ENGINE_MODELS: Record<EngineId, Recipe> = {
       p.col('bone').box(0.02, 0.07, 0.3, 0.475, 0.28);
     });
     p.col('ink').box(0.16, 0.08, 0.16, -0.26, 0.82);
+    p.lit(() => p.col('bone').box(0.03, 0.07, 0.08, 0.485, 0.3));
   },
   /** A cab at each end, and fans on the roof. */
   diesel2(p) {
@@ -72,6 +74,7 @@ export const ENGINE_MODELS: Record<EngineId, Recipe> = {
     }
     for (const x of [-0.12, 0.12]) { p.col('ink').drum(8, 0.1, 0.1, 0.05, x, 0.7); p.moving(MOVE.spinY, x, 0.75, 0, () => { p.col('steel').box(0.17, 0.02, 0.04, x, 0.755); p.box(0.04, 0.02, 0.17, x, 0.755); }); }
     p.fine(() => { p.use('flute'); for (const s of [-1, 1]) p.col('slate').box(0.42, 0.24, 0.02, 0, 0.32, s * 0.225); p.use('paper'); });
+    p.lit(() => p.col('bone').box(0.03, 0.07, 0.08, 0.475, 0.42));
   },
   /** A streamlined fold with an arm up to the wire. */
   electric(p) {
@@ -85,6 +88,7 @@ export const ENGINE_MODELS: Record<EngineId, Recipe> = {
     p.at(0.1, 0.99, 0, () => p.col('steel').box(0.24, 0.03, 0.04, -0.1, 0), 0, -0.9);
     p.col('ink').box(0.05, 0.03, 0.42, -0.02, 1.13);
     p.col('cyan', 1.9).box(0.07, 0.035, 0.08, -0.02, 1.155);
+    p.lit(() => p.col('bone').box(0.03, 0.07, 0.08, 0.5, 0.28));
   },
 };
 
@@ -112,7 +116,7 @@ export const WAGON_MODELS: Record<WagonId, Recipe> = {
     p.col('navy').box(0.9, 0.07, 0.4, 0, 0.12);
     const ring = (w: number, d: number, y: number): [number, number, number][] => [[-w, y, -d], [w, y, -d], [w, y, d], [-w, y, d]];
     p.col('livery').loft([ring(0.3, 0.12, 0.19), ring(0.45, 0.27, 0.48)], false);
-    p.col('ink', 1.4).loft([ring(0.27, 0.1, 0.24), ring(0.41, 0.235, 0.48)].reverse(), false);
+    p.col('ink', 1.4).lining([ring(0.27, 0.1, 0.24), ring(0.41, 0.235, 0.48)]);
     p.col('ink').box(0.56, 0.02, 0.2, 0, 0.23);
     p.col('kraft').box(0.92, 0.04, 0.04, 0, 0.47, 0.265).box(0.92, 0.04, 0.04, 0, 0.47, -0.265).box(0.04, 0.04, 0.5, 0.445, 0.47).box(0.04, 0.04, 0.5, -0.445, 0.47);
   },
@@ -336,6 +340,8 @@ export const PLATFORM = (length: number): Recipe => p => {
   p.fine(() => { for (const s of [-1, 1]) p.col('bone').box(length + 0.66, 0.012, 0.05, mid, 0.16, s * 0.5); });
   const w = Math.min(length - 0.6, 5);
   for (const x of [mid - w / 2 + 0.2, mid, mid + w / 2 - 0.2]) p.col('navy').box(0.08, 0.82, 0.08, x, 0.16, 0);
+  // A lamp at each end.
+  for (const x of [-0.2, length + 0.2]) { p.col('navy').box(0.05, 0.62, 0.05, x, 0.16, 0); p.lit(() => p.col('bone').box(0.11, 0.12, 0.11, x, 0.78, 0)); p.col('navy').box(0.15, 0.03, 0.15, x, 0.9, 0); }
   const n = Math.round(w / 0.4) | 1, step = w / n;
   for (let i = 0; i < n; i++) { p.col(i % 2 ? 'bone' : 'brick'); const x0 = mid - w / 2 + i * step, x1 = x0 + step; for (const s of [-1, 1]) p.endways([[0, 1.14], [0, 1.1], [s * 0.42, 0.95], [s * 0.42, 0.99]], x0, x1).endways([[s * 0.41, 0.86], [s * 0.43, 0.86], [s * 0.43, 0.98], [s * 0.41, 0.98]], x0, x1); }
 };
@@ -343,6 +349,9 @@ export const PLATFORM = (length: number): Recipe => p => {
 export const GATE_MODEL = (length: number): Recipe => p => {
   p.use('kraft').col('liner').box(length + 0.4, 0.14, 0.42, length / 2, 0, 0.72).use('paper');
   for (const x of [0.4, length - 0.4]) { for (const s of [-1, 1]) p.col('navy').box(0.16, 1.3, 0.16, x, 0, s * 0.62); p.col('slate').box(0.2, 0.26, 1.5, x, 1.3); p.col('brass').box(0.22, 0.06, 1.56, x, 1.56); }
+  // The string the flags hang from, in short straight lengths that sag with them.
+  const sag = (t: number): [number, number] => [0.4 + (length - 0.8) * t, 1.42 - Math.sin(t * Math.PI) * 0.16];
+  p.fine(() => { for (let i = 0; i < 12; i++) { const [x0, y0] = sag(i / 12), [x1, y1] = sag((i + 1) / 12); p.col('ink').loft([[[x0, y0 - 0.01, 0.62], [x1, y1 - 0.01, 0.62], [x1, y1 + 0.015, 0.62], [x0, y0 + 0.015, 0.62]], [[x0, y0 - 0.01, 0.635], [x1, y1 - 0.01, 0.635], [x1, y1 + 0.015, 0.635], [x0, y0 + 0.015, 0.635]]]); } });
   p.fine(() => { for (let i = 0; i < 9; i++) p.at(0.4 + ((length - 0.8) * (i + 0.5)) / 9, 1.42 - Math.sin(((i + 0.5) / 9) * Math.PI) * 0.16, 0.62, () => p.col(i % 2 ? 'brass' : 'bone').loft([[[-0.12, 0, 0], [0.12, 0, 0], [0, -0.2, 0]], [[-0.12, 0, 0.015], [0.12, 0, 0.015], [0, -0.2, 0.015]]])); });
 };
 export const BUNTING = (length: number): Recipe => p => {
@@ -413,6 +422,10 @@ export const SIGNALS: Record<'block' | 'chain' | 'priority', Recipe> = Object.fr
 export const TROUBLE: Recipe = p => { p.col('liner').box(0.03, 0.95, 0.03, 0, 0); p.moving(MOVE.rockX, 0, 0.7, 0, () => p.col('brick').box(0.52, 0.36, 0.025, 0.27, 0.56)); };
 /** What a train is from far away: an arrow of flat card along +x, one square to a wagon. */
 export const ARROW: Recipe = p => { p.col('livery').loft([[[0.5, 0, 0], [-0.1, 0, 0.62], [-0.1, 0, -0.62]], [[0.5, 0.2, 0], [-0.1, 0.2, 0.62], [-0.1, 0.2, -0.62]]]); };
+/** Which way trains go, while a signal is being placed: a folded chevron of card lying on the sleepers, looking along +x. */
+export const CHEVRON: Recipe = p => {
+  for (const s of [-1, 1]) p.col('navy', s > 0 ? 1.15 : 0.9).loft([[[0.2, 0, 0], [0.04, 0, 0], [-0.16, 0, s * 0.25], [0, 0, s * 0.25]], [[0.2, 0.07, 0], [0.04, 0.07, 0], [-0.16, 0.025, s * 0.25], [0, 0.025, s * 0.25]]]);
+};
 export const DASH: Recipe = p => { p.col('livery').box(1, 0.16, 0.5, 0, 0); };
 export const PIN: Recipe = p => { p.col('steel').box(0.05, 1.2, 0.05, 0, 0); p.col('livery').stack(8, [[0.05, 0], [0.24, 0.12], [0.2, 0.36], [0.28, 0.44], [0.28, 0.54]], 0, 1.1); };
 export const PUFF: Recipe = p => { p.col('bone').stack(6, [[0.3, -0.42], [0.5, 0.05], [0.28, 0.45]]); };

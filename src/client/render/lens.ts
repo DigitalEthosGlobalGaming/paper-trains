@@ -42,7 +42,18 @@ void main() {
 }`;
 const FINAL = /* glsl */ `
 uniform sampler2D uSharp, uSoft, uShut; uniform float uBlur, uLens, uGrade, uAo, uEdge; uniform vec2 uPixel;
+uniform highp sampler2D uDepth; uniform mat4 uToWorld; uniform float uCloud; uniform vec2 uDrift;
 varying vec2 vUv;
+float speck(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float wave(vec2 p) { vec2 i = floor(p), f = fract(p); f *= f * (3. - 2. * f); return mix(mix(speck(i), speck(i + vec2(1., 0.)), f.x), mix(speck(i + vec2(0., 1.)), speck(i + 1.), f.x), f.y); }
+/** How far under a cloud this bit of the table is. */
+float clouded() {
+  float d = texture2D(uDepth, vUv).r;
+  if (d >= 1.) return 0.;
+  vec4 p = uToWorld * vec4(vec3(vUv, d) * 2. - 1., 1.);
+  vec2 q = p.xz / p.w * .055 - uDrift;
+  return smoothstep(.5, .72, wave(q) * .65 + wave(q * 2.3 + 7.) * .35);
+}
 /** Smooths the grain out of the shading without letting it cross from one thing to another. */
 float shade() {
   float here = texture2D(uShut, vUv).g, sum = 0., total = 0.;
@@ -65,6 +76,7 @@ void main() {
   }
   vec3 c = mix(sharp, soft, off);
   if (uAo > 0.) c *= mix(shade(), 1., off);
+  if (uCloud > 0.) c *= 1. - clouded() * uCloud * vec3(.42, .37, .28);
   if (uLens > 0.) c += max(soft - .8, 0.) * vec3(.55, .6, .65);       // glow around anything bright
   float light = dot(c, vec3(.2126, .7152, .0722));
   c = mix(vec3(light), c, 1.02);
@@ -126,6 +138,10 @@ export class Lens {
     uLens: { value: 1 },
     uGrade: { value: 1 },
     uAo: { value: 0 },
+    uDepth: { value: this.image.depthTexture },
+    uToWorld: { value: new T.Matrix4() },
+    uCloud: { value: 0 },
+    uDrift: { value: new T.Vector2() },
     uPixel: { value: new T.Vector2() },
   });
 
@@ -136,6 +152,8 @@ export class Lens {
     uniforms(this.shading).uPixel.value.set(1 / w, 1 / h);
     uniforms(this.final).uPixel.value.set(1 / w, 1 / h);
   }
+  /** How strong cloud shadows are, and how far the clouds have drifted. */
+  readonly clouds = { strength: 0, drift: new T.Vector2() };
   /** `blur` is how out of focus the top and bottom are, 0 to 1. */
   render(r: T.WebGLRenderer, scene: T.Scene, camera: T.Camera, blur: number, finish: Finish) {
     const last = uniforms(this.final);
@@ -146,6 +164,9 @@ export class Lens {
     last.uEdge.value = Number(finish.miniature);
     r.setRenderTarget(this.image);
     r.render(scene, camera);
+    last.uCloud.value = this.clouds.strength;
+    last.uDrift.value.copy(this.clouds.drift);
+    last.uToWorld.value.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse);
     if (finish.ao) {
       const u = uniforms(this.shading);
       u.uProjection.value.copy(camera.projectionMatrix);

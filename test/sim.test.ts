@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { endOf, placeAt, speedAt, timeAt } from '../src/sim/motion.ts';
+import { MILESTONES } from '../src/sim/data.ts';
 import { compile } from '../src/sim/routine.ts';
 import { Sim } from '../src/sim/sim.ts';
 import { platformEnd } from '../src/sim/track.ts';
@@ -52,6 +53,45 @@ describe('a first line', () => {
     expect(a.made).toBeGreaterThan(0);
     expect(b.made).toBe(0);
     expect(b.state).toBe('signal');
+  });
+  it('says which train it’s waiting for, until that one is out of the way', () => {
+    const { s, p, depot } = firstLine();
+    const [a, b] = [0, 1].map(() => (must(s, p, { k: 'buy', depot, engine: 'steam1', cars: ['coach'], routine: TWO, on: true }) as { id: number }).id).map(id => s.trains.get(id)!);
+    s.advance(30);
+    expect([b.state, b.behind]).toEqual(['signal', a.id]);
+    must(s, p, { k: 'lift', train: a.id });
+    s.advance(60);
+    expect([b.state === 'signal', b.behind]).toEqual([false, undefined]);
+  });
+  it('brakes when it’s stopped, and carries on from there', () => {
+    const { s, p, depot } = firstLine();
+    const { id } = must(s, p, { k: 'buy', depot, engine: 'steam1', cars: ['coach'], routine: TWO, on: true }) as { id: number }, t = s.trains.get(id)!;
+    while (speedAt(t.motion, s.now) < 2) s.advance(s.now + 0.1);
+    const v = speedAt(t.motion, s.now), at = placeAt(t.motion, s.now);
+    must(s, p, { k: 'run', trains: [id], on: false });
+    s.advance(s.now + 5);
+    expect(t.state).toBe('stopped');
+    expect(placeAt(t.motion, s.now) - at).toBeLessThan(v * v);
+    const c = Sim.load(JSON.parse(JSON.stringify(s.save())));
+    for (const w of [s, c]) {
+      const q = w.players.get(p.id)!, u = w.trains.get(id)!;
+      w.advance(w.now + 5);
+      expect(speedAt(u.motion, w.now)).toBe(0);
+      must(w, q, { k: 'run', trains: [id], on: true });
+      w.advance(w.now + 150);
+      expect([u.flag, u.made > 0]).toEqual([undefined, true]);
+    }
+  });
+  it('can be given a new routine while it stands on the line', () => {
+    const { s, p, depot } = firstLine();
+    const { id } = must(s, p, { k: 'buy', depot, engine: 'steam1', cars: ['coach'], routine: TWO, on: true }) as { id: number }, t = s.trains.get(id)!;
+    while (speedAt(t.motion, s.now) < 2) s.advance(s.now + 0.1);
+    must(s, p, { k: 'run', trains: [id], on: false });
+    s.advance(s.now + 0.2);
+    must(s, p, { k: 'routine', trains: [id], text: "go('Cindermoor')\nstop()" });
+    must(s, p, { k: 'run', trains: [id], on: true });
+    s.advance(s.now + 90);
+    expect([t.flag, t.on, s.track.stops.get(t.here)?.name]).toEqual([undefined, false, 'Cindermoor']);
   });
   it('carries on after being saved in the middle', () => {
     const { s, p, depot } = firstLine();
@@ -228,5 +268,72 @@ describe('getting started', () => {
     must(s, p, { k: 'research', what: 'if' });
     expect(p.has).toContain('if');
     expect(s.command(p.id, { k: 'research', what: 'block' })).toBeTypeOf('string');
+  });
+});
+
+describe('gates', () => {
+  it('have names of their own, and old saves and their routines get them too', () => {
+    const { s, p, depot } = firstLine();
+    const gates = [...s.track.stops.values()].filter(x => x.kind === 'gate');
+    expect(new Set(gates.map(g => g.name)).size).toBe(gates.length);
+    for (const g of gates) expect(g.name).toMatch(/^[A-Z][a-z]+ Gate$/);
+    gates[0].name = 'South gate';
+    must(s, p, { k: 'buy', depot, engine: 'steam1', cars: ['coach'], routine: "go('South gate')" });
+    const c = Sim.load(JSON.parse(JSON.stringify(s.save()))), g = c.track.stops.get(gates[0].id)!;
+    expect(g.name).toMatch(/ Gate$/);
+    expect([...c.trains.values()][0].routine).toBe(`go('${g.name}')`);
+  });
+});
+
+describe('places with the same name', () => {
+  /** Two sidings called the same, one close along the line and one further on. */
+  const sidings = () => {
+    const { s, p, depot } = firstLine();
+    for (const m of MILESTONES) p.has.push(...m.unlocks);
+    const at = (skip: number) => { for (let k = skip; ; k++) { const n = nodeOnLine(s, p, k, true); const r = s.command(p.id, { k: 'stop', kind: 'siding', node: n.node, dir: n.side }); if (r && typeof r === 'object') return s.track.stops.get(r.id)!; } };
+    const [a, b] = [at(8), at(40)];
+    must(s, p, { k: 'rename', what: 'stop', id: a.id, name: 'Lay-by' });
+    must(s, p, { k: 'rename', what: 'stop', id: b.id, name: 'Lay-by' });
+    const buy = () => s.trains.get((must(s, p, { k: 'buy', depot, engine: 'steam1', cars: ['coach'], routine: "go('Lay-by')\nwait(500s)", on: true }) as { id: number }).id)!;
+    return { s, p, a, b, buy };
+  };
+  it('can be given to things you build, but not to a town', () => {
+    const { s, p, a } = sidings();
+    expect(s.command(p.id, { k: 'rename', what: 'stop', id: a.id, name: 'Cindermoor' })).toBe('Something else has that name');
+  });
+  it('send each train to a different one, and make the next wait until one is free', () => {
+    const { s, a, b, buy } = sidings();
+    const one = buy();
+    s.advance(60);
+    const two = buy();
+    s.advance(120);
+    // The first to leave takes the nearest, and the next heads for the other, even if it's stuck behind.
+    expect(new Set([one.here || one.goal, two.here || two.goal])).toEqual(new Set([a.id, b.id]));
+    const three = buy();
+    s.advance(180);
+    expect([three.stored, three.state, three.full]).toEqual([true, 'waiting', 'Lay-by']);
+  });
+});
+
+describe('watching a train', () => {
+  it('says how far through a wait it is, and whether each if is true', () => {
+    const { s, p, depot } = firstLine();
+    for (const m of MILESTONES) p.has.push(...m.unlocks);
+    const id = (must(s, p, { k: 'buy', depot, engine: 'steam1', cars: ['coach'], routine: "if empty:\n    wait(10s)\nif fuel < 20%:\n    stop()", on: true }) as { id: number }).id;
+    s.advance(5);
+    const seen = s.peek(id)!;
+    expect(seen.line).toBe(2);
+    expect(seen.part).toBeCloseTo(0.5, 1);
+    expect(seen.truths).toEqual([[1, true], [3, false]]);
+  });
+  it('fills as a train loads and empties', () => {
+    const { s, p, depot } = firstLine();
+    for (const m of MILESTONES) p.has.push(...m.unlocks);
+    const id = (must(s, p, { k: 'buy', depot, engine: 'steam1', cars: ['coach'], routine: "loop:\n    go('Thistleford')\n    unload until empty\n    load until full or 20s\n    go('Cindermoor')\n    unload until empty", on: true }) as { id: number }).id;
+    const seen: Record<number, number[]> = {};
+    for (let i = 1; i < 2400; i++) { s.advance(i / 5); const k = s.peek(id)!; if (k.part !== undefined) (seen[k.line] ??= []).push(k.part); }
+    expect(Math.max(...seen[4])).toBeGreaterThan(0.6);
+    expect(seen[6]).toBeDefined();
+    expect(seen[6][0]).toBeLessThan(seen[6].at(-1)!);
   });
 });

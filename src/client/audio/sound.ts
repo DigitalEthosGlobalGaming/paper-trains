@@ -98,7 +98,7 @@ export class Sound {
       n.connect(f).connect(g).connect(desk.effects); n.start();
     }
     if (!this.scene) this.bustle?.gain.setTargetAtTime(0, desk.context.currentTime, 0.3);
-    this.music!.tick(this.scene ? 'table' : 'menu', this.busy, desk.context.currentTime);
+    this.music!.tick(this.scene ? 'table' : 'menu', this.busy, desk.context.currentTime, (this.scene?.sky.night ?? 0) > 0.6);
     this.prepare(desk);
   }
 }

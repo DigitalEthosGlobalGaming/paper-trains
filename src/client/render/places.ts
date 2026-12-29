@@ -8,7 +8,7 @@ import type { World } from '../state/world.ts';
 import type { Effects } from './effects.ts';
 import { STEP, type Growth } from './ground.ts';
 import { BARREL, BUILDING_MODELS, BUNTING, CARGO_MODELS, CRATE, DEPOT, FUEL, GATE_MODEL, PLATFORM, SIDING, SIGNALS, SUBSTATION_MODEL, WAYPOINT, YARD_MODEL, type Recipe } from './models.ts';
-import { Batch, fold, paperMaterial, rgb, type Colour } from './paper.ts';
+import { Batch, fold, paperMaterial, rgb, swaying, type Colour } from './paper.ts';
 import type { TrainView } from './trains.ts';
 
 const S = SHEET.size;
@@ -39,7 +39,20 @@ export class PlaceView {
     world.on('track', () => { this.rough = true; });
     world.on('stop', () => { this.rough = true; });
   }
+  /** Things lit up because they're about to be chosen, or taken away. */
+  readonly glow = { soft: false, colour: 'gold' as 'gold' | 'brick', stops: new Set<number>(), signals: new Set<number>(), towns: new Set<number>() };
+  unlight() { this.glow.stops.clear(); this.glow.signals.clear(); this.glow.towns.clear(); this.glow.soft = false; }
+  /** While this is set, whatever's drawn is a layer of light over the real thing. */
+  private lit?: T.MeshStandardMaterial;
+  private lights = Object.fromEntries((['gold', 'brick'] as const).map(k => { const c = new T.Color().setRGB(...(rgb(k) as [number, number, number])); return [k, new T.MeshStandardMaterial({ vertexColors: true, color: '#000', emissive: c, emissiveIntensity: 1.25, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 })]; })) as Record<'gold' | 'brick', T.MeshStandardMaterial>;
   private batch(name: string, make: () => Recipe): Batch {
+    if (this.lit) {
+      const k = `${name}*${this.glow.colour}`;
+      let b = this.batches.get(k);
+      if (!b) { this.batches.set(k, (b = new Batch(fold(make()), 2, { shadow: false, material: this.lit }))); b.mesh.receiveShadow = false; b.mesh.renderOrder = 2; this.group.add(b.mesh); }
+      (b.mesh.material as T.Material).opacity = this.glow.soft ? 0.3 + 0.05 * Math.sin(this.clock * 4) : 0.56 + 0.18 * Math.sin(this.clock * 7);
+      return b;
+    }
     let b = this.batches.get(name);
     if (!b) { this.batches.set(name, (b = new Batch(fold(make()), 8))); this.group.add(b.mesh); }
     return b;
@@ -74,7 +87,8 @@ export class PlaceView {
   waiting: (sx: number, sy: number) => boolean = () => false;
   /** The models trees and rocks are made of, once they've loaded. */
   seed(kind: Growth['kind'], geometries: T.BufferGeometry[], simpler?: (g: T.BufferGeometry) => T.BufferGeometry) {
-    for (const g of geometries) { const m = new T.InstancedMesh(g, paperMaterial(), 256); m.count = 0; m.castShadow = kind !== 'tuft'; m.receiveShadow = true; m.frustumCulled = false; m.userData = { near: g, far: simpler?.(g) ?? g }; this.growers[kind].push(m); this.group.add(m); }
+    const bend = { tree: 0.05, pine: 0.038, tuft: 0.55, rock: 0 }[kind], wind = bend ? swaying(bend) : undefined;
+    for (const g of geometries) { const m = new T.InstancedMesh(g, wind?.material ?? paperMaterial(), 256); if (wind) m.customDepthMaterial = wind.depth; m.count = 0; m.castShadow = kind !== 'tuft'; m.receiveShadow = true; m.frustumCulled = false; m.userData = { near: g, far: simpler?.(g) ?? g }; this.growers[kind].push(m); this.group.add(m); }
     this.rough = true;
   }
   private regrow(cx: number, cz: number, distance: number) {
@@ -118,6 +132,11 @@ export class PlaceView {
     if (this.leaving.length) this.leaving = this.leaving.filter(l => l.t < 1);
     this.flicked.length = 0;
     if (distance < 130) for (const s of w.track.signals.values()) { const n = goingNode(s.at); if (seen(nx(n), ny(n))) this.signal(s, dt); }
+    this.lit = this.lights[this.glow.colour];
+    for (const i of this.glow.towns) { const t = w.towns.get(i); if (t) this.town(t, 0, 999); }
+    for (const i of this.glow.stops) { const s = w.track.stops.get(i); if (s) this.stop(s, 0, distance); }
+    for (const i of this.glow.signals) { const s = w.track.signals.get(i); if (s) this.signal(s, 0); }
+    this.lit = undefined;
     for (const s of w.sheets.values()) if (!s.open && seen((s.sx + 0.5) * S, (s.sy + 0.5) * S, S / 2)) {
       // What's on the other side, cut out and laid flat.
       this.batch(`${s.hint}0`, () => BUILDING_MODELS[s.hint](0)).push((s.sx + 0.5) * S - 0.5, 0.02, (s.sy + 0.5) * S + 5, 0, this.tints[0], 0, 1, 1, 1, 0, -Math.PI / 2, 6.5, 6.5, 0.25);

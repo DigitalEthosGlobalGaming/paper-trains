@@ -1,9 +1,10 @@
 /** Everything around the edge of the screen: money and warnings, the building tray, lists, books and settings. */
-import { BUILDINGS, ENGINES, GOOD_IDS, GOODS, LIVERIES, LOCKS, MILESTONES, needText, isPiece, PIECES, type BuildingId, type Milestone } from '../../sim/data.ts';
+import { BUILDINGS, ENGINE_IDS, ENGINES, GOOD_IDS, GOODS, LIVERIES, LOCKS, MILESTONES, needText, isPiece, PIECES, WAGON_IDS, WAGONS, type BuildingId, type Milestone } from '../../sim/data.ts';
 import type { Game } from '../game.ts';
 import { ACTIONS, bind, change, keyName, keyOf, onSetting, setting, SETTINGS, unbindAll, type Setting } from '../settings.ts';
 import type { Seen } from '../state/world.ts';
-import { button, div, el, fill, icon, money, pic, span } from './dom.ts';
+import { RELEASES, VERSION } from '../releases.ts';
+import { bar, button, div, el, fill, icon, money, pic, span } from './dom.ts';
 import { picture } from './icons.ts';
 import { BUILT, KINDS, type Tool } from './tools.ts';
 import { wordsFor } from './editor.ts';
@@ -13,6 +14,10 @@ export const STICKER: Record<string, string> = { first: 'coalstop', pass100: 'bl
 type Filter = 'all' | 'waiting' | 'flagged' | 'fuel' | 'losing';
 const FILTERS: [Filter, string][] = [['all', 'All'], ['waiting', 'Waiting'], ['flagged', 'Flagged'], ['fuel', 'Low fuel'], ['losing', 'Losing money']];
 const TRAY: [Tool, string, string][] = [['track', 'Track', 'track'], ['signals', 'Signals', 'signals'], ['structures', 'Structures', 'structure'], ['wires', 'Wires', 'wire'], ['copy', 'Copy', 'copy'], ['remove', 'Remove', '']];
+
+/** The version in the bottom left corner. Clicking it opens what's new. */
+export const versionTag = (act: () => void) => button(`Version ${VERSION}`, act, 'version', { title: 'What’s new' });
+export const newsPage = () => div('news', ...RELEASES.map(r => el('section', {}, el('h3', {}, r.name), div('dated', `Version ${r.version}, ${r.date}`), el('ul', {}, ...r.notes.map(n => el('li', {}, n))))));
 
 export class Hud {
   readonly root = div('hud');
@@ -53,17 +58,17 @@ export class Hud {
     this.input.onkeydown = e => { e.stopPropagation(); if (e.key === 'Escape') this.input.blur(); };
     const talk = div('talk', this.log, form);
     talk.hidden = !game.mates;
-    this.root.append(this.left, right, talk, div('bottom', this.options, this.tray), this.saying, this.toasts, this.speed, this.big, this.stage);
+    this.root.append(this.left, right, talk, div('bottom', this.options, this.tray), versionTag(() => this.news()), this.saying, this.toasts, this.speed, this.big, this.stage);
     onSetting(() => { this.root.style.setProperty('zoom', String(setting('uiScale') / 100)); for (const b of this.tray.querySelectorAll<HTMLElement>('[data-tool]')) b.querySelector('.key')!.textContent = keyName(keyOf(b.dataset.tool!)); });
     this.shown = game.world.money;
     this.refresh();
   }
 
   // ---- Words
-  toast(text: string, bad = false, act?: () => void) {
+  toast(text: string, bad = false, act?: () => void, label = 'Show me') {
     const same = [...this.toasts.children].find(e => e.firstChild?.textContent === text) as HTMLElement | undefined;
     if (same) { same.animate([{ transform: 'translateX(-5px)' }, { transform: 'translateX(5px)' }, { transform: 'none' }], 140); return; }
-    const e = div(`toast${bad ? ' bad' : ''}`, span('', text), act && button('Show me', () => { act(); e.remove(); }, 'btn small light'));
+    const e = div(`toast${bad ? ' bad' : ''}`, span('', text), act && button(label, () => { act(); e.remove(); }, 'btn small light'));
     e.setAttribute('role', 'status');
     this.toasts.append(e);
     while (this.toasts.children.length > 4) this.toasts.firstChild!.remove();
@@ -131,11 +136,11 @@ export class Hud {
     this.options.hidden = t.tool === 'look';
     const slot = (image: string, name: string, cost: string, on: boolean, lock: string, act: () => void) => { const b = button('', () => { if (lock) this.game.no(lock); else { act(); this.refresh(); } }, `slot-btn${lock ? ' locked' : ''}`, { 'aria-pressed': String(on), title: lock || name }); b.append(pic(picture(image)), span('name', name), lock ? el('i', { className: `lock ${icon('lock')}` }) : span('cost', cost)); return b; };
     fill(this.options, key, () => {
-      if (t.tool === 'signals') return [...KINDS.map(([id, name]) => slot(id, name.replace(' signal', ''), String({ block: 15, chain: 25, priority: 35 }[id]), t.kind === id, w.has(id) ? '' : this.game.lockText(id), () => { t.kind = id; t.stale_(); })), span('tip', `${TIPS[t.kind]} Makes the track one way, unless there’s a signal on both sides. ${k('raise')} faces it the other way.`)];
-      if (t.tool === 'structures') return [...BUILT.map(([, , name, image, lock], i) => slot(image, name, String([100, 120, 120, 20, 150, 10, 500][i]), t.built === i, this.game.unlocked(lock) ? '' : this.game.lockText(lock), () => { t.next(i - t.built); })), span('tip', `${t.structure[0] === 'waypoint' || t.structure[0] === 'substation' ? '' : `${k('raise')} turns it, Shift+${k('raise')} turns it back. `}${WHAT[t.built]}`)];
+      if (t.tool === 'signals') return [...KINDS.map(([id, name]) => slot(id, name.replace(' signal', ''), String({ block: 15, chain: 25, priority: 35 }[id]), t.kind === id, w.has(id) ? '' : this.game.lockText(id), () => { t.kind = id; t.stale_(); })), span('tip', TIPS[t.kind])];
+      if (t.tool === 'structures') return [...BUILT.map(([, , name, image, lock], i) => slot(image, name, String([100, 120, 120, 20, 150, 10, 500][i]), t.built === i, this.game.unlocked(lock) ? '' : this.game.lockText(lock), () => { t.next(i - t.built); })), span('tip', WHAT[t.built])];
       if (t.tool === 'track' || t.tool === 'wires') return [button('−', () => { t.raise(-1); this.refresh(); }, 'btn small light', { title: `Lower (${k('lower')})` }), span('high', t.up ? `${t.up} up` : 'On the ground'), button('+', () => { t.raise(1); this.refresh(); }, 'btn small light', { title: `Higher (${k('raise')})` }), span('tip', t.tool === 'wires' ? 'Drag along track to wire it. A substation must be near.' : 'Drag to lay. Raise it 3 to pass over other track.')];
       if (t.tool === 'copy') return [span('tip', 'Drag over track to copy it with its signals.')];
-      if (t.tool === 'paste') return [span('tip', `Click to lay it down. ${k('raise')} turns it, Shift+${k('raise')} turns it back.`)];
+      if (t.tool === 'paste') return [span('tip', 'Click to lay it down.')];
       if (t.tool === 'remove') return [span('tip', 'Click one thing, or drag over many. You get most of the money back.')];
       return [];
     });
@@ -162,30 +167,70 @@ export class Hud {
     if (f === 'losing') return t.on && t.recent < 0;
     return true;
   }
+  /** How the list of trains is put in order, and which words and kinds it's narrowed to. */
+  private order: { by: string; down: boolean } = { by: 'name', down: false };
+  private words = ''; private engine = ''; private wagon = '';
   /** Every train the player has. With a routine to give, it picks who gets it. */
   trains(filter: Filter = 'all', giving?: string) {
     if (this.sheet?.name === 'trains' && (filter !== 'all' || giving)) this.close();
-    this.filter = filter; this.picked.clear();
-    const tabs = div('chips'), rows = div('rows'), foot = div('foot');
-    this.put('trains', giving === undefined ? 'Your trains' : 'Who gets this routine?', [tabs, rows, foot], () => {
-      const { world: w } = this.game, l = [...w.trains.values()].filter(t => w.mine(t));
+    this.filter = filter; this.picked.clear(); this.words = this.engine = this.wagon = '';
+    const { game } = this, w = game.world, live = () => this.sheet?.live?.();
+    const fuel = (t: Seen) => (ENGINES[t.engine].fuel === 'wire' ? 1 : w.fuelOf(t, game.scene.trains.drawn.get(t.id)?.s ?? t.motion.s));
+    const COLUMNS: { id: string; name: string; number?: boolean; of(t: Seen): string | number }[] = [
+      { id: 'name', name: 'Train', of: t => t.name }, { id: 'doing', name: 'Doing', of: t => `${t.flag ? 0 : 1}${doing(w, t)}` }, { id: 'load', name: 'Wagons', number: true, of: t => t.cars.length },
+      { id: 'fuel', name: 'Fuel', number: true, of: fuel }, { id: 'recent', name: 'Lately', number: true, of: t => t.recent }, { id: 'made', name: 'Profit', number: true, of: t => t.made - t.spent },
+    ];
+    const search = el('input', { type: 'search', placeholder: 'Search', 'aria-label': 'Search trains', oninput: () => { this.words = search.value; live(); } });
+    search.onkeydown = e => { if (e.key !== 'Escape') e.stopPropagation(); };
+    const choose = (label: string, l: [string, string][], set: (v: string) => void) => { const s = el('select', { 'aria-label': label, onchange: () => { set(s.value); live(); } }, el('option', { value: '' }, label), ...l.map(([v, n]) => el('option', { value: v }, n))); return s; };
+    const tabs = div('chips'), body = el('tbody'), none = div('empty'), foot = div('foot'), rows = new Map<number, { row: HTMLElement; tick: HTMLInputElement; cells: HTMLElement[] }>();
+    const all = el('input', { type: 'checkbox', 'aria-label': 'Choose all', onchange: () => { for (const t of shown) if (all.checked) this.picked.add(t.id); else this.picked.delete(t.id); live(); } });
+    const heads = COLUMNS.map(c => { const th = el('th', { scope: 'col', className: c.number ? 'number-cell' : '' }, button(c.name, () => { this.order = { by: c.id, down: this.order.by === c.id ? !this.order.down : !!c.number }; live(); }, 'sort')); return th; });
+    const table = el('table', { className: 'train-table' }, el('thead', {}, el('tr', {}, el('th', { className: 'tick-cell' }, all), ...heads)), body);
+    let shown: Seen[] = [];
+    const make = (t: Seen) => {
+      const id = t.id, tick = el('input', { type: 'checkbox', 'aria-label': `Choose ${t.name}`, onchange: () => { if (tick.checked) this.picked.add(id); else this.picked.delete(id); live(); } });
+      const cells = COLUMNS.map(c => el('td', { className: `${c.id}-cell${c.number ? ' number-cell' : ''}` })), row = el('tr', {}, el('td', { className: 'tick-cell' }, el('label', {}, tick)), ...cells);
+      row.onclick = e => { if ((e.target as Element).closest('.tick-cell')) return; if (giving !== undefined) { tick.click(); return; } this.close(); game.choose({ k: 'train', id }); game.flyTo({ k: 'train', id }); };
+      return { row, tick, cells };
+    };
+    this.put('trains', giving === undefined ? 'Your trains' : 'Who gets this routine?', [
+      div('finder', search, choose('Any engine', ENGINE_IDS.map(e => [e, ENGINES[e].name]), v => { this.engine = v; }), choose('Any wagon', WAGON_IDS.map(k => [k, WAGONS[k].name]), v => { this.wagon = v; }), tabs), div('table-box', table, none), foot], () => {
+      const l = [...w.trains.values()].filter(t => w.mine(t)), words = this.words.trim().toLowerCase().split(/\s+/).filter(Boolean);
       for (const id of this.picked) if (!w.trains.has(id)) this.picked.delete(id);
-      fill(tabs, `${this.filter}:${FILTERS.map(([f]) => l.filter(t => this.passes(t, f)).length)}`, () => FILTERS.map(([f, name]) => button(`${name} ${l.filter(t => this.passes(t, f)).length}`, () => { this.filter = f; this.sheet?.live?.(); }, 'chip', { 'aria-pressed': String(this.filter === f) })));
-      const some = l.filter(t => this.passes(t, this.filter)).sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true })), show = some.slice(0, 200);
-      const n = this.picked.size;
-      fill(rows, show.map(t => `${t.id}${t.name}${doing(w, t)}${Math.round(t.recent / 5)}${this.picked.has(t.id)}`).join('|'), () => show.length ? [...show.map(t => {
-        const tick = el('input', { type: 'checkbox', checked: this.picked.has(t.id), 'aria-label': `Choose ${t.name}`, onchange: () => { if (tick.checked) this.picked.add(t.id); else this.picked.delete(t.id); this.sheet?.live?.(); } });
-        const b = button('', () => { this.close(); this.game.choose({ k: 'train', id: t.id }); this.game.flyTo({ k: 'train', id: t.id }); }, 'row');
-        b.append(pic(picture(t.engine)), span('name', t.name), span(`state${inTrouble(t) ? ' bad' : ''}`, doing(w, t)), span(`sum${t.recent < 0 ? ' bad' : ''}`, `${t.recent >= 0 ? '+' : ''}${money(t.recent)}`));
-        return div('entry', el('label', { className: 'tick' }, tick), b);
-      }), some.length > show.length && div('empty', `And ${some.length - show.length} more`)] : [div('empty', l.length ? 'None right now.' : 'You have no trains yet. Click a depot to put one together.')]);
-      fill(foot, `${n}${some.length}${giving}`, () => {
-        const ids = () => [...this.picked], all = button(n === some.length && n ? 'Choose none' : 'Choose all', () => { if (n === some.length) this.picked.clear(); else for (const t of some) this.picked.add(t.id); this.sheet?.live?.(); }, 'link');
-        if (giving !== undefined) return [all, button(`Give it to ${n}`, async () => { const r = await w.order({ k: 'routine', trains: ids(), text: giving }); if (r.why) this.game.no(r.why); else this.toast(`${n} ${n === 1 ? 'train has' : 'trains have'} a new routine`); this.close(); }, 'btn main', { disabled: !n })];
-        const run = (on: boolean) => async () => { const r = await w.order({ k: 'run', trains: ids(), on }); if (r.why) this.game.no(r.why); };
-        return [all, span('fill', n ? `${n} chosen` : 'The last number is money made in the last few minutes'), button('Go', run(true), 'btn small main', { disabled: !n }), button('Stop', run(false), 'btn small', { disabled: !n })];
+      const found = l.filter(t => (!this.engine || t.engine === this.engine) && (!this.wagon || t.cars.some(c => c.kind === this.wagon)) && words.every(q => `${t.name} ${doing(w, t)} ${t.routine} ${ENGINES[t.engine].name} ${t.cars.map(c => `${WAGONS[c.kind].name} ${c.n && c.good ? GOODS[c.good].name : ''}`).join(' ')}`.toLowerCase().includes(q)));
+      fill(tabs, `${this.filter}:${FILTERS.map(([f]) => found.filter(t => this.passes(t, f)).length)}`, () => FILTERS.map(([f, name]) => button(`${name} ${found.filter(t => this.passes(t, f)).length}`, () => { this.filter = f; live(); }, 'chip', { 'aria-pressed': String(this.filter === f) })));
+      const by = COLUMNS.find(c => c.id === this.order.by)!, sign = this.order.down ? -1 : 1, name = (a: Seen, b: Seen) => a.name.localeCompare(b.name, 'en', { numeric: true }) || a.id - b.id;
+      const keys = new Map(found.map(t => [t.id, by.of(t)]));
+      shown = found.filter(t => this.passes(t, this.filter)).sort((a, b) => { const x = keys.get(a.id)!, y = keys.get(b.id)!; return (typeof x === 'number' ? x - (y as number) : x.localeCompare(y as string, 'en', { numeric: true })) * sign || name(a, b); });
+      heads.forEach((h, i) => h.setAttribute('aria-sort', COLUMNS[i].id === by.id ? (this.order.down ? 'descending' : 'ascending') : 'none'));
+      const show = shown.slice(0, 300), list = show.map(t => {
+        let r = rows.get(t.id);
+        if (!r) rows.set(t.id, (r = make(t)));
+        const [a, b, c, d, e, f] = r.cells, says = t.flag ? t.flag.msg.replace(/^./, x => x.toUpperCase()) : doing(w, t), left = fuel(t), profit = t.made - t.spent;
+        r.tick.checked = this.picked.has(t.id); r.row.classList.toggle('picked', r.tick.checked);
+        fill(a, t.name + t.engine, () => [div('who-cell', pic(picture(t.engine)), span('name', t.name))]);
+        fill(b, says, () => [span(inTrouble(t) ? 'bad' : '', says)]);
+        fill(c, t.cars.map(x => `${x.kind}${x.good}${x.n > 0}`).join(), () => [div('cars', ...t.cars.map(x => { const p = pic(picture(x.n > 0 && x.good ? x.good : x.kind)); p.title = x.n > 0 && x.good ? GOODS[x.good].name : `${WAGONS[x.kind].name}, empty`; return p; }))]);
+        fill(d, ENGINES[t.engine].fuel === 'wire' ? 'wire' : `${Math.round(left * 20)}`, () => (ENGINES[t.engine].fuel === 'wire' ? ['Wires'] : [bar(left, left < 0.15 ? 'low' : '')]));
+        fill(e, `${Math.round(t.recent)}`, () => [span(t.recent < 0 ? 'bad' : '', `${t.recent >= 0 ? '+' : ''}${money(t.recent)}`)]);
+        fill(f, `${Math.round(profit)}`, () => [span(profit < 0 ? 'bad' : '', money(profit))]);
+        return r.row;
       });
-    });
+      // Rows only move when the order changes, so that one can be clicked while its numbers tick over.
+      const key = show.map(t => t.id).join();
+      if (body.dataset.key !== key) { body.dataset.key = key; body.replaceChildren(...list); }
+      fill(none, `${l.length > 0}${shown.length}`, () => (!shown.length ? [l.length ? 'None like that' : 'No trains yet'] : shown.length > show.length ? [`And ${shown.length - show.length} more`] : []));
+      const n = this.picked.size, inView = shown.filter(t => this.picked.has(t.id)).length;
+      all.checked = shown.length > 0 && inView === shown.length; all.indeterminate = inView > 0 && inView < shown.length;
+      fill(foot, `${n},${shown.length},${l.length}`, () => {
+        const ids = () => [...this.picked], says = span('fill', n ? `${n} chosen` : `${shown.length} of ${l.length}`);
+        if (giving !== undefined) return [says, button(`Give it to ${n}`, async () => { const r = await w.order({ k: 'routine', trains: ids(), text: giving }); if (r.why) game.no(r.why); else this.toast(`${n} ${n === 1 ? 'train has' : 'trains have'} a new routine`); this.close(); }, 'btn main', { disabled: !n })];
+        const run = (on: boolean) => async () => { const r = await w.order({ k: 'run', trains: ids(), on }); if (r.why) game.no(r.why); };
+        return [says, button('Go', run(true), 'btn small main', { disabled: !n }), button('Stop', run(false), 'btn small', { disabled: !n })];
+      });
+    }, 'broad');
+    if (giving === undefined) search.focus();
   }
   charts() {
     const a = div('chart'), b = div('chart'), table = div('totals');
@@ -239,6 +284,7 @@ export class Hud {
     ].filter(x => x !== undefined) as Node[], undefined, 'narrow');
     if (this.sheet && h.local) w.say({ k: 'pause', on: true });
   }
+  news() { this.close(); this.put('news', 'What’s new', [newsPage()]); }
   settings() { this.close(); this.put('settings', 'Settings', [settingsPage(this)], undefined, 'wide'); }
   /** Covers the game with a message, such as while finding the server again. */
   cover(text?: string, ...more: Node[]) { this.blocked = !!text; this.stage.hidden = !text; this.sheet = undefined; this.stage.replaceChildren(...(text ? [div('paper-card narrow', el('h2', {}, text), ...more)] : [])); }

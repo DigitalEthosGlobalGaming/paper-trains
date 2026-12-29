@@ -284,7 +284,180 @@ const boss: Piece = {
   ],
 };
 
-export const PIECES = { menu, paper, string: tape, hold, last, boss };
+// ---- Written for Paper Trains. More of these, so that a long evening doesn't go round the same three.
+
+const branch: Piece = {
+  name: 'Branch Line',
+  when: 'By day',
+  bpm: 100,
+  beats: 3,
+  chords: {
+    a: bars('C | F | C | G | Am | F | G | C'),
+    b: bars('F | C | Dm | Am | F | C | G | G7'),
+  },
+  form: ['a', 'a', 'b', 'a'],
+  parts: [
+    { instrument: 'bass', level: 0.3, root: 36, pattern: ['0 - . . . .', '2 - . . . .'] },
+    { instrument: 'guitar', level: 0.3, pan: -0.3, root: 52, pattern: '. . 1 . 2 .' },
+    { instrument: 'brush', level: 0.1, pan: 0.3, pattern: '. . o . o .', in: ['b'] },
+    {
+      instrument: 'flute',
+      level: 0.2,
+      pan: 0.15,
+      tune: {
+        a: bars(`e5 - - - g5 - | a5 - - - f5 - | g5 - e5 - c5 - | d5 - - - - . |
+          c5 - e5 - a5 - | a5 - - g5 f5 - | g5 - d5 - b4 - | c5 - - - - .`),
+        b: bars(`a5 - f5 - c6 - | c6 - - g5 e5 - | f5 - a5 - d6 - | c6 - - - a5 - |
+          f5 - a5 - c6 - | e6 - - c6 g5 - | d6 - b5 - g5 - | f5 - - - d5 -`),
+      },
+    },
+  ],
+};
+
+const sunday: Piece = {
+  name: 'Sunday Timetable',
+  when: 'By day',
+  bpm: 74,
+  beats: 4,
+  swing: 0.2,
+  chords: {
+    a: bars('F | Am | Bb | C | F | Dm | Gm | C7'),
+    b: bars('Dm | Am | Bb | F | Gm | Am | Bb | C'),
+  },
+  form: ['a', 'b', 'a'],
+  parts: [
+    { instrument: 'guitar', level: 0.33, pan: -0.25, root: 53, pattern: '0 . 1 2 . 3 2 1' },
+    { instrument: 'bass', level: 0.28, root: 36, pattern: '0 - - . . 2 - .' },
+    { instrument: 'shaker', level: 0.1, pan: 0.35, pattern: '. o . o . o . o' },
+    {
+      instrument: 'reed',
+      level: 0.14,
+      pan: 0.15,
+      tune: {
+        a: bars(`a4 - - c5 - - f5 - | e5 - - - c5 - . . | d5 - - f5 - - bb4 - | c5 - - - - - . . |
+          a4 - c5 - f5 - a5 - | f5 - - - d5 - . . | bb4 - d5 - g5 - f5 - | e5 - - - - - . .`),
+      },
+    },
+    {
+      instrument: 'marimba',
+      level: 0.34,
+      pan: 0.2,
+      tune: {
+        b: bars(`f5 - a5 - d5 - . . | e5 - c5 - a4 - . . | d5 - f5 - bb5 - a5 - | a5 - - - f5 - . . |
+          g5 - bb5 - d5 - . . | e5 - a5 - c5 - . . | d5 - f5 - bb5 - - - | g5 - - - e5 - . .`),
+      },
+    },
+  ],
+};
+
+const whistle: Piece = {
+  name: 'Down Grade',
+  when: 'By day',
+  bpm: 104,
+  beats: 4,
+  swing: 0.12,
+  chords: {
+    a: bars('D | D | G | D | Bm | G | A | D'),
+    b: bars('G | D | A | Bm | G | D | A | A7'),
+  },
+  form: ['a', 'a', 'b', 'a'],
+  parts: [
+    { instrument: 'pizz', level: 0.38, pan: -0.3, root: 54, pattern: '0 . 2 . 1 . 2 .' },
+    { instrument: 'bass', level: 0.3, root: 38, pattern: '0 . . . 2 . . .' },
+    { instrument: 'shaker', level: 0.15, pan: 0.35, pattern: 'x o o o x o o o' },
+    { instrument: 'block', level: 0.1, pan: 0.45, pattern: '. . x . . . x .', in: ['b'] },
+    {
+      instrument: 'glock',
+      level: 0.16,
+      pan: 0.25,
+      tune: {
+        a: bars(`f#5 - a5 - d6 - a5 - | f#5 - e5 d5 - - . . | g5 - b5 - d6 - b5 - | a5 - - - f#5 - . . |
+          b5 - f#5 - d5 - f#5 - | g5 - - b5 - - g5 - | e5 - a5 - c#6 - b5 a5 | d6 - - - - - . .`),
+      },
+    },
+    {
+      instrument: 'flute',
+      level: 0.18,
+      pan: -0.1,
+      tune: {
+        b: bars(`b5 - - - d6 - b5 - | a5 - - - f#5 - - . | e5 - a5 - c#6 - a5 - | b5 - - - f#5 - - . |
+          g5 - b5 - d6 - - - | f#5 - a5 - d6 - - - | c#6 - - b5 a5 - e5 - | g5 - - - e5 - . .`),
+      },
+    },
+  ],
+};
+
+const lamps: Piece = {
+  name: 'Lamps on the Platform',
+  when: 'At night',
+  bpm: 66,
+  beats: 4,
+  chords: {
+    a: bars('Am | F | C | G | Am | F | Dm | Em'),
+    b: bars('F | G | Em | Am | Dm | G | C | E7'),
+  },
+  form: ['a', 'b'],
+  parts: [
+    { instrument: 'guitar', level: 0.27, pan: -0.25, root: 52, pattern: '0 . 2 . 3 . 2 .' },
+    { instrument: 'bass', level: 0.24, root: 33, pattern: '0 - - - - - - -' },
+    { instrument: 'strings', level: 0.08, pan: 0.3, root: 55, pattern: '1 - - - - - - -' },
+    {
+      instrument: 'glock',
+      level: 0.12,
+      pan: 0.25,
+      tune: {
+        a: bars(`e5 - - - - - c5 - | a4 - - - - - . . | g5 - - - - - e5 - | d5 - - - - - . . |
+          a5 - - - e5 - - - | c6 - - - a5 - . . | f5 - - - d5 - - - | b4 - - - - - . .`),
+      },
+    },
+    {
+      instrument: 'flute',
+      level: 0.15,
+      pan: 0.1,
+      tune: {
+        b: bars(`a5 - - - c6 - a5 - | b5 - - - g5 - - . | g5 - - - b5 - e5 - | a5 - - - - - . . |
+          f5 - - - a5 - d5 - | g5 - - - d5 - - . | e5 - - - g5 - c5 - | b4 - - - g#4 - . .`),
+      },
+    },
+  ],
+};
+
+const sleeper: Piece = {
+  name: 'The Sleeper',
+  when: 'At night',
+  bpm: 72,
+  beats: 3,
+  chords: {
+    a: bars('G | Em | C | D | G | Em | Am | D7'),
+    b: bars('C | G | Am | Em | C | G | D | D'),
+  },
+  form: ['a', 'a', 'b'],
+  parts: [
+    { instrument: 'guitar', level: 0.28, pan: -0.2, root: 50, pattern: '0 2 3 4 3 2' },
+    { instrument: 'bass', level: 0.22, root: 36, pattern: '0 - - - - -' },
+    { instrument: 'strings', level: 0.07, pan: 0.3, root: 55, pattern: '2 - - - - -', in: ['b'] },
+    {
+      instrument: 'reed',
+      level: 0.11,
+      pan: 0.15,
+      tune: {
+        a: bars(`b4 - - - d5 - | e5 - - - b4 - | c5 - - - e5 - | d5 - - - - . |
+          g5 - - - d5 - | g5 - - - e5 - | e5 - - - c5 - | f#5 - - - . .`),
+      },
+    },
+    {
+      instrument: 'marimba',
+      level: 0.3,
+      pan: 0.1,
+      tune: {
+        b: bars(`e5 - g5 - c6 - | b5 - - - d5 - | c5 - e5 - a5 - | g5 - - - e5 - |
+          e5 - g5 - c6 - | d6 - - - b5 - | a5 - f#5 - d5 - | a4 - - - . .`),
+      },
+    },
+  ],
+};
+
+export const PIECES = { menu, paper, string: tape, branch, sunday, whistle, lamps, sleeper, hold, last, boss };
 export type PieceName = keyof typeof PIECES;
 
 const LETTERS: Record<string, number> = { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 };

@@ -13,7 +13,7 @@ import { lockText, planSignal, planStop, planTrack, standsOn, stopCost } from '.
 import { compile, goodNamed, guess, hasTime, NEAR, type Expr, type Program } from './routine.ts';
 import { Ground, makeLand } from './terrain.ts';
 import { isPlatform, platformEnd, Track, TOWN_OWNED, type Answer, type Ask, type Block, type Edge, type Signal, type Start, type Stop } from './track.ts';
-import { chooseIndustries, GATE, gateAt, gateRects, planTown, SIDES, townName, townRect, type Placed, type Sheet, type TownPlan } from './world.ts';
+import { chooseIndustries, GATE, gateAt, gateName, gateRects, planTown, SIDES, townName, townRect, type Placed, type Sheet, type TownPlan } from './world.ts';
 
 /** An amount that drains or fills steadily, so nobody has to keep counting it. */
 export interface Flow { n: number; t: number; r: number; cap: number }
@@ -59,7 +59,11 @@ export interface Train {
   /** How far along the path its signals let it go, as a place on the path. */
   ai: number;
   hold: boolean;
-  vm: { pc: number; ret: number; vars: Record<string, Value>; was: boolean[]; todo: number[]; t0: number; wake: number };
+  /** Which train has the track it's waiting for. */
+  behind?: number;
+  /** A name it wants to go to, when every place by that name is taken. */
+  full?: string;
+  vm: { pc: number; ret: number; vars: Record<string, Value>; was: boolean[]; todo: number[]; t0: number; wake: number; /** How much was aboard when it began unloading. */ from?: number };
   since: number;
 }
 interface Live {
@@ -68,6 +72,12 @@ interface Live {
   waitOn?: Block;
   mver: number; vver: number;
   ask?: { q: Ask; version: number; memo: string };
+  /** The answer took longer than a moment, so a moving train may be past the place it asked about. */
+  late?: boolean;
+  /** Places the journey it's on has to go through. */
+  thru: number[];
+  /** Waiting at a signal: its next look for another way, how long until the one after, and how often it's changed its mind. */
+  wver: number; due?: boolean; patience: number; turns: number;
   memo: Map<string, Answer>;
   /** The track version the memo is about. */
   seen?: number;
@@ -126,19 +136,31 @@ export class News {
 }
 export const NEW = { info: 1, path: 2, motion: 4, cargo: 8, state: 16, all: 31 };
 
-type Ev = { k: 'move' | 'vm' | 'town' | 'minute' | 'upkeep'; id: number; v: number };
+type Ev = { k: 'move' | 'vm' | 'way' | 'town' | 'minute' | 'upkeep'; id: number; v: number };
 const EPS = 1e-6;
 /** How close to a signal a waiting train stops. */
 const GAP = 0.18;
 /** Signals are asked this many seconds before a train would have to brake, so good news reaches every screen in time. */
 const AHEAD = 0.45;
+/**
+ * A train that has waited this many seconds at a signal looks for another way, then less and less often. The other way
+ * has to be better by `by` squares, more each time it changes its mind, and it only does that so often in one journey,
+ * so trains never dither between two ways. Each second it has waited counts as `second` squares against the way it's on.
+ */
+const PATIENCE = { first: 10, most: 60, by: 12, turns: 3, second: 2, limit: 240 };
 
 /** The first train is on the house for someone who has spent their money on other things. */
 export const isFree = (p: Player, engine: EngineId, wagons: number, count: number, cost: number) => !p.begun && cost > p.money && engine === 'steam1' && count === 1 && wagons <= ENGINES.steam1.pulls;
 
 export class Planner {
-  /** Starts working out an answer. The plain planner does it right away, others may use threads. */
-  ask(sim: Sim, _train: number, q: Ask): () => Answer { const a = sim.track.search(q); return () => a; }
+  /** Whether it wants to hear which blocks are taken. */
+  readonly remote: boolean = false;
+  traffic(_busy: Map<number, number>) {}
+  /**
+   * Starts working out an answer. The plain planner does it right away, others may use threads. What it gives back is
+   * asked every so often until there's an answer. A train has one question at a time, and a new one replaces the old.
+   */
+  ask(sim: Sim, _train: number, q: Ask): () => Answer | undefined { const a = sim.track.search(q); return () => a; }
   /** Told of every change to the track, so copies on other threads can keep up. */
   changed(_ops: TrackOp[]) {}
   reset(_sim: Sim) {}
@@ -294,10 +316,7 @@ export class Sim {
   private addStop(s: Stop) { this.track.addStop(s); this.news.stops.add(s.id); this.op(['p', { ...s, lots: undefined }]); }
   private addGate(from: Sheet, side: number, to: Sheet) {
     const g = gateAt(from.sx, from.sy, side);
-    // Named after where it leads.
-    const way = ['East', 'South', 'West', 'North'][side];
-    let name = `${way} gate`;
-    for (let i = 2; this.placeNamed(name); i++) name = `${way} gate ${i}`;
+    const name = gateName(this.seed + cell(g.x, g.y), n => !!this.placeNamed(n));
     this.layPlatform({ id: this.id(), kind: 'gate', name, owner: TOWN_OWNED, node: node(g.x, g.y), dir: g.dir, length: GATE.length, of: cell(to.sx, to.sy), cost: 0 });
   }
   private addTown(p: TownPlan, s: { sx: number; sy: number }) {
@@ -449,6 +468,7 @@ export class Sim {
     const l = this.live.get(t.id)!;
     if (e.k === 'move' && l.mver === e.v) this.onMove(t, l);
     else if (e.k === 'vm' && l.vver === e.v) this.onWake(t, l);
+    else if (e.k === 'way' && l.wver === e.v) this.otherWay(t, l);
   }
 
   // ---- Trains on the track
@@ -488,7 +508,9 @@ export class Sim {
     const l = this.live.get(t.id)!;
     const s = this.head(t), v = speedAt(t.motion, this.now);
     const end = t.ai >= t.path.n.length - 1;
-    const x = Math.max(s, end ? this.endPoint(t) : t.path.c[t.ai] - (t.ai ? GAP : 0));
+    // One the player has stopped brakes right away.
+    const brakes = !t.on && t.hold && t.state !== 'flagged' ? s + (v * v) / (2 * BRAKE) : Infinity;
+    const x = Math.max(s, Math.min(brakes, end ? this.endPoint(t) : t.path.c[t.ai] - (t.ai ? GAP : 0)));
     const e = ENGINES[t.engine], n = Math.max(1, t.cars.length);
     const m: Motion = { t: this.now, s, v, a: (e.accel * e.pulls) / (e.pulls + n * 0.6), b: BRAKE, m: this.topSpeed(t, s), x };
     const o = t.motion;
@@ -529,7 +551,7 @@ export class Sim {
       if (t.goal && t.ai >= t.path.n.length - 1 && s >= this.endPoint(t) - EPS) return this.arrive(t, l);
       if (l.halt) { l.halt = false; return this.run(t, l); }
       if (t.hold) { if (t.state === 'moving') this.setState(t, 'stopped'); if (l.prog?.whens.length || t.state !== 'flagged') this.settled(t, l); return; }
-      if (l.waitOn) { if (t.state !== 'signal') { t.since = this.now; this.setState(t, 'signal'); this.jam(t); } return; }
+      if (l.waitOn) { if (t.state !== 'signal') { t.since = this.now; this.setState(t, 'signal'); this.jam(t); } if (!l.due && t.goal) this.otherWayIn(t, l, l.patience); return; }
     }
     const f = this.fuelAt(t, s);
     if (l.prog?.marks.length && l.prog.whens.length && l.prog.marks.some(k => Math.abs(f * 100 - k) < 0.02)) this.look(t, l);
@@ -563,19 +585,24 @@ export class Sim {
       if (shut) {
         l.waitOn = shut.block;
         shut.block.waiters.push(t.id);
+        const who = shut.block.holders.find(h => h !== t.id);
+        if (t.behind !== who) { t.behind = who; this.tell(t, NEW.state); }
         break;
       }
-      for (const w of want) { if (!w.block.holders.includes(t.id)) w.block.holders.push(t.id); l.held.push(w); }
+      for (const w of want) { if (!w.block.holders.includes(t.id)) this.hold(w.block, t); l.held.push(w); }
       t.ai = i;
       moved = true;
+      if (t.behind) { t.behind = undefined; this.tell(t, NEW.state); }
       if (t.flag?.jam) { t.flag = undefined; this.tell(t, NEW.state); }
     }
-    if (moved) { if (t.state === 'signal' || t.state === 'stopped') this.setState(t, 'moving'); this.replan(t); }
+    if (moved) { this.stay(l); if (t.state === 'signal' || t.state === 'stopped') this.setState(t, 'moving'); this.replan(t); }
   }
   private unwait(l: Live, t: Train) { if (l.waitOn) { l.waitOn.waiters = l.waitOn.waiters.filter(w => w !== t.id); l.waitOn = undefined; } }
+  private hold(b: Block, t: Train) { b.holders.push(t.id); if (this.planner.remote) this.changed.add(b); }
   private release(t: Train, l: Live, b: Block) {
     if (l.held.some(h => h.block === b)) return;
     b.holders = b.holders.filter(h => h !== t.id);
+    if (this.planner.remote) this.changed.add(b);
     if (!b.holders.length && b.waiters.length) this.wakeBlock(b);
   }
   private first(id: number) { const t = this.trains.get(id)!; return this.track.signals.get(going(t.path.n[t.ai], t.path.d[t.ai]))?.kind === 'priority' ? 0 : 1; }
@@ -583,6 +610,38 @@ export class Sim {
     for (const id of [...b.waiters].sort((x, y) => this.first(x) - this.first(y) || this.trains.get(x)!.since - this.trains.get(y)!.since || x - y)) this.poke(id);
   }
   private poke(id: number) { const l = this.live.get(id); if (l) { l.mver++; this.queue.push(this.now, { k: 'move', id, v: l.mver }); } }
+  /** Looks for another way after a while, if it's still waiting then. */
+  private otherWayIn(t: Train, l: Live, after: number) { l.due = true; this.queue.push(this.now + after, { k: 'way', id: t.id, v: ++l.wver }); }
+  /** It's moving again, so it doesn't need another way. */
+  private stay(l: Live) { l.wver++; l.due = false; l.patience = PATIENCE.first; if (l.ask?.memo === 'way') l.ask = undefined; }
+  private otherWay(t: Train, l: Live) {
+    l.due = false;
+    if (!t.on || t.hold || !t.goal || t.state !== 'signal' || !l.waitOn || l.turns >= PATIENCE.turns) return;
+    const p = t.path;
+    if (l.ask?.memo !== 'way') {
+      const via = l.thru.filter(v => { const s = this.track.stops.get(v); return s && this.track.nodesOf(s).every(n => p.n.indexOf(n, t.ai) >= 0); });
+      const goal = this.track.stops.get(t.goal), town = goal?.kind === 'platform' ? this.towns.get(goal.of!) : undefined;
+      const waited = this.now - t.since;
+      this.puzzle(t, l, {
+        ...this.question(t, l, town?.stops ?? [t.goal], true), via,
+        now: { dirs: p.d.slice(t.ai), by: PATIENCE.by * (1 + l.turns), block: l.waitOn.id, more: Math.min(PATIENCE.limit, waited * PATIENCE.second) },
+      }, 'way');
+      return this.otherWayIn(t, l, THINK);
+    }
+    let a: Answer | undefined;
+    if (l.ask.version === this.track.version) { a = this.answers.get(t.id)?.(); if (!a) return this.otherWayIn(t, l, THINK); }
+    l.ask = undefined;
+    l.patience = Math.min(PATIENCE.most, l.patience * 2);
+    if (!a?.way || a.way.from !== p.n[t.ai]) return this.otherWayIn(t, l, l.patience);
+    l.turns++;
+    t.goal = a.stop!;
+    const s = this.head(t);
+    this.setPath(t, p.n.slice(0, t.ai + 1), p.d.slice(0, t.ai), a.way.dirs, s, p.c[0]);
+    this.rehold(t, l, s);
+    this.replan(t);
+    this.extend(t, l);
+    this.poke(t.id);
+  }
   /** If trains wait on each other in a ring, they all say so. */
   private jam(t: Train) {
     const ring: Train[] = [];
@@ -622,6 +681,7 @@ export class Sim {
   }
   private store(t: Train, l: Live, depot: Stop) {
     this.letGo(t, l);
+    t.behind = undefined;
     t.stored = true;
     t.here = depot.id;
     t.fuel = this.fuelAt(t, this.head(t));
@@ -684,7 +744,7 @@ export class Sim {
     }
     l.held = held;
     t.ai = held.length ? held.at(-1)!.exit : Math.min(i, end);
-    for (const h of held) if (!h.block.holders.includes(t.id)) h.block.holders.push(t.id);
+    for (const h of held) if (!h.block.holders.includes(t.id)) this.hold(h.block, t);
     for (const h of was) if (!held.some(x => x.block === h.block)) this.release(t, l, h.block);
     this.unwait(l, t);
   }
@@ -784,21 +844,25 @@ export class Sim {
           case 'back': vm.pc = vm.ret; vm.ret = -1; l.via = []; vm.t0 = -1; break;
           case 'test': if (this.truth(this.value(t, l, s.e), t)) next(); else { vm.pc = s.to; l.memo.clear(); } break;
           case 'let': vm.vars[s.name] = this.value(t, l, s.e); next(); break;
-          case 'through': l.via.push(this.stopOf(this.value(t, l, s.e))); next(); break;
+          case 'through': l.via.push(this.nearest(t, this.stopsOf(this.value(t, l, s.e), t))); next(); break;
           case 'go': if (!this.depart(t, l, this.value(t, l, s.e), s.line)) return; l.via = []; next(); break;
           case 'refuel': {
             const p = this.value(t, l, s.e);
             const e = ENGINES[t.engine];
             if (e.fuel === 'wire') { next(); break; }
-            const stop = this.track.stops.get(this.stopOf(p))!;
-            if (stop.kind !== 'fuel') throw new Fail(`${stop.name} isn't a fuel stop.`);
-            if (stop.fuel !== e.fuel) throw new Fail(`${stop.name} holds ${stop.fuel}, and this engine burns ${e.fuel}.`);
-            if (!this.depart(t, l, p, s.line)) return;
+            const named = this.stopsOf(p, t).map(id => this.track.stops.get(id)!), stop = named[0];
+            const right = named.filter(x => x.kind === 'fuel' && x.fuel === e.fuel);
+            if (!right.length) {
+              if (stop.kind !== 'fuel') throw new Fail(`${stop.name} isn't a fuel stop.`);
+              throw new Fail(`${stop.name} holds ${stop.fuel}, and this engine burns ${e.fuel}.`);
+            }
+            const stocked = right.filter(x => (x.held ?? 0) > 0);
+            if (!this.depart(t, l, p, s.line, (stocked.length ? stocked : right).map(x => x.id))) return;
             this.setState(t, 'refuelling');
             return this.rest(t, l, LOAD.refuel);
           }
           case 'load': case 'unload':
-            if (vm.t0 < 0) { vm.t0 = this.now; this.canHandle(t, s.op, s.good, s.e); }
+            if (vm.t0 < 0) { vm.t0 = this.now; this.canHandle(t, s.op, s.good, s.e); vm.from = this.aboard(t, s.good); }
             this.setState(t, s.op === 'load' ? 'loading' : 'unloading');
             return this.rest(t, l, LOAD.tick);
           case 'wait': {
@@ -813,7 +877,16 @@ export class Sim {
         }
       } catch (e) {
         if (e instanceof Need) return this.think(t, l, e.q, e.key);
+        // Still being worked out on another thread. The train waits for it, so the world doesn't have to.
+        if (e instanceof Late) { l.late = true; return this.rest(t, l, THINK); }
         if (e instanceof Halt) return this.stand(t, l);
+        // Every place of that name has a train at it, or on the way. It waits for one to come free.
+        if (e instanceof Full) {
+          if (this.rolling(t)) { this.starts(t, l); return this.stand(t, l); }
+          if (t.full !== e.name) { t.full = e.name; this.tell(t, NEW.state); }
+          this.setState(t, 'waiting');
+          return this.rest(t, l, 1);
+        }
         if (e instanceof Fail) return this.fail(t, l, s.line, e.message);
         throw e;
       }
@@ -837,29 +910,40 @@ export class Sim {
   }
   /** Puts a question about routes to the planner, and waits a moment for the answer. */
   private think(t: Train, l: Live, q: Ask, key: string) {
-    const get = this.planner.ask(this, t.id, q);
-    l.ask = { q, version: this.track.version, memo: key };
-    this.answers.set(t.id, get);
+    this.puzzle(t, l, q, key);
+    l.late = false;
     if (t.state !== 'moving' && t.state !== 'signal') this.setState(t, 'thinking');
     this.rest(t, l, THINK);
   }
-  private answers = new Map<number, () => Answer>();
-  /** The answer to a question asked before, if the track is still the same. */
-  private known(t: Train, l: Live, key: string): Answer | undefined {
+  private puzzle(t: Train, l: Live, q: Ask, key: string) {
+    if (this.changed.size) this.busy();
+    l.ask = { q, version: this.track.version, memo: key };
+    this.answers.set(t.id, this.planner.ask(this, t.id, q));
+  }
+  private answers = new Map<number, () => Answer | undefined>();
+  /** The answer to a question asked before, if the track is still the same. `now` is for those who can't wait for it. */
+  private known(t: Train, l: Live, key: string, now = false): Answer | undefined {
     if (l.seen !== this.track.version) { l.memo.clear(); l.seen = this.track.version; }
     const a = l.ask;
     if (a?.memo === key) {
+      if (a.version === this.track.version) {
+        const got = this.answers.get(t.id)?.();
+        if (!got) { if (now) return; throw new Late(); }
+        l.memo.set(key, got);
+      }
       l.ask = undefined;
-      const get = this.answers.get(t.id);
       this.answers.delete(t.id);
-      if (get && a.version === this.track.version) l.memo.set(key, get());
     }
     return l.memo.get(key);
   }
-  private busy(t: Train) {
-    const out: number[] = [];
-    for (const b of this.track.blocks.values()) if (b.holders.length && !b.holders.includes(t.id)) out.push(b.id);
-    return out;
+  /** Blocks taken or left since other threads were last told. */
+  private changed = new Set<Block>();
+  /** Tells other threads which blocks are busy now: the train that has it, 0 for nobody, or -1 for more than one. */
+  private busy() {
+    const m = new Map<number, number>();
+    for (const b of this.changed) if (this.track.blocks.get(b.id) === b) m.set(b.id, b.holders.length > 1 ? -1 : b.holders[0] ?? 0);
+    this.changed.clear();
+    this.planner.traffic(m);
   }
   /** The places a train could set off from: always ahead, because trains don't reverse. */
   private starts(t: Train, l: Live): Start[] {
@@ -878,27 +962,44 @@ export class Sim {
     return [{ node: p.n[hi], dir: p.d[hi - 1], cost: Math.max(0, p.c[hi] - s) }];
   }
   private question(t: Train, l: Live, targets: number[], path: boolean): Ask {
-    return { starts: this.starts(t, l), via: path ? l.via : [], targets, length: this.size(t), wire: ENGINES[t.engine].fuel === 'wire', path, busy: path ? this.busy(t) : [] };
+    return { starts: this.starts(t, l), via: path ? l.via : [], targets, length: this.size(t), wire: ENGINES[t.engine].fuel === 'wire', path, train: t.id };
   }
   /** How far each stop is by track. `now` skips the wait. */
   private distances(t: Train, l: Live, targets: number[], now = false): Map<number, number> {
     const key = 'd' + targets.join();
-    const q = this.question(t, l, targets, false);
-    const a = this.known(t, l, key) ?? (now ? this.track.search(q) : undefined);
-    if (!a) throw new Need(q, key);
+    let a = this.known(t, l, key, now);
+    if (!a) {
+      const q = this.question(t, l, targets, false);
+      if (!now) throw new Need(q, key);
+      a = this.track.search(q);
+    }
     const m = new Map(a.found);
     if (t.here && targets.includes(t.here)) m.set(t.here, 0);
     return m;
   }
 
-  /** Sets off for a place. True when it's there already. */
-  private depart(t: Train, l: Live, place: Value, _line: number): boolean {
-    const targets = this.stopsOf(place);
-    if (!l.via.length && t.here && targets.includes(t.here) && !(t.motion.x - this.head(t) > EPS)) return true;
+  /** Sets off for a place, or one of `only` if that's given. True when it's there already. */
+  private depart(t: Train, l: Live, place: Value, _line: number, only?: number[]): boolean {
+    let targets = only ?? this.stopsOf(place, t);
+    if (!l.via.length && t.here && targets.includes(t.here) && !(t.motion.x - this.head(t) > EPS)) { this.found(t); return true; }
+    // With more than one to choose from, it goes to the nearest that nobody else has.
+    const all = targets.length;
+    if (all > 1) {
+      const taken = this.taken(t);
+      targets = targets.filter(id => !taken.has(id));
+      if (!targets.length) throw new Full(this.nameOfPlace(place));
+    }
     const key = 'p' + targets.join() + '/' + l.via.join();
     const a = this.known(t, l, key);
     if (!a) throw new Need(this.question(t, l, targets, true), key);
+    if (l.late && this.rolling(t)) {
+      // It has rolled on while it waited for the answer, and can't turn off there any more.
+      const v = speedAt(t.motion, this.now);
+      if (l.fork < this.head(t) + (v * v) / (2 * BRAKE)) { l.memo.clear(); throw new Need(this.question(t, l, targets, true), key); }
+    }
     if (!a.way) {
+      // The ones it can get to are taken.
+      if (targets.length < all) throw new Full(this.nameOfPlace(place));
       if (this.rolling(t)) throw new Halt();
       const name = this.nameOf(place), stops = targets.map(i => this.track.stops.get(i)!);
       const most = Math.max(...stops.map(s => (isPlatform(s) ? s.length : 99)));
@@ -908,7 +1009,11 @@ export class Sim {
     }
     t.here = 0;
     t.hold = false;
+    this.found(t);
     t.goal = a.stop!;
+    l.thru = l.via;
+    l.turns = 0;
+    this.stay(l);
     const leg = a.way;
     if (t.stored) {
       t.stored = false;
@@ -937,15 +1042,45 @@ export class Sim {
 
   // ---- Readings
 
-  private placeNamed(name: string): Value | undefined {
+  /** Towns by name. Trains ask every time they set off, and towns are only ever added and keep their names. */
+  private townNames = new Map<string, number>();
+  private indexed = 0;
+  private placeNamed(name: string): { town: number } | { stop: number } | undefined {
     const n = name.trim().toLowerCase();
-    for (const t of this.towns.values()) if (t.name.toLowerCase() === n) return { town: t.id };
+    if (this.indexed !== this.towns.size) { this.townNames.clear(); for (const t of this.towns.values()) { const k = t.name.toLowerCase(); if (!this.townNames.has(k)) this.townNames.set(k, t.id); } this.indexed = this.towns.size; }
+    const town = this.townNames.get(n);
+    if (town !== undefined) return { town };
     for (const s of this.track.stops.values()) if (s.kind !== 'platform' && s.kind !== 'substation' && s.name.toLowerCase() === n) return { stop: s.id };
   }
   private names() { return [...[...this.towns.values()].map(t => t.name), ...[...this.track.stops.values()].filter(s => s.kind !== 'platform').map(s => s.name)]; }
   private nameOf(v: Value) { return typeof v === 'object' ? ('town' in v ? this.towns.get(v.town)?.name : this.track.stops.get(v.stop)?.name) ?? 'somewhere that was removed' : String(v); }
-  private stopsOf(v: Value): number[] {
-    if (typeof v === 'string') { const p = this.placeNamed(v); if (!p && / gate( \d+)?$/i.test(v)) throw new Fail(`${v} has gone, because its sheet is open. Send this train somewhere new.`); if (!p) throw new Fail(`there's no place called "${v}".${guess(v, this.names())}`); v = p; }
+  private found(t: Train) { if (t.full) { t.full = undefined; this.tell(t, NEW.state); } }
+  private nameOfPlace(v: Value) { return typeof v === 'string' ? v : this.nameOf(v); }
+  /** Places for one train at a time that another train is standing at or heading for. */
+  private taken(t: Train) {
+    const out = new Set<number>();
+    for (const o of this.trains.values()) if (o !== t && !o.stored) for (const id of [o.goal, o.here]) { const k = id && this.track.stops.get(id)?.kind; if (k === 'siding' || k === 'yard' || k === 'fuel') out.add(id); }
+    return out;
+  }
+  /** Everything players have built with a name. Their own come first, and hide anyone else's of the same name. */
+  private called(name: string, owner: number) {
+    const n = name.trim().toLowerCase(), all = [...this.track.stops.values()].filter(s => s.kind !== 'platform' && s.kind !== 'substation' && s.name.toLowerCase() === n), own = all.filter(s => s.owner === owner);
+    return (own.length ? own : all).map(s => s.id);
+  }
+  private nearest(t: Train, ids: number[]) {
+    if (ids.length < 2) return ids[0];
+    const at = t.stored ? this.track.stops.get(t.here)!.node : t.path.n[this.indexAt(t, this.head(t))];
+    const far = (id: number) => { const s = this.track.stops.get(id)!; return Math.hypot(nx(s.node) - nx(at), ny(s.node) - ny(at)); };
+    return ids.reduce((a, b) => (far(b) < far(a) ? b : a));
+  }
+  private stopsOf(v: Value, t?: Train): number[] {
+    if (typeof v === 'string') {
+      const p = this.placeNamed(v);
+      if (!p && / gate( \d+)?$/i.test(v)) throw new Fail(`${v} has gone, because its sheet is open. Send this train somewhere new.`);
+      if (!p) throw new Fail(`there's no place called "${v}".${guess(v, this.names())}`);
+      if (t && 'stop' in p) return this.called(v, t.owner);
+      v = p;
+    }
     if (typeof v !== 'object') throw new Fail('that isn\'t a place.');
     if ('town' in v) return this.towns.get(v.town)!.stops;
     if (!this.track.stops.has(v.stop)) throw new Fail('that place was removed.');
@@ -993,13 +1128,14 @@ export class Sim {
         if (e.f === 'cargo') return this.carries(t, good(0));
         if (e.f === 'waiting' || e.f === 'wanted') {
           const at = this.value(t, l, e.args[0], now), g = good(1), town = this.townOf(at);
-          if (!town) {
-            const s = this.track.stops.get(this.stopOf(at))!;
-            if (s.kind === 'yard') { const n = (s.lots ?? []).reduce((a, x) => a + x.n, 0); return e.f === 'wanted' ? YARD.holds - n : (s.lots ?? []).filter(x => x.good === g).reduce((a, x) => a + x.n, 0); }
-            if (s.kind === 'gate') return e.f === 'wanted' ? this.gateRoom(s, g) : 0;
-            if (s.kind === 'fuel') return s.fuel === g ? (e.f === 'wanted' ? FUEL_STOP.holds - (s.held ?? 0) : s.held ?? 0) : 0;
-            return 0;
-          }
+          // Places that share a name are counted together.
+          if (!town) return Math.floor(this.stopsOf(at, t).reduce((sum, id) => {
+            const s = this.track.stops.get(id)!;
+            if (s.kind === 'yard') return sum + (e.f === 'wanted' ? YARD.holds - (s.lots ?? []).reduce((a, x) => a + x.n, 0) : (s.lots ?? []).reduce((a, x) => a + (x.good === g ? x.n : 0), 0));
+            if (s.kind === 'gate') return sum + (e.f === 'wanted' ? this.gateRoom(s, g) : 0);
+            if (s.kind === 'fuel' && s.fuel === g) return sum + (e.f === 'wanted' ? FUEL_STOP.holds - (s.held ?? 0) : s.held ?? 0);
+            return sum;
+          }, 0));
           const f = (e.f === 'waiting' ? town.wait : town.shelf)[g];
           return !f ? 0 : e.f === 'waiting' ? Math.floor(flowAt(f, this.now)) : Math.max(0, Math.floor(f.cap - flowAt(f, this.now)));
         }
@@ -1035,6 +1171,10 @@ export class Sim {
         places.push({ v: { town: id }, stops: town.stops, score });
       }
       if (f === 'closest') for (const s of this.track.stops.values()) if (s.kind === 'yard' && s.owner === t.owner && s.lots?.some(x => x.good === g)) places.push({ v: { stop: s.id }, stops: [s.id], score: 0 });
+    }
+    if ((NEAR as readonly string[]).includes(what) && what !== 'depot' && places.length > 1) {
+      const taken = this.taken(t), free = places.filter(p => !taken.has(p.stops[0]));
+      if (free.length) places.splice(0, places.length, ...free);
     }
     const d = this.distances(t, l, places.flatMap(p => p.stops), now);
     let best: Value | undefined, high = -1, near = Infinity;
@@ -1280,12 +1420,15 @@ export class Sim {
         if (c.what === 'train') { const t = mine(c.id); if (!t) return 'That isn’t your train'; t.name = name; this.tell(t, NEW.info); return; }
         const s = this.track.stops.get(c.id);
         if (!s || s.owner !== who) return 'That isn’t yours';
-        if (s.name !== name && this.placeNamed(name)) return 'Something else has that name';
+        // Things players built can share a name, and "go to" it picks whichever is best. Towns and gates keep theirs to themselves.
+        const same = name.toLowerCase(), clash = [...this.towns.values()].some(x => x.name.toLowerCase() === same) || [...this.track.stops.values()].some(x => x !== s && x.name.toLowerCase() === same && (x.kind === 'gate' || x.kind === 'platform' || x.owner !== who));
+        if (clash) return 'Something else has that name';
         // Routines that mention it follow along.
         const was = s.name;
         s.name = name;
         this.news.stops.add(s.id);
-        for (const t of this.trains.values()) if (t.owner === who && (t.routine.includes(`'${was}'`) || t.routine.includes(`"${was}"`))) {
+        // Others may still go by the old name, and then routines mean them.
+        if (!this.called(was, who).some(i => this.track.stops.get(i)!.owner === who)) for (const t of this.trains.values()) if (t.owner === who && (t.routine.includes(`'${was}'`) || t.routine.includes(`"${was}"`))) {
           t.routine = t.routine.replaceAll(`'${was}'`, `'${name}'`).replaceAll(`"${was}"`, `"${name}"`);
           this.live.get(t.id)!.prog = compile(t.routine, new Set(p.has)).program;
           this.tell(t, NEW.info);
@@ -1368,7 +1511,9 @@ export class Sim {
           } else {
             t.on = false;
             t.flag = undefined;
+            t.behind = undefined;
             t.hold = true;
+            l.halt = false;
             l.vver++;
             l.ask = undefined;
             if (t.stored) this.setState(t, 'stored');
@@ -1527,7 +1672,7 @@ export class Sim {
       vm: { pc: 0, ret: -1, vars: {}, was: [], todo: [], t0: -1, wake: 0 }, since: 0,
     };
     this.trains.set(id, t);
-    const l: Live = { held: [], mver: 0, vver: 0, memo: new Map(), via: [], fork: 0 };
+    const l: Live = { held: [], mver: 0, vver: 0, memo: new Map(), via: [], thru: [], fork: 0, wver: 0, patience: PATIENCE.first, turns: 0 };
     this.live.set(id, l);
     this.tell(t, NEW.all);
     if (on) { t.on = true; this.recompile(t); if (l.prog) { this.setState(t, 'thinking'); this.rest(t, l, 0); } }
@@ -1544,6 +1689,38 @@ export class Sim {
     if (t.on && t.state !== 'flagged' && !t.stored) { this.setState(t, 'thinking'); this.rest(t, l, THINK); } else if (t.on && t.state !== 'flagged') this.rest(t, l, THINK);
   }
 
+  // ---- Watching
+
+  /** How far through its step a train is, and whether each thing its routine asks is true right now. */
+  peek(id: number): { line: number; part?: number; truths: [line: number, yes: boolean][] } | undefined {
+    const t = this.trains.get(id), l = this.live.get(id);
+    if (!t || !l?.prog) return;
+    const prog = l.prog, truths: [number, boolean][] = [];
+    const ask = (e: Expr, line: number) => {
+      // Only what can be answered without looking for a way, which would change what the train does next.
+      if (!pure(e) || (hasSeconds(e) && line !== t.line)) return;
+      try { truths.push([line, this.truth(this.value(t, l, e, true), t)]); } catch (x) { if (!(x instanceof Fail)) throw x; }
+    };
+    let step: (typeof prog.steps)[number] | undefined;
+    for (const s of prog.steps) {
+      if (s.op === 'test' || (s.op === 'wait' && s.until)) ask(s.e, s.line);
+      // (A loop's jump back shares a line with the step above it, so only the ones that take time count.)
+      if (s.line === t.line && t.on && (s.op === 'wait' || s.op === 'refuel' || s.op === 'load' || s.op === 'unload')) step = s;
+    }
+    for (const w of prog.whens) ask(w.e, w.line);
+    let part: number | undefined;
+    const since = t.vm.t0 >= 0 ? this.now - t.vm.t0 : 0;
+    const timed = (e: Expr): number => (e.t === 'num' && e.u === 's' ? since / Math.max(EPS, e.v) : e.t === 'bin' && e.op === 'or' ? Math.max(timed(e.a), timed(e.b)) : 0);
+    if (step?.op === 'wait' && t.state === 'waiting' && !step.until && step.e.t === 'num') part = since / Math.max(EPS, step.e.v);
+    else if (step?.op === 'refuel' && t.state === 'refuelling') part = 1 - (t.vm.wake - this.now) / LOAD.refuel;
+    else if (step?.op === 'load' && t.state === 'loading') {
+      const cars = t.cars.filter(c => !step.good || c.kind === GOODS[step.good].wagon), room = cars.reduce((a, c) => a + WAGONS[c.kind].holds, 0);
+      part = Math.max(room ? this.aboard(t, step.good) / room : 0, timed(step.e));
+    } else if (step?.op === 'unload' && t.state === 'unloading') part = Math.max(t.vm.from ? 1 - this.aboard(t, step.good) / t.vm.from : 0, timed(step.e));
+    return { line: t.line, ...(part === undefined ? {} : { part: Math.round(Math.max(0, Math.min(1, part)) * 100) / 100 }), truths };
+  }
+  private aboard(t: Train, good?: GoodId) { return t.cars.reduce((a, c) => a + (!good || c.good === good ? c.n : 0), 0); }
+
   // ---- Saving
 
   save() {
@@ -1553,7 +1730,7 @@ export class Sim {
       sheets: flat(this.sheets), towns: flat(this.towns), players: flat(this.players),
       edges: flat(this.track.edges).map(e => [e.a, e.d, e.dz, e.owner, Number(e.wire), e.cost]),
       signals: flat(this.track.signals), stops: flat(this.track.stops), cells: [...this.track.cells],
-      trains: flat(this.trains).map(t => ({ ...t, motion: { ...t.motion, phases: undefined }, via: this.live.get(t.id)!.via })),
+      trains: flat(this.trains).map(t => ({ ...t, motion: { ...t.motion, phases: undefined }, via: this.live.get(t.id)!.via, thru: this.live.get(t.id)!.thru })),
       undos: [...this.undos],
     };
   }
@@ -1569,6 +1746,12 @@ export class Sim {
     for (const x of d.signals) { s.track.setSignal(x); s.op(['s', x]); }
     for (const x of d.stops) { s.track.addStop(x); s.op(['p', { ...x, lots: undefined }]); }
     for (const [c, v] of d.cells) s.track.cells.set(c, v);
+    // Gates used to be called after a compass point.
+    for (const g of d.stops) if (g.kind === 'gate' && /^(North|South|East|West) gate( \d+)?$/.test(g.name)) {
+      const was = g.name;
+      g.name = gateName(s.seed + cellOf(g.node), n => !!s.placeNamed(n) || d.towns.some(t => t.name === n));
+      for (const t of d.trains) t.routine = t.routine.replace(new RegExp(`(['"])${was}\\1`, 'gi'), (_, q) => q + g.name + q);
+    }
     for (const p of d.players) { p.online = false; p.begun ??= p.done.length > 0 || d.trains.some(t => t.owner === p.id); s.players.set(p.id, p); }
     for (const [k, v] of d.undos) s.undos.set(k, v);
     s.op(['.']);
@@ -1576,12 +1759,12 @@ export class Sim {
     s.ops = [];
     s.track.settle();
     for (const t of d.towns) { s.towns.set(t.id, t); s.setFlows(t); s.index(t); }
-    for (const { via, flip, legs, ...t } of d.trains as (typeof d.trains[number] & { flip?: boolean; legs?: unknown[] })[]) {
+    for (const { via, thru, flip, legs, ...t } of d.trains as (typeof d.trains[number] & { flip?: boolean; legs?: unknown[] })[]) {
       s.trains.set(t.id, t);
       if (!t.stored && flip) s.righted(t);
       // It was going somewhere to turn round, which it can't do any more.
       else if (!t.stored && legs?.length) { t.goal = 0; t.hold = true; t.state = t.on ? 'thinking' : 'stopped'; }
-      const l: Live = { held: [], mver: 0, vver: 0, memo: new Map(), via, fork: 0 };
+      const l: Live = { held: [], mver: 0, vver: 0, memo: new Map(), via, thru: thru ?? [], fork: 0, wver: 0, patience: PATIENCE.first, turns: 0 };
       s.live.set(t.id, l);
       l.prog = compile(t.routine, new Set(s.players.get(t.owner)!.has)).program;
     }
@@ -1601,8 +1784,18 @@ export class Sim {
   /** For tools and tests: whether any two trains share a block, which should never happen. */
   clashes() { return [...this.track.blocks.values()].filter(b => b.holders.length > 1); }
 }
-class Need extends Error { q: Ask; key: string; constructor(q: Ask, key: string) { super('need'); this.q = q; this.key = key; } }
+// Not errors, only ways out of a routine, and thrown so often that it's worth not noting where from.
+/** Whether a question can be answered from what's lying about, without asking how far away anything is. */
+function pure(e: Expr): boolean {
+  if (e.t === 'not') return pure(e.a);
+  if (e.t === 'bin') return pure(e.a) && pure(e.b);
+  return e.t !== 'call' || e.f === 'cargo' || e.f === 'waiting' || e.f === 'wanted';
+}
+const hasSeconds = (e: Expr): boolean => (e.t === 'num' ? e.u === 's' : e.t === 'not' ? hasSeconds(e.a) : e.t === 'bin' ? hasSeconds(e.a) || hasSeconds(e.b) : false);
+class Need { q: Ask; key: string; constructor(q: Ask, key: string) { this.q = q; this.key = key; } }
+class Late {}
 class Fail extends Error {}
-class Halt extends Error {}
+class Halt {}
+class Full { name: string; constructor(name: string) { this.name = name; } }
 export { TRACK, platformEnd, cellOf, nz, goingNode };
 export type SaveData = ReturnType<Sim['save']>;

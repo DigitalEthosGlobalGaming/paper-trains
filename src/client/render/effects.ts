@@ -16,6 +16,8 @@ export class Effects {
   private coins = new Batch(fold(COIN), 64);
   private scraps = new Batch(fold(SCRAP, 1), 64, { shadow: false });
   private bits: Bit[] = [];
+  /** Carries the steam along. */
+  wind = { x: 0, z: 0 };
   constructor() { this.group.add(this.puffs.mesh, this.coins.mesh, this.scraps.mesh); }
   private add(b: Batch, o: Partial<Bit>) { if (this.bits.length < MOST) this.bits.push({ b, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, fall: 0, drag: 0, age: 0, life: 1, size: 1, grow: 1, spin: 0, turn: Math.random() * 6, tint: [0.6, 0.6, 0.6], land: -9, ...o }); }
 
@@ -56,6 +58,7 @@ export class Effects {
       p.vy -= p.fall * dt;
       const k = Math.exp(-p.drag * dt);
       p.vx *= k; p.vy *= p.fall ? 1 : k; p.vz *= k;
+      if (p.b === this.puffs) { const w = Math.min(1, p.age * 1.5) * dt * 1.1; p.x += this.wind.x * w; p.z += this.wind.z * w; }
       p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.turn += p.spin * dt;
       if (p.land > -9 && p.y < p.land && p.vy < 0) { p.y = p.land; p.vy *= -0.35; p.vx *= 0.6; p.vz *= 0.6; p.spin *= 0.4; }
       const t = p.age / p.life, end = Math.min(1, (1 - t) * 4), s = p.size * (1 + (p.grow - 1) * t) * end;

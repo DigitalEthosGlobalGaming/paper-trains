@@ -6,7 +6,7 @@ import type { Stop } from '../../sim/track.ts';
 import type { Game } from '../game.ts';
 import type { Seen, World } from '../state/world.ts';
 import { bar, button, div, el, fill, icon, money, pic, span } from './dom.ts';
-import { wordsFor } from './editor.ts';
+import { dress, wordsFor } from './editor.ts';
 import { picture } from './icons.ts';
 
 export interface Chosen { k: 'train' | 'stop' | 'town' | 'sheet'; id: number | string }
@@ -16,7 +16,10 @@ export function doing(w: World, t: Seen): string {
   if (t.flag) return t.flag.jam ? 'Stuck in a ring' : `Line ${t.flag.line} needs a look`;
   const at = t.here ? w.track.stops.get(t.here)?.name : '';
   if (t.stored) return t.on ? 'Leaving the depot' : at ? `In ${at}` : 'In a depot';
-  if (!t.on) return 'Stopped';
+  if (!t.on) return w.moving(t) ? 'Stopping' : 'Stopped';
+  if (t.full && t.state !== 'moving') return `Waiting for a free ${t.full}`;
+  const ahead = t.state === 'signal' && t.behind && w.trains.get(t.behind)?.name;
+  if (ahead) { const home = t.path.n.length && t.motion.x < 1 ? w.track.stopAt.get(t.path.n[0])?.find(s => s.kind === 'depot') : undefined; return `${home ? `In ${home.name}, waiting` : 'Waiting'} for ${ahead} to clear the track`; }
   return { moving: 'On its way', signal: 'Waiting at a signal', loading: `Loading at ${at || 'a stop'}`, unloading: `Unloading at ${at || 'a stop'}`, waiting: at ? `Waiting at ${at}` : 'Waiting', refuelling: 'Filling up', thinking: 'Thinking', stopped: 'Stopped', stored: 'In a depot', flagged: 'Needs a look' }[t.state];
 }
 const holds = (w: WagonId) => goodsFor(w).map(g => GOODS[g].name.toLowerCase()).join(', ');
@@ -25,7 +28,7 @@ export class Cards {
   readonly root = div('side');
   private game: Game;
   private live?: () => void;
-  private order = { engine: 'steam1' as EngineId, cars: ['coach', 'coach'] as WagonId[], count: 1, like: 0 };
+  private order = { engine: 'steam1' as EngineId, cars: ['coach', 'coach'] as WagonId[] };
   constructor(game: Game) { this.game = game; this.root.hidden = true; }
 
   show(c?: Chosen) {
@@ -72,8 +75,9 @@ export class Cards {
       plan.classList.toggle('glow', first);
       fill(plan, `${text}|${here}|${n.flag?.line}`, () => [
         div('plan-head', pic(picture('routine'), '', 'pic big'), div('words', span('title', first ? 'Give it a routine' : 'Routine'), span('note', first ? 'Click here to tell this train what to do' : draft !== undefined ? 'You have changes that aren’t in use yet' : 'Click to open and change it'))),
-        !first && div('plan-lines', ...text.split('\n').map((s, i) => { const q = wordsFor(s); if (!q) return; const e = div(`line ${q.family}${here === i + 1 ? ' here' : ''}${n.flag?.line === i + 1 ? ' wrong' : ''}`, q.text); e.style.marginLeft = `${q.indent * 3}px`; return e; }).filter(e => !!e)),
+        !first && div('plan-lines', ...text.split('\n').map((s, i) => { const q = wordsFor(s); if (!q) return; const e = div(`line ${q.family}${here === i + 1 ? ' here' : ''}${n.flag?.line === i + 1 ? ' wrong' : ''}`, q.text); e.style.marginLeft = `${q.indent * 3}px`; e.dataset.line = String(i); return e; }).filter(e => !!e)),
       ]);
+      dress(plan, draft === undefined && w.watched?.train === id ? w.watched : undefined);
       const following = !!game.scene.view.follow;
       fill(acts, `${n.on}${n.stored}${following}${!!n.flag}`, () => [
         n.on && !n.flag ? button('Stop', () => void this.do({ k: 'run', trains: [id], on: false }), `btn ${icon('pause')}`) : button('Go', () => { if (!n.routine.trim() || game.desk.draft(id) !== undefined) return game.desk.open(id); void this.do({ k: 'run', trains: [id], on: true, restart: !!n.flag }); }, `btn main ${icon('play')}`),
@@ -107,25 +111,22 @@ export class Cards {
     const { game } = this, w = game.world, mine = s.owner === w.you, o = this.order, inside = div('rows short');
     if (!mine) return this.frame(s.name, picture('depot'), div('note', `${w.players.get(s.owner)?.name ?? 'Someone'}’s depot`));
     const engines = div('shelf'), strip = div('strip edit'), shelf = div('shelf'), foot = div('row'), about = div('note');
-    const like = el('select', { 'aria-label': 'Routine to start with', onchange: () => { o.like = Number(like.value); } });
     const again = () => { this.live?.(); };
     this.live = () => {
-      const mineT = [...w.trains.values()].filter(t => w.mine(t)), e = ENGINES[o.engine], cost = (e.cost + o.cars.reduce((a, c) => a + WAGONS[c].cost, 0)) * o.count, stored = mineT.filter(t => t.stored && t.here === s.id), free = isFree({ ...w.me, money: w.money }, o.engine, o.cars.length, o.count, cost);
-      if (!mineT.some(t => t.id === o.like)) o.like = 0;
+      const mineT = [...w.trains.values()].filter(t => w.mine(t)), e = ENGINES[o.engine], cost = (e.cost + o.cars.reduce((a, c) => a + WAGONS[c].cost, 0)), stored = mineT.filter(t => t.stored && t.here === s.id), free = isFree({ ...w.me, money: w.money }, o.engine, o.cars.length, 1, cost);
       fill(engines, `${o.engine}${w.me.has.length}`, () => ENGINE_IDS.map(id => { const lock = !game.unlocked(id), b = button('', () => { if (lock) return game.no(game.lockText(id)); o.engine = id; again(); }, `slot-btn${lock ? ' locked' : ''}`, { 'aria-pressed': String(o.engine === id), title: lock ? game.lockText(id) : ENGINES[id].name }); b.append(pic(picture(id)), span('name', ENGINES[id].name), lock ? el('i', { className: `lock ${icon('lock')}` }) : span('cost', String(ENGINES[id].cost))); return b; }));
       fill(strip, `${o.engine}${o.cars}`, () => [pic(picture(o.engine), '', 'pic engine'), ...o.cars.map((k, i) => { const b = button('', () => { o.cars.splice(i, 1); again(); }, 'car', { title: `Take off the ${WAGONS[k].name.toLowerCase()}` }); b.append(pic(picture(k)), span('n', '×')); return b; }), !o.cars.length && span('empty', 'Click wagons to add them')]);
       fill(shelf, 'x', () => WAGON_IDS.map(k => { const b = button('', () => { if (o.cars.length >= MAX_WAGONS) return game.no('That’s as long as trains get'); o.cars.push(k); again(); }, 'slot-btn', { title: `${WAGONS[k].name}: ${holds(k)}` }); b.append(pic(picture(k)), span('name', WAGONS[k].name), span('cost', String(WAGONS[k].cost))); return b; }));
       fill(about, `${o.engine}${o.cars.length > e.pulls}`, () => [`Speed ${e.speed}, pulls ${e.pulls} wagons, ${e.fuel === 'wire' ? 'needs wires' : `goes ${money(e.range)} squares on a tank`}, costs ${e.upkeep} a minute.`, o.cars.length > e.pulls && span('bad', ' That’s more than it can pull, so it’ll be slow.')]);
-      fill(like, `${o.like}${mineT.map(t => t.name)}`, () => [el('option', { value: '0' }, 'No routine yet'), ...mineT.filter(t => t.routine.trim()).map(t => el('option', { value: String(t.id), selected: t.id === o.like }, `Same as ${t.name}`))]);
-      fill(foot, `${cost > w.money}${cost}${o.count}${free}`, () => [button('−', () => { o.count = Math.max(1, o.count - 1); again(); }, 'btn small light', { title: 'Fewer' }), span('n', `${o.count}`), button('+', () => { o.count = Math.min(10, o.count + 1); again(); }, 'btn small light', { title: 'More' }), button(free ? 'Take it, it’s free' : `Buy for ${money(cost)}`, async () => {
-        const from = w.trains.get(o.like), r = await this.do({ k: 'buy', depot: s.id, engine: o.engine, cars: [...o.cars], count: o.count, routine: from?.routine, on: !!from });
+      fill(foot, `${cost > w.money}${cost}${free}`, () => [button(free ? 'Take it, it’s free' : `Buy for ${money(cost)}`, async () => {
+        const r = await this.do({ k: 'buy', depot: s.id, engine: o.engine, cars: [...o.cars] });
         if (r.why) return;
         game.feel.play('buy', 'medium', game.scene.trains.middle(r.id!) ?? undefined, { sound: 'build', mine: true, colours: [LIVERIES[w.livery(w.you)] as `#${string}`, 'navy', 'liner'] });
-        setTimeout(() => { if (o.count === 1 && !from && w.trains.has(r.id!)) game.choose({ k: 'train', id: r.id! }); }, 120);
+        setTimeout(() => { if (w.trains.has(r.id!)) game.choose({ k: 'train', id: r.id! }); }, 120);
       }, 'btn main', { disabled: cost > w.money && !free, title: cost > w.money && !free ? 'Not enough money' : '' }), free && div('note', 'You’ve spent your money on everything else, so your first train is on us.')]);
-      fill(inside, stored.map(t => t.id + t.name + t.on).join(), () => stored.map(t => { const b = button('', () => game.choose({ k: 'train', id: t.id }), 'row'); b.append(pic(picture(t.engine)), span('name', t.name), span('state', t.on ? 'Leaving' : 'Parked')); return b; }));
+      fill(inside, stored.map(t => t.id + t.name + t.on + !!t.flag).join(), () => stored.map(t => { const b = button('', () => game.choose({ k: 'train', id: t.id }), 'row'); b.append(pic(picture(t.engine)), span('name', t.name), span('state', t.flag ? 'Needs a look' : t.on ? 'Leaving' : 'Parked')); return b; }));
     };
-    return this.frame(this.title(s.name, name => w.order({ k: 'rename', what: 'stop', id: s.id, name })), picture('depot'), el('h3', {}, 'Engine'), engines, el('h3', {}, 'Wagons'), strip, shelf, about, div('row', like), foot, inside);
+    return this.frame(this.title(s.name, name => w.order({ k: 'rename', what: 'stop', id: s.id, name })), picture('depot'), el('h3', {}, 'Engine'), engines, el('h3', {}, 'Wagons'), strip, shelf, about, foot, inside);
   }
 
   // ---- Everything else

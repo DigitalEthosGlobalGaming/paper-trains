@@ -2,7 +2,7 @@
 import { LIVERIES, LIVERY_NAMES } from '../../sim/data.ts';
 import { forget, keep, newId, pickFile, remember, worlds, type Kept } from '../saves.ts';
 import { button, div, el, icon, money, pic, span } from './dom.ts';
-import { settingsPage } from './hud.ts';
+import { newsPage, settingsPage, versionTag } from './hud.ts';
 import { picture } from './icons.ts';
 
 interface Ways { alone(k: Partial<Kept> & { name: string; seed?: number; cheats?: boolean }): Promise<void>; away(address: string, password?: string): Promise<void> }
@@ -16,7 +16,7 @@ export class Menu {
   private note = div('menu-note');
   private ways: Ways;
   private server?: { world: string; host: string };
-  constructor(ways: Ways) { this.ways = ways; this.root.append(div('title-side', el('h1', {}, span('one', 'Paper'), span('two', 'Trains')), div('tagline', 'A railway on the kitchen table')), this.card, this.note); }
+  constructor(ways: Ways) { this.ways = ways; this.root.append(div('title-side', el('h1', {}, span('one', 'Paper'), span('two', 'Trains')), div('tagline', 'A railway on the kitchen table')), this.card, this.note, versionTag(() => this.put(el('h2', {}, 'What’s new'), newsPage(), this.back()))); }
   hide() { this.root.hidden = true; }
   async show() { this.root.hidden = false; this.say(); await this.home(); }
   /** The pictures on the buttons are ready. */

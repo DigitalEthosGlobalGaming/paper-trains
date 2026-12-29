@@ -41,3 +41,24 @@ export function nodeOnLine(s: Sim, p: Player, from: number, roomy = false) {
   }
   throw new Error('no place');
 }
+/** Adds a second way round part of a line, with signals so that trains can be on both, and a chain signal before it splits. */
+export function passing(s: Sim, p: Player, from: number, to: number, long = 9) {
+  const way = s.track.search({ starts: [{ node: from, dir: 0, cost: 0 }], via: [], targets: [to], length: 1, wire: false, path: true, train: 0 }).way!;
+  const at = [way.from];
+  for (const d of way.dirs) at.push(step(at.at(-1)!, d));
+  for (let i = 8; i + long + 3 < at.length; i++) {
+    const d = way.dirs[i];
+    if (d & 1 || way.dirs.slice(i - 3, i + long + 3).some(x => x !== d)) continue;
+    for (const side of [1, 7]) {
+      const edges: number[] = [];
+      let n = at[i];
+      for (const x of [(d + side) & 7, (d + side) & 7, ...Array(long - 4).fill(d), (d - side) & 7, (d - side) & 7]) { edges.push(n, x, 0, 0); n = step(n, x); }
+      if (n !== at[i + long]) throw new Error('missed');
+      if (typeof s.command(p.id, { k: 'build', edges }) === 'string') continue;
+      const signals = ([[at[i - 1], d], [at[i + 1], d], [step(at[i], (d + side) & 7), (d + side) & 7], [at[i + long - 1], d], [step(at[i + long], (d + 4 - side) & 7), (d - side) & 7], [at[i + long + 1], d], [at[2], way.dirs[2]]] as const).map(([m, x], k) => [going(m, x), k ? 'block' : 'chain'] as [number, 'block' | 'chain']);
+      must(s, p, { k: 'build', edges: [], signals });
+      return { straight: at.slice(i + 1, i + long), other: edges.filter((_, k) => k % 4 === 0).slice(1) };
+    }
+  }
+  throw new Error('no room');
+}

@@ -17,7 +17,7 @@ export interface WireTrain {
   p?: WirePath;
   m?: [t: number, s: number, v: number, a: number, b: number, m: number, x: number, fuel: number, fs: number, stored: number];
   g?: [GoodId | '', number][];
-  s?: { on: boolean; state: Train['state']; here: number; line: number; flag?: Train['flag']; made: number; spent: number; recent: number };
+  s?: { on: boolean; state: Train['state']; here: number; line: number; flag?: Train['flag']; /** The train it's waiting for. */ behind?: number; full?: string; made: number; spent: number; recent: number };
 }
 export type WireSheet = Pick<Sheet, 'sx' | 'sy' | 'open' | 'biome' | 'paid' | 'got' | 'clear' | 'hint'> & { price: number; order: [GoodId, number][] };
 export interface Delta {
@@ -46,7 +46,9 @@ export type ToServer =
   /** Only a player on the same machine may change these. */
   | { k: 'rate'; hz: number }
   | { k: 'save' }
-  | { k: 'pause'; on: boolean };
+  | { k: 'pause'; on: boolean }
+  /** Which train's routine is being looked at, or 0 for none. */
+  | { k: 'watch'; train: number };
 export type ToClient =
   | { k: 'welcome'; you: number; hz: number; seed: number; opened: number; cheats: boolean; world: string; state: Delta }
   | { k: 'refused'; why: string }
@@ -55,7 +57,9 @@ export type ToClient =
   | { k: 'ping'; who: number; x: number; y: number }
   | { k: 'chat'; who: number; text: string }
   | { k: 'rate'; hz: number }
-  | { k: 'saved'; data: unknown };
+  | { k: 'saved'; data: unknown }
+  /** How far through its step the watched train is, and which of its questions are true. */
+  | { k: 'watched'; train: number; line: number; part?: number; truths: [line: number, yes: boolean][] };
 
 export function packPath(p: Path): WirePath {
   let d = '';
@@ -106,6 +110,7 @@ export function goodCommand(c: any): c is Command {
     case 'run': return ints(c.trains, 3000) && typeof c.on === 'boolean';
     case 'give': return int(c.sx, -200, 200) && int(c.sy, -200, 200) && num(c.money, 0, 1e12);
     case 'guide': return int(c.step, 0, 100);
+    case 'research': return str(c.what, 20);
     case 'cheat': return c.money === undefined || num(c.money, 0, 1e9);
   }
   return false;

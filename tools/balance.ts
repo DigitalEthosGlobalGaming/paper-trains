@@ -41,7 +41,7 @@ go({ k: 'routine', trains: [t1], text: pass + `\n    refuel('${stop.name}')` });
 until('money for a second line', () => me.money >= 300 + price('steam1', ['hopper', 'hopper', 'hopper']) + 440);
 lay([50, 39], [36, 60], -1, true); lay([28, 60], [44, 39], -1, true);
 const d2 = depot(58, 48, 2); lay([58, 49], [36, 60], 2);
-buy(d2, 'steam1', ['hopper', 'hopper', 'hopper'], 'Coal', `loop:\n    go('Cindermoor')\n    load 'coal' until full\n    go('South gate')\n    unload until empty`);
+buy(d2, 'steam1', ['hopper', 'hopper', 'hopper'], 'Coal', `loop:\n    go('Cindermoor')\n    load 'coal' until full\n    go('${[...sim.track.stops.values()].find(q => q.kind === 'gate' && q.dir === 0 && ny(q.node) > 40)!.name}')\n    unload until empty`);
 flags();
 log('coal train running');
 const s = sim.sheet(0, 1)!;

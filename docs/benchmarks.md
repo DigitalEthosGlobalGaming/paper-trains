@@ -1,8 +1,54 @@
 # Server benchmarks
 
-Measured on 29 December 2026 on an i5-12600K with 64 GB, Node 24.16, using the game as it was at 11:05 that day. The server only, with 4 simulated players and no real network.
+Measured on 29 December 2026 on an i5-12600K with 64 GB, Node 24.16, on fast cores. The server only, with 4 simulated players and no real network.
 
-Run them again with `npm run bench` (about 8 minutes), or `npm run bench -- --only 200x1000` for one world.
+Run them again with `npm run bench` (about 11 minutes), or `npm run bench -- --only 200x1000` for one world.
+
+## Version 0.3 against the version before it
+
+Both versions were run again, one after the other, with the same benchmark.
+
+| Towns and trains | Flat-out speed | Slowest 1% of steps | Main thread used at normal speed |
+| --- | --- | --- | --- |
+| 24 and 120 | 1,260x → 1,202x | 0.17 → 0.16 ms | 0.4% → 0.4% |
+| 100 and 500 | 324x → 392x | 0.39 → 0.29 ms | 0.9% → 0.9% |
+| 200 and 1,000 | 143x → 184x | 0.74 → 0.51 ms | 1.5% → 1.5% |
+| 200 and 1,000, choosing routes | 104x → 117x | 1.04 → 0.92 ms | 2.5% → 2.5% |
+| 200 and 2,500 (jammed) | 620x → 472x | 0.33 → 0.24 ms | 0.7% → 0.8% |
+| 400 and 2,000 | 60x → 91x | 1.8 → 0.9 ms | 3% → 2.5% |
+| 800 and 4,000 | 20x → 40x | 5.3 → 2.1 ms | 8% → 4% |
+| 1,600 and 8,000 | 5.9x → 17x | 12.4 → 5.6 ms | 21% → 8% |
+
+- **Listing busy blocks is gone.** It was 59% of the time at 1,600 towns.
+- **Trains fare the same in these worlds.** Over 5 minutes of game, money earned was within 4% and the share of trains moving within 1 point. They have no second way round.
+- **Routes arrive in the usual 0.2 seconds.** No search took longer, so the new waiting for a slow one was never used.
+- **The jammed world got slower.** Waiting trains now look for another way (18,000 looks in 5 minutes, none taken). It is still far faster than needed.
+- **Route threads didn't help here.** The main thread was as busy with 3 as with none, and they used more processor in total, about double on the two largest worlds.
+- **Unchanged:** memory, autosave, joining and track edits.
+
+### Rerouting
+
+Four trains on a line with a second way round one part of it. The main way is blocked, then clear for 60 seconds, for an hour of game.
+
+| Blocked for | Trains moving | Money earned | Longest wait at a signal |
+| --- | --- | --- | --- |
+| 60 seconds | 42% → 43% | 11,508 → 11,470 | 38 → 34 s |
+| 300 seconds | 18% → 43% | 6,898 → 11,469 | 294 → 34 s |
+
+### Where the time goes now, at 1,600 towns
+
+Routines 19%, signals and blocks 16%, planning motion 14%, updates for players 19% (with JSON), finding routes 11%, event queue 11%, the rest 11%.
+
+### Worth fixing next
+
+1. **Finding a town by name.** `placeNamed` looks through every town each time a train sets off. It is the dearest single line at 1,600 towns, about 10%.
+2. **Autosave.** Still 250 ms at 1,600 towns.
+3. **Route threads.** Try without them by default.
+4. **Jammed trains.** They could look for another way less often.
+
+---
+
+# Earlier results, before version 0.3
 
 ## Results
 

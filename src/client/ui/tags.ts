@@ -1,5 +1,6 @@
 /** Small paper tags standing over the table: town names and what they want, prices, flags, pay, and other players. */
 import { GOODS, LIVERIES, SHEET, type GoodId } from '../../sim/data.ts';
+import { nx, ny, nz } from '../../sim/grid.ts';
 import type { Game } from '../game.ts';
 import { setting } from '../settings.ts';
 import { div, el, fill, money, pic, span } from './dom.ts';
@@ -63,8 +64,10 @@ export class Tags {
       if (Math.abs(t.x - v.cx) > reach || Math.abs(t.y - v.cz) > reach || s.flipping(t.sx, t.sy)) continue;
       const k = `t${t.id}`, fresh = !this.tags.has(k), tag = this.tag(k, 'town', t.x, 3.1, t.y - (t.along ? 0 : 0.5));
       const at = this.put(tag.e, tag.x, tag.y, tag.z);
+      const aim = this.game.picking ? tools.over.place === t.name : tools.over.town === t.id;
+      tag.e.classList.toggle('aim', aim);
       if (!at) continue;
-      if (v.cfar > 210) { const c = `${Math.round(at[0] / 90)},${Math.round(at[1] / 34)}`; if (taken.has(c)) { tag.e.style.visibility = 'hidden'; continue; } taken.add(c); }
+      if (v.cfar > 210 && !aim) { const c = `${Math.round(at[0] / 90)},${Math.round(at[1] / 34)}`; if (taken.has(c)) { tag.e.style.visibility = 'hidden'; continue; } taken.add(c); }
       if (slow || fresh) {
         const wants = (Object.keys(t.shelf) as GoodId[]).map(g => { const f = w.flow(t, 'shelf', g); return { g, part: f.cap ? f.n / f.cap : 1 }; }), has = (Object.keys(t.wait) as GoodId[]).map(g => ({ g, n: Math.floor(w.flow(t, 'wait', g).n) }));
         const all = show === 'always' || (show === 'near' && v.cfar < 95), few = show !== 'never' && v.cfar < 330;
@@ -75,6 +78,21 @@ export class Tags {
           all && has.length > 0 && div('has', ...has.map(x => span('n', pic(picture(x.g), GOODS[x.g].name), String(x.n)))),
         ]);
       }
+    }
+    // Gates always wear their names. Everything else does while a place is being chosen, or under the pointer.
+    // A fuel stop of yours also shows what it has left, when you're close enough to care.
+    const picking = this.game.picking;
+    for (const q of w.track.stops.values()) {
+      if (q.kind === 'platform') continue;
+      const hover = !picking && (tools.over.stop === q.id || (q.kind === 'gate' && tools.over.place === q.name)), named = q.kind === 'gate' || hover || (picking && q.owner === w.you && !!q.name), stock = q.kind === 'fuel' && q.owner === w.you && v.cfar < 95;
+      if (!named && !stock) continue;
+      const half = q.kind === 'gate' ? q.length / 2 : 0, x = nx(q.node) + (q.dir ? 0 : half), z = ny(q.node) + (q.dir ? half : 0);
+      if ((v.cfar > 210 && !picking && !hover) || Math.abs(x - v.cx) > reach || Math.abs(z - v.cz) > reach || s.flipping(Math.floor(x / SHEET.size), Math.floor(z / SHEET.size))) continue;
+      const t = this.tag(`n${q.id}`, 'town spot', x, nz(q.node) * 0.5 + 2, z);
+      this.put(t.e, t.x, t.y, t.z);
+      const left = stock ? Math.floor(q.held ?? 0) : -1;
+      fill(t.e, `${named}${q.name}${left}`, () => [named && span('name', q.name || 'Substation'), stock && div('has', span(`n${left < 12 ? ' low' : ''}`, pic(picture(q.fuel ?? 'coal'), GOODS[q.fuel ?? 'coal'].name), String(left)))]);
+      t.e.classList.toggle('aim', hover || (picking && tools.over.place === q.name));
     }
     for (const q of w.sheets.values()) {
       if (q.open || s.flipping(q.sx, q.sy)) continue;

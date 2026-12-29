@@ -62,9 +62,15 @@ export interface Ask {
   wire: boolean;
   /** Give the way to the nearest, as well as how far they all are. */
   path: boolean;
-  busy: number[];
+  /** Who's asking. Its own blocks aren't in its way. */
+  train: number;
+  /** The way it's on, if it's waiting on it and would only leave it for one that's better by `by`. */
+  now?: { dirs: number[]; by: number; /** The block that's holding it up, and how much that should count for. */ block: number; more: number };
 }
+/** No way at all, when a train asked for a better one, means that it should stay on the one it has. */
 export interface Answer { found: [stop: number, distance: number][]; start: number; way?: Way; stop?: number }
+/** A train in the way this far off counts for half as much as one close by, because it'll probably have gone. */
+const FADE = 60;
 
 export const platformEnd = (s: Stop) => node(nx(s.node) + s.length * [1, 0, 0, 0, -1][s.dir], ny(s.node) + (s.dir === 2 ? s.length : 0), nz(s.node));
 export const isPlatform = (s: Stop) => s.kind === 'platform' || s.kind === 'gate';
@@ -272,14 +278,15 @@ export class Track {
 
   /** Finds the nearest of some stops, or how far away they all are. */
   search(q: Ask): Answer {
-    if (!q.via.length) return this.run(q);
+    const most = q.now ? this.along(q) - q.now.by : Infinity;
+    if (!q.via.length) return this.run(q, 0, most);
     let ask: Ask = q;
     const way: Way = { from: 0, dirs: [] };
     let start = 0, far = 0;
     const hops = [...q.via.map(v => [v]), q.targets];
     for (let i = 0; i < hops.length; i++) {
       const last = i === hops.length - 1;
-      const a = this.run({ ...ask, via: [], targets: hops[i], path: true });
+      const a = this.run({ ...ask, via: [], targets: hops[i], path: true }, far, most);
       if (!a.way) return { found: [], start: 0 };
       if (i === 0) { start = a.start; way.from = a.way.from; }
       way.dirs.push(...a.way.dirs);
@@ -302,13 +309,36 @@ export class Track {
     return false;
   }
 
-  private run(q: Ask): Answer {
+  /** What trains in the way add to a stretch that starts this far off. */
+  private traffic(q: Ask, seg: Seg, far: number) {
+    let more = 0;
+    for (const b of seg.blocks) {
+      if (b.holders.length && b.holders.some(h => h !== q.train)) more += ((14 + seg.len * 0.4) * FADE) / (FADE + far);
+      if (b.id === q.now?.block) more += q.now.more;
+    }
+    return more;
+  }
+  /** What the way a train is already on would cost now, counted just as a new one is. */
+  private along(q: Ask) {
+    const { dirs } = q.now!;
+    let n = q.starts[0].node, c = q.starts[0].cost;
+    for (let i = 0; i < dirs.length; ) {
+      const g = going(n, dirs[i]), seg = this.seg(g);
+      if (!seg) return Infinity;
+      i += seg.dirs.length;
+      c += seg.len + (seg.platform && i < dirs.length ? 15 : 0) + this.traffic(q, seg, c);
+      n = seg.to;
+    }
+    return c;
+  }
+
+  /** `before` is how far it'll have come already, and nothing that costs more than `most` altogether is any use. */
+  private run(q: Ask, before = 0, most = Infinity): Answer {
     const heap = new Heap<number>();
     const cost = new Map<number, number>();
     const from = new Map<number, number>();
     const startOf = new Map<number, number>();
     const done = new Set<number>();
-    const busy = new Set(q.busy);
     // Where each target counts as reached: running the length of a platform, or arriving anywhere else.
     const ends = new Map<number, number>(), spots = new Map<number, number>();
     for (const id of q.targets) {
@@ -328,8 +358,9 @@ export class Track {
       if (!seg || done.has(g) || (q.wire && !seg.wired)) return;
       let total = c + seg.len;
       if (seg.platform && !ends.has(g)) total += 15;
-      if (busy.size) for (const b of seg.blocks) if (busy.has(b.id)) total += 14 + seg.len * 0.4;
-      if (total >= (cost.get(g) ?? Infinity)) return;
+      // Only asked of track the search has reached. Listing every busy block in the world first used to cost more than searching.
+      if (q.path) total += this.traffic(q, seg, before + c);
+      if (before + total > most || total >= (cost.get(g) ?? Infinity)) return;
       cost.set(g, total);
       if (prev >= 0) from.set(g, prev); else from.delete(g);
       startOf.set(g, start);

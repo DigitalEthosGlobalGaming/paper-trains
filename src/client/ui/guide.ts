@@ -34,7 +34,7 @@ export class Guide {
     };
     /** The other ends of the same two platforms. */
     const far = () => { const e = ends(); return e && (e.map(n => { const s = w.track.stopAt.get(n)!.find(isPlatform)!; return n === s.node ? platformEnd(s) : s.node; }) as [number, number]); };
-    const find = (node: number, dir: number, targets: number[], fixed = false) => w.track.search({ starts: [{ node, dir, cost: 0, fixed }], via: [], targets, length: 3, wire: false, path: true, busy: [] });
+    const find = (node: number, dir: number, targets: number[], fixed = false) => w.track.search({ starts: [{ node, dir, cost: 0, fixed }], via: [], targets, length: 3, wire: false, path: true, train: 0 });
     /** Whether a train leaving one town forwards gets to the other, and then back again, still going forwards. */
     const circles = () => {
       const [x, y] = [a()?.stops ?? [], b()?.stops ?? []];

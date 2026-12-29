@@ -1,3 +1,14 @@
+/** Shows on a routine's cards or lines how far through one of them a train is, and which questions are true just now. */
+export function dress(root: Element, seen?: { line: number; part?: number; truths: [number, boolean][] }) {
+  const truths = new Map(seen?.truths);
+  for (const e of root.querySelectorAll<HTMLElement>('.card[data-line], .line[data-line]')) {
+    const line = Number(e.dataset.line) + 1, yes = truths.get(line), doing = seen?.line === line && seen.part !== undefined;
+    e.classList.toggle('doing', doing);
+    e.classList.toggle('yes', yes === true);
+    e.classList.toggle('no', yes === false);
+    if (doing) e.style.setProperty('--part', `${seen!.part! * 100}%`);
+  }
+}
 /** The routine editor: one routine seen as cards or as text. The text is the truth, and cards are a way of writing it. */
 import { GOOD_IDS, GOODS, type GoodId } from '../../sim/data.ts';
 import { compile, FUNCTIONS, goodNamed, hasBody, LOCKED_WORDS, readLine, show, writeLine, type Expr, type Line, type LineKind } from '../../sim/routine.ts';
@@ -30,7 +41,7 @@ export function wordsFor(s: string): { text: string; family: string; indent: num
   const l = readLine(s);
   if (typeof l === 'string') return { text: s.trim(), family: 'torn', indent: 0 };
   if (l.kind === 'blank') return;
-  const e = l.e ? show(l.e).replace(/closest\('(\w+)'\)/g, 'the closest $1').replace(/most_(waiting|wanted)\('(\w+)'\)/g, 'most $1 $2').replace(/'/g, '') : '';
+  const e = l.e ? show(l.e).replace(/waiting\('([^']*)', '(\w+)'\)/g, '$2 at $1').replace(/wanted\('([^']*)', '(\w+)'\)/g, 'room for $2 at $1').replace(/closest\('(\w+)'\)/g, 'the closest $1').replace(/most_(waiting|wanted)\('(\w+)'\)/g, 'most $1 $2').replace(/'/g, '') : '';
   return { text: l.kind === 'comment' ? l.note : [WORDS[l.kind], l.what && l.kind !== 'let' ? GOODS[l.what as GoodId]?.name.toLowerCase() : l.what, l.kind === 'load' || l.kind === 'unload' || l.until ? 'until' : l.kind === 'let' ? 'as' : '', e].filter(Boolean).join(' '), family: FAMILY[l.kind], indent: l.indent };
 }
 const parse = (s: string): Expr | undefined => { const l = readLine(`wait until ${s}`); return typeof l === 'string' ? undefined : l.e; };
@@ -66,11 +77,20 @@ export class Editor {
     this.area.oninput = typed;
     this.area.onkeydown = e => {
       e.stopPropagation();
-      if (e.key === 'Tab') { e.preventDefault(); this.area.setRangeText('    ', this.area.selectionStart, this.area.selectionEnd, 'end'); typed(); }
+      if (e.key === 'Tab') { e.preventDefault(); this.shift(e.shiftKey); typed(); }
       if (e.key === 'Enter') { const at = this.area.selectionStart, line = this.area.value.slice(0, at).split('\n').at(-1)!, pad = line.match(/^ */)![0] + (/:\s*(#.*)?$/.test(line) ? '    ' : ''); if (pad) { e.preventDefault(); this.area.setRangeText('\n' + pad, at, this.area.selectionEnd, 'end'); typed(); } }
     };
     this.area.onscroll = () => { this.gutter.style.transform = `translateY(${-this.area.scrollTop}px)`; };
     this.show('cards');
+  }
+  /** Moves the chosen lines in or out by a step. With nothing chosen, Tab puts the space in where the cursor is. */
+  private shift(out: boolean) {
+    const a = this.area, v = a.value, { selectionStart: s, selectionEnd: e } = a;
+    if (!out && s === e) return a.setRangeText('    ', s, e, 'end');
+    const from = v.lastIndexOf('\n', s - 1) + 1, last = v.indexOf('\n', e > s && v[e - 1] === '\n' ? e - 1 : e), to = last < 0 ? v.length : last;
+    const was = v.slice(from, to).split('\n'), now = was.map(l => (out ? l.replace(/^( {1,4}|\t)/, '') : l && `    ${l}`)), text = now.join('\n');
+    a.setRangeText(text, from, to, 'end');
+    a.setSelectionRange(Math.max(from, s + now[0].length - was[0].length), Math.max(from, e + text.length - (to - from)));
   }
   show(v: 'cards' | 'text') { this.view = v; this.root.dataset.view = v; for (const b of this.tabs.querySelectorAll<HTMLElement>('[data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === v)); this.draw(); }
   /** Shows a routine from outside, such as when another train is chosen. */
@@ -103,6 +123,9 @@ export class Editor {
   private lockOf(text: string) { const w = text.match(/\w+/)?.[0] ?? '', k = LOCKED_WORDS[w]; return !!k && !this.host.has(k); }
 
   // ---- Cards
+  private seen?: Parameters<typeof dress>[1];
+  /** How the train is getting on with the routine shown, if it's the one it's running. */
+  watch(seen?: Parameters<typeof dress>[1]) { this.seen = seen; dress(this.cards, seen); }
   private stack(faults: { line: number; msg: string }[]) {
     const raw = this.lines, top = this.cards.scrollTop, root = div('stack');
     const nest: { indent: number; into: HTMLElement }[] = [{ indent: -1, into: root }];
@@ -124,6 +147,7 @@ export class Editor {
     if (!root.querySelector('.card')) root.append(div('empty', 'Click a card on the left, or drag it here.'));
     this.cards.replaceChildren(root);
     this.cards.scrollTop = top;
+    dress(this.cards, this.seen);
   }
   /** Where the lines under a line stop. */
   private endOf(i: number) {
@@ -225,7 +249,7 @@ export class Editor {
     return p;
   }
   close() { const was = !!this.popup; this.popup?.remove(); this.popup = undefined; return was; }
-  private pick(at: HTMLElement, l: { label: string; pic?: string; head?: boolean; do?: () => void }[]) {
+  pick(at: HTMLElement, l: { label: string; pic?: string; head?: boolean; do?: () => void }[]) {
     this.menu(at, ...l.map(o => { if (o.head) return div('head', o.label); const b = button('', () => { this.close(); o.do?.(); }, 'option'); if (o.pic) b.append(pic(o.pic)); b.append(o.label); return b; }));
   }
   private good(g: GoodId | undefined, none: string, set: (g?: GoodId) => void) {
@@ -262,13 +286,13 @@ export class Editor {
       return out;
     }
     const not = e.t === 'not' ? e : undefined, x = not ? not.a : e, wrap = (y: Expr) => set(not ? { ...not, a: y } : y);
-    const names: [string, string][] = [['full', 'full'], ['empty', 'empty'], ['30s', 'some time has passed'], ['cargo > 50%', 'how full it is'], ["cargo('coal') > 10", 'how much of a good it has'], ['fuel < 20%', 'fuel'], ["waiting('', 'coal') > 20", 'goods waiting somewhere'], ["wanted('', 'coal') > 20", 'room on a town’s shelf']];
+    const names: [string, string][] = [['full', 'full'], ['empty', 'empty'], ['30s', 'some time has passed'], ['cargo > 50%', 'how full it is'], ["cargo('coal') > 10", 'how much of a good it has'], ['fuel < 20%', 'fuel'], ["waiting('', 'coal') > 20", 'how much a place has'], ["wanted('', 'coal') > 20", 'how much room a place has']];
     const menu = (at: HTMLElement) => this.pick(at, [...names.map(([s, n]) => ({ label: n, do: () => { const y = parse(s); if (y) wrap(y); } })), { label: 'More', head: true }, { label: not ? 'take away “not”' : 'not…', do: () => set(not ? x : { t: 'not', a: x }) }, { label: 'or…', do: () => set({ t: 'bin', op: 'or', a: e, b: { t: 'num', v: 30, u: 's' } }) }, { label: 'and…', do: () => set({ t: 'bin', op: 'and', a: e, b: { t: 'name', v: 'full' } }) }]);
     if (not) out.append(span('word', 'not'));
     if (x.t === 'num' && x.u === 's') out.append(this.number(x, 's', wrap), this.slot('…', menu));
     else if (x.t === 'name' && (x.v === 'full' || x.v === 'empty')) out.append(this.slot(x.v, menu));
     else if (x.t === 'bin' && ['<', '>', '<=', '>=', '==', '!='].includes(x.op) && x.b.t === 'num' && (x.a.t === 'name' || x.a.t === 'call')) {
-      const a = x.a, words: Record<string, string> = { fuel: 'fuel', cargo: a.t === 'call' ? 'its' : 'how full', waiting: 'waiting at', wanted: 'wanted at' }, k = a.t === 'call' ? a.f : a.v;
+      const a = x.a, words: Record<string, string> = { fuel: 'fuel', cargo: a.t === 'call' ? 'its' : 'how full', waiting: 'stock at', wanted: 'room at' }, k = a.t === 'call' ? a.f : a.v;
       out.append(this.slot(words[k] ?? k, menu));
       if (a.t === 'call') a.args.forEach((arg, i) => { const swap = (y: Expr) => wrap({ ...x, a: { ...a, args: a.args.map((z, j) => (j === i ? y : z)) } }); if (FUNCTIONS[a.f].args[i] === 'place') out.append(this.place(arg, swap)); else out.append(this.good(arg.t === 'str' ? goodNamed(arg.v) : undefined, '', g => swap({ t: 'str', v: g ?? 'coal' }))); });
       const signs: Record<string, string> = { '<': 'below', '>': 'above', '<=': 'at most', '>=': 'at least', '==': 'exactly', '!=': 'not' }, order = ['<', '>', '==', '<=', '>='];

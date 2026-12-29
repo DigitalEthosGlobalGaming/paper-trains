@@ -47,6 +47,8 @@ export class Game {
   private pointing?: (name: string) => void;
   private pointedOver?: () => void;
   busyView = false;
+  /** Whether the next click names a place for a routine. */
+  get picking() { return !!this.pointing; }
   private overlaid = 0;
   private stale = false;
   private held = new Set<string>();
@@ -123,10 +125,10 @@ export class Game {
   /** Everywhere a train could be sent by name. */
   places() {
     const w = this.world, out: { name: string; kind: string }[] = [...w.towns.values()].map(t => ({ name: t.name, kind: t.buildings.find(b => b.id !== 'houses' && b.id !== 'post')?.id ?? t.buildings[0]?.id ?? 'houses' }));
-    for (const s of w.track.stops.values()) if (s.name && !['platform', 'substation'].includes(s.kind) && (s.owner === w.you || s.kind === 'gate')) out.push({ name: s.name, kind: s.kind === 'gate' ? 'arrow' : s.kind === 'fuel' ? `${s.fuel}stop` : s.kind });
+    for (const s of w.track.stops.values()) if (s.name && !['platform', 'substation'].includes(s.kind) && (s.owner === w.you || s.kind === 'gate') && !out.some(o => o.name === s.name)) out.push({ name: s.name, kind: s.kind === 'gate' ? 'arrow' : s.kind === 'fuel' ? `${s.fuel}stop` : s.kind });
     return out;
   }
-  point(done: (name: string) => void, over?: () => void) { this.tools.pick('look'); this.pointing = done; this.pointedOver = over; this.hud.say('Click a station, or anything of yours with a name'); this.root.classList.add('pointing'); }
+  point(done: (name: string) => void, over?: () => void) { this.tools.pick('look'); this.pointing = done; this.pointedOver = over; this.hud.say('Click a place'); this.root.classList.add('pointing'); }
   private pointed(name?: string) { const f = this.pointing; this.pointing = undefined; this.hud.say(); this.root.classList.remove('pointing'); const over = this.pointedOver; this.pointedOver = undefined; if (name) f?.(name); if (!this.pointing) over?.(); }
   flyTo(c: Chosen) {
     const { view: v } = this.scene, w = this.world, near = Math.min(v.far, 30);
@@ -322,6 +324,8 @@ export class Game {
     for (const [x, z] of s.places.flicked) if (Math.hypot(x - s.view.cx, z - s.view.cz) < s.view.cfar) { this.feel.play('arm', 'tiny', { x, z }, { sound: 'flick', gap: 90 }); }
     this.host.sound.trains();
     this.tags.update(dt);
+    // Only the train whose routine is in front of the player is worth hearing about.
+    this.world.watch(this.desk.watching || (this.chosen?.k === 'train' ? this.chosen.id as number : 0));
     this.guide.frame();
     if (this.frame++ % 12 === 0) { this.hud.refresh(); this.cards.refresh(); this.desk.refresh(); this.guide.refresh(); }
     this.hud.roll(dt);

@@ -1,13 +1,16 @@
 /** Everything on the table, drawn. */
 import * as T from 'three';
 import { SHEET } from '../../sim/data.ts';
-import { cell, nx, ny } from '../../sim/grid.ts';
+import { cell, nx, ny, nz } from '../../sim/grid.ts';
 import { setting, onSetting } from '../settings.ts';
 import type { World } from '../state/world.ts';
 import { Effects } from './effects.ts';
-import { makeBack, makeSheet } from './ground.ts';
+import { Fall } from './fall.ts';
+import { Glows } from './glows.ts';
+import { makeBack, makeSheet, STEP } from './ground.ts';
 import { Lens } from './lens.ts';
-import { paperMaterial, rgb } from './paper.ts';
+import { breeze, night, paperMaterial, rgb } from './paper.ts';
+import { skyAt, type Sky } from './sky.ts';
 import { PlaceView } from './places.ts';
 import { shape, Table, TABLE } from './table.ts';
 import { time, TrackView } from './track.ts';
@@ -15,6 +18,8 @@ import { TrainView } from './trains.ts';
 import { View } from './view.ts';
 import { Soup } from './ground.ts';
 
+const colour = (c: string) => new T.Color(c);
+const DAYLIGHT = colour('#fff0da'), LOW = colour('#ffa45c'), MOON = colour('#a9bcf2'), SKY = colour('#e3ebf6'), NIGHT_SKY = colour('#8194d2'), EARTH = colour('#a08870'), NIGHT_EARTH = colour('#433f63'), TABLETOP = colour('#3a2a20'), MIST = colour('#aeb8bd');
 const S = SHEET.size, SUN = new T.Vector3(-17, 30, 11);
 interface Level { pixels: number; shadow: number; lens: boolean; ao: boolean }
 const LEVELS: Level[] = [
@@ -40,6 +45,12 @@ export class Scene {
   readonly world: World;
   private lens = new Lens();
   private sun = new T.DirectionalLight('#fff0da', 3.3);
+  private fill = new T.HemisphereLight('#e3ebf6', '#a08870', 1.05);
+  private glows = new Glows();
+  private fall = new Fall();
+  /** The time of day and the weather just now. Set `clock` to see another moment. */
+  sky: Sky = skyAt(0, 0);
+  clock?: number;
   private sheets = new Map<string, SheetView>();
   private level = 0;
   private pace = { n: 0, t: 0, calm: 0 };
@@ -64,9 +75,9 @@ export class Scene {
     this.places.waiting = (sx, sy) => this.flipping(sx, sy);
     this.scene.background = new T.Color('#3a2a20');
     this.scene.fog = new T.Fog('#3a2a20', 400, 1200);
-    const fill = new T.HemisphereLight('#e3ebf6', '#a08870', 1.05), { sun } = this;
+    const { sun, fill } = this;
     sun.castShadow = true; sun.shadow.radius = 3; sun.shadow.normalBias = 0.04; sun.shadow.bias = -0.0004;
-    this.scene.add(fill, sun, sun.target, this.table.group, this.track.group, this.places.group, this.trains.group, this.effects.group, this.marks);
+    this.scene.add(fill, sun, sun.target, this.table.group, this.track.group, this.places.group, this.trains.group, this.effects.group, this.glows.group, this.fall.group, this.marks);
     this.off = onSetting(() => { const g = setting<string>('graphics'); this.level = g === 'low' ? 2 : g === 'medium' ? 1 : g === 'high' ? 0 : this.level; this.size[0] = 0; });
     world.on('sheet', ({ sheet, fresh }) => this.sheet(`${sheet.sx},${sheet.sy}`, fresh));
     world.on('track', nodes => {
@@ -151,10 +162,51 @@ export class Scene {
     this.track.update(v.cx, v.cz, v.cfar);
     this.trains.update(dt, v.cx, v.cz, v.cfar, this.building);
     this.places.update(dt, v.cx, v.cz, v.cfar);
+    this.weather(dt);
     this.effects.update(dt);
     // Sheets out of sight aren't drawn.
     const reach = Math.max(50, v.cfar * 1.5) + S * 0.6;
     for (const [k, s] of this.sheets) { const [x, z] = k.split(',').map(Number); s.group.visible = Math.abs((x + 0.5) * S - v.cx) < reach && Math.abs((z + 0.5) * S - v.cz) < reach; }
+  }
+  /** The light, the wind and what's falling, for this moment. */
+  private weather(dt: number) {
+    const { world: w, view: v, sun, fill } = this;
+    const sky = (this.sky = skyAt(this.clock ?? w.now, w.seed, setting<boolean>('daynight'), setting<boolean>('weather')));
+    const { cloud, rain, mist, snow, dusk } = sky, dark = sky.night, blow = setting<boolean>('wind') ? sky.wind : { x: 0, z: 0 };
+    night.value = dark;
+    // Night is blue and soft, but never so dark that the track is hard to follow.
+    sun.color.copy(DAYLIGHT).lerp(LOW, dusk * (1 - dark)).lerp(MOON, dark);
+    sun.intensity = (3.3 - dark * 2.25) * (1 - cloud * 0.4 * (1 - dark));
+    fill.color.copy(SKY).lerp(NIGHT_SKY, dark); fill.groundColor.copy(EARTH).lerp(NIGHT_EARTH, dark);
+    fill.intensity = 1.05 - dark * 0.2 + cloud * 0.1;
+    (this.scene.background as T.Color).copy(TABLETOP).multiplyScalar(1 - dark * 0.6);
+    const fog = this.scene.fog as T.Fog;
+    fog.color.copy(TABLETOP).lerp(MIST, Math.max(mist, rain * 0.45, snow * 0.6)).multiplyScalar(1 - dark * 0.7);
+    const thick = Math.max(mist, rain * 0.35, snow * 0.45);
+    fog.near = (v.cfar * 2.2 + 120) * (1 - thick) + v.cfar * 0.75 * thick;
+    fog.far = (v.cfar * 3.6 + 360) * (1 - thick) + v.cfar * 2.4 * thick;
+    breeze.value.set(blow.x, blow.z, time.value % 3600);
+    this.effects.wind.x = blow.x; this.effects.wind.z = blow.z;
+    const clouds = this.lens.clouds;
+    clouds.strength = setting<boolean>('clouds') ? (0.7 + cloud * 0.3) * (1 - dark * 0.8) * (1 - mist) : 0;
+    clouds.drift.x += sky.wind.x * dt * 0.045; clouds.drift.y += sky.wind.z * dt * 0.045;
+    this.fall.update(dt, v.cx, v.cz, v.cfar, rain, snow, sky.wind, dark);
+    this.lights(dark);
+  }
+  /** Lamplight round the stations and buildings, and a beam ahead of every train. */
+  private lights(dark: number) {
+    const { glows: g, world: w, view: v } = this, reach = Math.max(40, v.cfar * 1.4) + 8, seen = (x: number, z: number) => Math.abs(x - v.cx) < reach && Math.abs(z - v.cz) < reach;
+    g.begin(dark);
+    if (g.group.visible && v.cfar < 210) {
+      for (const t of w.towns.values()) {
+        if (!seen(t.x, t.y) || this.flipping(t.sx, t.sy)) continue;
+        for (const u of [-0.2, t.length + 0.2]) g.lamp(t.along ? t.x : t.x - t.length / 2 + u, 0.21, t.along ? t.y - t.length / 2 + u : t.y, 2.6);
+        for (const b of t.buildings) g.lamp(b.x + (b.w - 1) / 2, 0.09, b.y + (b.h - 1) / 2, Math.max(b.w, b.h) * 1.25);
+      }
+      for (const s of w.track.stops.values()) if (s.kind === 'depot' && seen(nx(s.node), ny(s.node))) g.lamp(nx(s.node), nz(s.node) * STEP + 0.2, ny(s.node), 2.4);
+      for (const m of this.trains.drawn.values()) if (!m.hidden && w.trains.has(m.id) && seen(m.x, m.z)) g.beam(m.x + Math.cos(m.yaw) * 0.05, m.y + 0.13, m.z + Math.sin(m.yaw) * 0.05, m.yaw);
+    }
+    g.end();
   }
   draw(dt: number) {
     const { renderer: r, view: v } = this, l = LEVELS[this.level], canvas = r.domElement, w = canvas.clientWidth, h = canvas.clientHeight;
@@ -168,11 +220,11 @@ export class Scene {
     // The shadow picture covers what's in view, moving in whole pixels so that edges don't crawl.
     const reach = Math.min(190, Math.max(12, Math.ceil((v.cfar * 0.66) / 6) * 6)), step = (reach * 2) / l.shadow, c = this.sun.shadow.camera;
     const x = Math.round(v.cx / step) * step, z = Math.round((v.cz - v.cfar * 0.06) / step) * step;
-    this.sun.target.position.set(x, 0, z); this.sun.position.set(x, 0, z).addScaledVector(SUN, 1 + reach / 22);
+    this.sun.target.position.set(x, 0, z); // It sits lower as the day ends, so shadows stretch.
+    this.sun.position.set(SUN.x, SUN.y - this.sky.dusk * (1 - this.sky.night) * 15, SUN.z).multiplyScalar(1 + reach / 22).add(this.sun.target.position);
     if (c.right !== reach) { c.left = c.bottom = -reach; c.right = c.top = reach; c.near = 1; c.far = 90 + reach * 7; c.updateProjectionMatrix(); }
     this.sun.castShadow = v.cfar < 260;
     r.info.reset();
-    if (this.scene.fog instanceof T.Fog) { this.scene.fog.near = v.cfar * 2.2 + 120; this.scene.fog.far = v.cfar * 3.6 + 360; }
     this.lens.render(r, this.scene, v.camera, setting<boolean>('blur') ? Math.min(0.75, 30 / v.cfar) : 0, { lens: l.lens, grade: true, ao: l.ao && v.cfar < 120, miniature: l.lens && setting<boolean>('blur') });
     this.pacing(dt);
   }

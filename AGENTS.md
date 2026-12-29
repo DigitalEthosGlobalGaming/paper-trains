@@ -15,4 +15,6 @@
 - Rules that decide whether something can be built live in `sim/rules.ts`, so the ghost under the pointer and the server always agree.
 - The server never trusts a message: `protocol.ts` checks its shape and `Sim.command` checks who owns what.
 - New effects go through `feel.play` with a size, come back to rest, and respect the Comfort settings.
+- When something changes for players, add it to the newest entry in `src/client/releases.ts`, or start a new version there. Use everyday words and leave out how it was done. The version in the corner of the screen comes from there and nowhere else.
+- With route threads, an answer can come late, and then only the train that asked waits for it. So the same seed and commands give the same world exactly only without route threads. Trains must never wait for a thread that has stopped.
 - Node runs the TypeScript as it is, so no enums, namespaces or constructor properties, and imports end in `.ts`.

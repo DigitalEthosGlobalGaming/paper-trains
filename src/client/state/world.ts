@@ -18,7 +18,7 @@ export interface Carriage { kind: WagonId; good?: GoodId; n: number }
 /** A train as this screen knows it. */
 export interface Seen extends Turn {
   id: number; owner: number; name: string; engine: EngineId; cars: Carriage[]; routine: string;
-  on: boolean; state: Train['state']; here: number; line: number; flag?: Train['flag']; made: number; spent: number; recent: number;
+  on: boolean; state: Train['state']; here: number; line: number; flag?: Train['flag']; behind?: number; full?: string; made: number; spent: number; recent: number;
   /** News that's true from a moment that hasn't been drawn yet. */
   next: Turn[];
   /** Counts up whenever what's drawn may have jumped, so the drawing can ease it. */
@@ -41,6 +41,7 @@ export interface Happenings {
   ping: { who: number; x: number; y: number };
   rate: number;
   saved: unknown;
+  watched: undefined;
 }
 interface Pending {
   c: Command; cost: number; at: number;
@@ -72,6 +73,10 @@ export class World {
   newest = 0;
   readonly clock = new Playhead();
   readonly link: Link;
+  /** How the train whose routine is open is getting on. */
+  watched?: Extract<ToClient, { k: 'watched' }>;
+  private watching = 0;
+  watch(train: number) { if (train !== this.watching) { this.watching = train; this.watched = undefined; this.say({ k: 'watch', train }); } }
   /** Milliseconds from an order to its answer. */
   trip = 0;
   private seq = 1;
@@ -115,6 +120,7 @@ export class World {
       case 'chat': return this.tell('chat', m);
       case 'rate': this.hz = m.hz; this.clock.reset(); return this.tell('rate', m.hz);
       case 'saved': return this.tell('saved', m.data);
+      case 'watched': this.watched = m; return this.tell('watched', undefined);
     }
   }
 
@@ -191,7 +197,7 @@ export class World {
       const turn: Turn = { t: w.m[0], path: w.p ? unpackPath(w.p) : last.path, motion: unpackMotion(w.m), fuel: w.m[7], fs: w.m[8], stored: !!w.m[9] };
       if (first) Object.assign(t, turn); else t.next.push(turn);
     }
-    if (w.s) { t.on = w.s.on; t.state = w.s.state; t.here = w.s.here; t.line = w.s.line; t.flag = w.s.flag; t.made = w.s.made; t.spent = w.s.spent; t.recent = w.s.recent; }
+    if (w.s) { t.on = w.s.on; t.state = w.s.state; t.here = w.s.here; t.line = w.s.line; t.flag = w.s.flag; t.behind = w.s.behind; t.full = w.s.full; t.made = w.s.made; t.spent = w.s.spent; t.recent = w.s.recent; }
     this.tell('train', t);
   }
 
