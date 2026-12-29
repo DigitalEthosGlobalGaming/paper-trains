@@ -278,7 +278,7 @@ export function compile(text: string, has?: { has(k: string): boolean }): { prog
     }
   };
   const check = (e: Expr, line: number) => {
-    if (e.t === 'name' && !READINGS.includes(e.v) && !known.has(e.v))
+    if (e.t === 'name' && e.v !== 'here' && !READINGS.includes(e.v) && !known.has(e.v))
       faults.push({ line, msg: `I don't know "${e.v}".${guess(e.v, [...READINGS, ...known, ...Object.keys(FUNCTIONS)])}` });
     if (e.t === 'call') { lock(e.f, line); e.args.forEach(a => check(a, line)); }
     if (e.t === 'not') check(e.a, line);

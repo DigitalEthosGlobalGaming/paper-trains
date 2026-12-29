@@ -58,13 +58,12 @@ export const BUNTING = (length: number): Recipe => p => {
 
 /** A flag on a toothpick, for a train that needs help. */
 export const TROUBLE: Recipe = p => { p.col('liner').box(0.03, 0.95, 0.03, 0, 0); p.moving(MOVE.rockX, 0, 0.7, 0, () => p.col('brick').box(0.52, 0.36, 0.025, 0.27, 0.56)); };
-/** What a train is from far away: an arrow of flat card along +x, one square to a wagon. */
+/** An arrow of flat card along +x, for the pictures of gates. */
 export const ARROW: Recipe = p => { p.col('livery').loft([[[0.5, 0, 0], [-0.1, 0, 0.62], [-0.1, 0, -0.62]], [[0.5, 0.2, 0], [-0.1, 0.2, 0.62], [-0.1, 0.2, -0.62]]]); };
 /** Which way trains go, while a signal is being placed: a folded chevron of card lying on the sleepers, looking along +x. */
 export const CHEVRON: Recipe = p => {
   for (const s of [-1, 1]) p.col('navy', s > 0 ? 1.15 : 0.9).loft([[[0.2, 0, 0], [0.04, 0, 0], [-0.16, 0, s * 0.25], [0, 0, s * 0.25]], [[0.2, 0.07, 0], [0.04, 0.07, 0], [-0.16, 0.025, s * 0.25], [0, 0.025, s * 0.25]]]);
 };
-export const DASH: Recipe = p => { p.col('livery').box(1, 0.16, 0.5, 0, 0); };
 export const PIN: Recipe = p => { p.col('steel').box(0.05, 1.2, 0.05, 0, 0); p.col('livery').stack(8, [[0.05, 0], [0.24, 0.12], [0.2, 0.36], [0.28, 0.44], [0.28, 0.54]], 0, 1.1); };
 export const PUFF: Recipe = p => { p.col('bone').stack(6, [[0.3, -0.42], [0.5, 0.05], [0.28, 0.45]]); };
 export const COIN: Recipe = p => { p.col('gold', 1.25).tubeX(10, 0.16, 0.16, -0.025, 0.025, 0); p.col('brass').tubeX(10, 0.1, 0.1, -0.035, 0.035, 0); };

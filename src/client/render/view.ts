@@ -6,6 +6,8 @@ import { setting } from '../settings.ts';
 import { STEP } from './ground.ts';
 
 export const NEAR = 7, FAR = 420;
+/** Zoomed out past this it's the map view: track is flat strips with no rails. It's the same on every graphics setting. */
+export const MAP_VIEW = 105;
 const ray = new T.Raycaster(), hit = new T.Vector3(), crate = new T.Box3(), flat = new T.Plane(new T.Vector3(0, 1, 0), 0);
 const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
 

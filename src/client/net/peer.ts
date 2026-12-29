@@ -1,10 +1,12 @@
 /**
- * Browser to browser, over WebRTC. Public Nostr relays introduce the two ends, with the introductions sealed by the
- * world's code, and after that everything goes straight between the players. No account, and no server of ours.
+ * Browser to browser, over WebRTC. Relays introduce the two ends, with the introductions sealed by the world's code,
+ * and after that everything goes between the players, directly where their networks allow. Which relays, and what
+ * helps when they don't, is in service.ts.
  */
 import type { ToClient, ToServer } from '../../net/protocol.ts';
 import { GuestRoutes, HostRoutes, type Packet, type Wire } from '../../net/relay.ts';
 import type { Link } from './link.ts';
+import { meeting } from './service.ts';
 
 /** Whether this page is allowed to do it. Browsers keep the parts needed for secure pages and for this computer. */
 export const canShare = () => typeof RTCPeerConnection === 'function' && !!globalThis.crypto?.subtle;
@@ -17,7 +19,7 @@ let leaving: Promise<unknown> = Promise.resolve();
 async function sit(code: string, on: { join(p: string): void; leave(p: string): void; hear(p: string, m: Packet): void; blocked(): void }): Promise<Table> {
   const { joinRoom } = await import('trystero');
   await leaving;
-  const room = joinRoom({ appId: 'paper-trains', password: code }, code.slice(0, 4));
+  const room = joinRoom({ appId: 'paper-trains', password: code, ...(await meeting()) }, code.slice(0, 4));
   const action = room.makeAction<any>('pt');
   // One queue for each person, so that a big message is never overtaken by a small one sent after it.
   const queues = new Map<string, { tail: Promise<unknown>; size: number }>();

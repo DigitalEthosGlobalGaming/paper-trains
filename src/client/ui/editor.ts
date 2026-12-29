@@ -18,6 +18,9 @@ import { picture } from './icons.ts';
 
 /** What a place has to be able to do to be worth offering. A good of '' means any. */
 export interface Need { load?: GoodId | ''; unload?: GoodId | ''; refuel?: boolean }
+/** What a condition's card lets it ask: which places fit, and whether "here" means anything. */
+interface Asking { need?: Need; here: boolean; unload: boolean }
+interface Option { label: string; hint?: string; pic?: string; head?: boolean; do?: () => void }
 export interface Hosts {
   has(what: string): boolean;
   /** Everywhere a train could be sent. */
@@ -48,7 +51,7 @@ export function wordsFor(s: string): { text: string; family: string; indent: num
   const l = readLine(s);
   if (typeof l === 'string') return { text: s.trim(), family: 'torn', indent: 0 };
   if (l.kind === 'blank') return;
-  const e = l.e ? show(l.e).replace(/waiting\('([^']*)', '(\w+)'\)/g, '$2 at $1').replace(/wanted\('([^']*)', '(\w+)'\)/g, 'room for $2 at $1').replace(/closest\('(\w+)'\)/g, 'the closest $1').replace(/most_(waiting|wanted)\('(\w+)'\)/g, 'most $1 $2').replace(/'/g, '') : '';
+  const e = l.e ? show(l.e).replace(/waiting\('?([^',)]*)'?, '(\w+)'\)/g, '$2 at $1').replace(/wanted\('?([^',)]*)'?, '(\w+)'\)/g, 'room for $2 at $1').replace(/closest\('(\w+)'\)/g, 'the closest $1').replace(/most_(waiting|wanted)\('(\w+)'\)/g, 'most $1 $2').replace(/'/g, '') : '';
   if (l.kind === 'foreach') return { text: `For each ${l.list!.join(', ')} as ${l.what}`, family: FAMILY[l.kind], indent: l.indent };
   return { text: l.kind === 'comment' ? l.note : [WORDS[l.kind], l.what && l.kind !== 'let' ? GOODS[l.what as GoodId]?.name.toLowerCase() : l.what, l.kind === 'load' || l.kind === 'unload' || l.until ? 'until' : l.kind === 'let' ? 'as' : '', e].filter(Boolean).join(' '), family: FAMILY[l.kind], indent: l.indent };
 }
@@ -187,9 +190,13 @@ export class Editor {
       if (l.kind === 'foreach') this.list(c, l, i);
       if (l.kind === 'let') { const f = el('input', { value: l.what, className: 'raw name', 'aria-label': 'Name to remember it by' }); f.onkeydown = e => e.stopPropagation(); f.onchange = () => this.line_(i, writeLine({ ...l, what: f.value.replace(/\W/g, '') || 'place' })); c.append(f, span('word', 'as')); }
       if (l.kind === 'load' || l.kind === 'unload') { c.append(this.good(l.what as GoodId | undefined, 'anything', g => this.line_(i, writeLine({ ...l, what: g }))), span('word', 'until')); }
-      if (l.kind === 'wait' && l.until) c.append(span('word', 'until'));
+      // Waiting is for a length of time or until something happens, and this is where that's chosen.
+      if (l.kind === 'wait') c.append(this.slot(l.until ? 'until' : 'for', at => this.pick(at, [
+        { label: 'for', hint: 'A number of seconds', do: () => { if (l.until) this.line_(i, writeLine({ ...l, until: false, e: { t: 'num', v: 30, u: 's' } })); } },
+        { label: 'until', hint: 'Something happens, such as being full', do: () => { if (!l.until) this.line_(i, writeLine({ ...l, until: true, e: { t: 'name', v: 'full' } })); } },
+      ])));
       const need: Need | undefined = l.kind === 'refuel' ? { refuel: true } : l.kind === 'go' ? this.after(i) : l.kind === 'load' ? { load: (l.what ?? '') as GoodId | '' } : l.kind === 'unload' ? { unload: (l.what ?? '') as GoodId | '' } : undefined;
-      if (l.e) c.append(['go', 'through', 'refuel', 'let'].includes(l.kind) ? this.place(l.e, set, need) : l.kind === 'wait' && !l.until ? this.number(l.e as Expr & { t: 'num' }, 's', set) : this.condition(l.e, set, need));
+      if (l.e) c.append(['go', 'through', 'refuel', 'let'].includes(l.kind) ? this.place(l.e, set, need) : l.kind === 'wait' && !l.until ? this.number(l.e as Expr & { t: 'num' }, 's', set) : this.conditions(l.e, set, { need, here: ['load', 'unload', 'wait'].includes(l.kind), unload: l.kind === 'unload' }));
       if (l.note) c.append(span('sticky', l.note));
     }
     if (this.chosen === i && typeof l !== 'string' && l.kind !== 'comment') c.append(button('▶ Run from here', () => this.host.runFrom(i + 1), 'btn small main from'));
@@ -294,24 +301,27 @@ export class Editor {
     const h = p.offsetHeight, w = p.offsetWidth;
     p.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, r.left))}px`; p.style.top = `${r.bottom + h + 8 < innerHeight ? r.bottom + 4 : Math.max(8, r.top - h - 4)}px`;
     this.popup = p;
-    const away = (e: Event) => { if (!p.contains(e.target as Node)) { this.close(); removeEventListener('pointerdown', away, true); } };
-    setTimeout(() => addEventListener('pointerdown', away, true));
+    const away = (e: Event) => { if (!p.contains(e.target as Node)) this.close(); };
+    this.away = away;
+    setTimeout(() => { if (this.popup === p) addEventListener('pointerdown', away, true); });
     return p;
   }
-  close() { const was = !!this.popup; this.popup?.remove(); this.popup = undefined; return was; }
-  pick(at: HTMLElement, l: { label: string; pic?: string; head?: boolean; do?: () => void }[]) {
-    this.menu(at, ...l.map(o => { if (o.head) return div('head', o.label); const b = button('', () => { this.close(); o.do?.(); }, 'option'); if (o.pic) b.append(pic(o.pic)); b.append(o.label); return b; }));
+  private away?: (e: Event) => void;
+  close() { const was = !!this.popup; this.popup?.remove(); this.popup = undefined; if (this.away) removeEventListener('pointerdown', this.away, true); this.away = undefined; return was; }
+  pick(at: HTMLElement, l: Option[]) {
+    this.menu(at, ...l.map(o => { if (o.head) return div('head', o.label); const b = button('', () => { this.close(); o.do?.(); }, 'option'); if (o.pic) b.append(pic(o.pic)); b.append(o.label); if (o.hint) { b.classList.add('told'); b.append(el('small', {}, o.hint)); } return b; }));
   }
   private good(g: GoodId | undefined, none: string, set: (g?: GoodId) => void) {
     return this.slot(g ? GOODS[g].name.toLowerCase() : none, b => this.pick(b, [...(none ? [{ label: none, do: () => set(undefined) }] : []), ...GOOD_IDS.map(x => ({ label: GOODS[x].name, pic: picture(x), do: () => set(x) }))]), g ? picture(g) : '');
   }
-  private place(e: Expr, set: (e: Expr) => void, need?: Need): HTMLElement {
+  private place(e: Expr, set: (e: Expr) => void, need?: Need, here = false): HTMLElement {
     const label = e.t === 'str' ? e.v || 'choose a place' : e.t === 'call' ? `${{ closest: 'the closest', most_waiting: 'most waiting:', most_wanted: 'most wanted:' }[e.f] ?? e.f}` : show(e);
     const b = this.slot(label, at => {
       const best = ([['closest', 'the closest…', 'coal'], ['most_waiting', 'most waiting of…', 'passengers'], ['most_wanted', 'most wanted of…', 'passengers']] as const).filter(([f]) => this.host.has(LOCKED_WORDS[f]));
       const fn = (f: string, arg: string): Expr => ({ t: 'call', f, args: [{ t: 'str', v: arg }] });
       this.pick(at, [
         ...(this.named.length ? [{ label: 'Remembered', head: true }, ...this.named.map(v => ({ label: v, do: () => set({ t: 'name', v }) }))] : []),
+        ...(here && !this.named.includes('here') ? [{ label: 'here', hint: 'Wherever the train is', do: () => set({ t: 'name', v: 'here' }) }] : []),
         { label: 'Point at it on the table', do: () => this.host.choose(n => { if (need && !this.host.places(need).some(p => p.name === n)) return this.host.no(unfit(n, need)); set({ t: 'str', v: n }); }) },
         { label: 'By name', head: true }, ...this.host.places(need).map(p => ({ label: p.name, pic: picture(p.kind), do: () => set({ t: 'str', v: p.name }) })),
         ...(need && !this.host.places(need).length ? [{ label: need.refuel ? 'Nowhere yet. Build a fuel stop first.' : 'Nowhere can do that yet', head: true }] : []),
@@ -329,31 +339,50 @@ export class Editor {
     f.onchange = () => set({ t: 'num', v: Math.max(0, Number(f.value) || 0), u });
     return span('pair', f, u === 's' ? 'seconds' : u);
   }
-  /** A condition as a row of small pieces joined by "and" or "or". Anything trickier is left as text. */
-  private condition(e: Expr, set: (e: Expr) => void, need?: Need): HTMLElement {
-    const out = span('condition');
+  /** A whole condition: its parts, and a way to add another. */
+  private conditions(e: Expr, set: (e: Expr) => void, on: Asking): HTMLElement {
+    const add = this.slot('+ or / and', at => this.pick(at, (['or', 'and'] as const).map(op => ({ label: op, hint: op === 'or' ? 'Either one will do' : 'Both must be true', do: () => this.kinds_(at, on, y => set({ t: 'bin', op, a: e, b: y })) }))));
+    add.classList.add('add');
+    return span('condition', this.condition(e, set, on, false), add);
+  }
+  /** Everything a condition can be about. Picking one swaps what the condition asks. */
+  private kinds_(at: HTMLElement, on: Asking, set: (e: Expr) => void, more: Option[] = []) {
+    const place = on.here ? 'here' : "''";
+    const all: [string, string, string?][] = [
+      ['full', 'full', 'No room left aboard'],
+      ['empty', 'empty', on.unload ? 'Nothing left aboard. Unloading also ends when nobody wants more' : 'Nothing aboard'],
+      ['30s', 'some time has passed'],
+      ['cargo > 50%', 'how full the train is'],
+      ["cargo('coal') > 10", 'how much of a good is aboard'],
+      ['fuel < 20%', 'how much fuel is left'],
+      [`waiting(${place}, 'coal') > 20`, 'how much a place has'],
+      [`wanted(${place}, 'coal') > 20`, 'how much room a place has'],
+    ];
+    this.pick(at, [...all.map(([text, label, hint]) => ({ label, hint, do: () => { const y = parse(text); if (y) set(y); } })), ...more]);
+  }
+  /** One condition as a row of small pieces, the first saying what it's about. Anything trickier is left as text. */
+  private condition(e: Expr, set: (e: Expr) => void, on: Asking, part: boolean): HTMLElement {
     if (e.t === 'bin' && (e.op === 'or' || e.op === 'and')) {
-      const op = e.op;
-      out.append(this.condition(e.a, a => set({ ...e, a }), need), this.slot(op, () => set({ ...e, op: op === 'or' ? 'and' : 'or' })), this.condition(e.b, b => set({ ...e, b }), need), button('×', () => set(e.a), 'bin small', { title: 'Take the last part out' }));
-      return out;
+      const op = e.op, join = this.slot(op, at => this.pick(at, (['or', 'and'] as const).map(o => ({ label: o, hint: o === 'or' ? 'Either one will do' : 'Both must be true', do: () => set({ ...e, op: o }) }))));
+      return span('condition', this.condition(e.a, a => set({ ...e, a }), on, true), join, this.condition(e.b, b => set({ ...e, b }), on, true), button('×', () => set(e.a), 'bin small', { title: 'Take the last part out' }));
     }
+    const out = span(part ? 'condition term' : 'condition');
     const not = e.t === 'not' ? e : undefined, x = not ? not.a : e, wrap = (y: Expr) => set(not ? { ...not, a: y } : y);
-    const names: [string, string][] = [['full', 'full'], ['empty', 'empty'], ['30s', 'some time has passed'], ['cargo > 50%', 'how full it is'], ["cargo('coal') > 10", 'how much of a good it has'], ['fuel < 20%', 'fuel'], ["waiting('', 'coal') > 20", 'how much a place has'], ["wanted('', 'coal') > 20", 'how much room a place has']];
-    const menu = (at: HTMLElement) => this.pick(at, [...names.map(([s, n]) => ({ label: n, do: () => { const y = parse(s); if (y) wrap(y); } })), { label: 'More', head: true }, { label: not ? 'take away “not”' : 'not…', do: () => set(not ? x : { t: 'not', a: x }) }, { label: 'or…', do: () => set({ t: 'bin', op: 'or', a: e, b: { t: 'num', v: 30, u: 's' } }) }, { label: 'and…', do: () => set({ t: 'bin', op: 'and', a: e, b: { t: 'name', v: 'full' } }) }]);
+    const kind = (label: string) => this.slot(label, at => this.kinds_(at, on, wrap, [{ label: 'Or the opposite', head: true }, { label: not ? 'take away “not”' : 'not…', do: () => set(not ? x : { t: 'not', a: x }) }]));
     if (not) out.append(span('word', 'not'));
-    if (x.t === 'num' && x.u === 's') out.append(this.number(x, 's', wrap), this.slot('…', menu));
-    else if (x.t === 'name' && (x.v === 'full' || x.v === 'empty')) out.append(this.slot(x.v, menu));
+    if (x.t === 'num' && x.u === 's') out.append(kind('time'), this.number(x, 's', wrap));
+    else if (x.t === 'name' && (x.v === 'full' || x.v === 'empty')) out.append(kind(x.v));
     else if (x.t === 'bin' && ['<', '>', '<=', '>=', '==', '!='].includes(x.op) && x.b.t === 'num' && (x.a.t === 'name' || x.a.t === 'call')) {
-      const a = x.a, words: Record<string, string> = { fuel: 'fuel', cargo: a.t === 'call' ? 'its' : 'how full', waiting: 'stock at', wanted: 'room at' }, k = a.t === 'call' ? a.f : a.v;
-      out.append(this.slot(words[k] ?? k, menu));
-      if (a.t === 'call') a.args.forEach((arg, i) => { const swap = (y: Expr) => wrap({ ...x, a: { ...a, args: a.args.map((z, j) => (j === i ? y : z)) } }); if (FUNCTIONS[a.f].args[i] === 'place') out.append(this.place(arg, swap, need)); else out.append(this.good(arg.t === 'str' ? goodNamed(arg.v) : undefined, '', g => swap({ t: 'str', v: g ?? 'coal' }))); });
+      const a = x.a, words: Record<string, string> = { fuel: 'fuel', cargo: a.t === 'call' ? 'aboard' : 'how full', waiting: 'stock at', wanted: 'room at' }, k = a.t === 'call' ? a.f : a.v;
+      out.append(kind(words[k] ?? k));
+      if (a.t === 'call') a.args.forEach((arg, i) => { const swap = (y: Expr) => wrap({ ...x, a: { ...a, args: a.args.map((z, j) => (j === i ? y : z)) } }); if (FUNCTIONS[a.f].args[i] === 'place') out.append(this.place(arg, swap, on.need, on.here)); else out.append(this.good(arg.t === 'str' ? goodNamed(arg.v) : undefined, '', g => swap({ t: 'str', v: g ?? 'coal' }))); });
       const signs: Record<string, string> = { '<': 'below', '>': 'above', '<=': 'at most', '>=': 'at least', '==': 'exactly', '!=': 'not' }, order = ['<', '>', '==', '<=', '>='];
       out.append(this.slot(signs[x.op], b => this.pick(b, order.map(o => ({ label: signs[o], do: () => wrap({ ...x, op: o }) })))), this.number(x.b, (x.b.u || (k === 'fuel' || (k === 'cargo' && a.t === 'name') ? '%' : '')) as '', y => wrap({ ...x, b: y })));
     } else {
       const f = el('input', { value: show(x), className: 'raw', 'aria-label': 'Condition as text' });
       f.onkeydown = k => { k.stopPropagation(); if (k.key === 'Enter') f.blur(); };
       f.onchange = () => { const y = parse(f.value); if (y) wrap(y); else f.classList.add('wrong'); };
-      out.append(f, this.slot('…', menu));
+      out.append(f, kind('something else'));
     }
     return out;
   }
@@ -382,6 +411,7 @@ Places
 Conditions
   full, empty, 30s, 2m, cargo > 50%, cargo('coal') > 10, fuel < 20%, waiting(place, 'coal') > 20, wanted(place, 'coal') > 20
   Join them with and, or, not, <, >, ==, <=, >=
+  Inside load, unload or wait, here is the station the train is at, as in waiting(here, 'coal') < 1
 
 Control
   loop:                     repeat what's indented under it forever${only('if', `  if CONDITION: / else:`)}${only('while', `  while CONDITION:`)}${only('let', `  let name = 'Thistleford'    gives a place a name`)}${only('each', `  foreach 'Name' as spot:    once for each place with that name. Also foreach ['A', 'B'] as spot:\n                            then use it: go(spot), waiting(spot, 'coal')`)}${only('when', `  when CONDITION:           at the top level only. Interrupts the train when the condition becomes true, then it carries on`)}

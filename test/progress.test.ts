@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { going } from '../src/sim/grid.ts';
 import { boost, earning, researchSeconds, scale, STATION, upgradeCost } from '../src/sim/progress.ts';
 import { Sim } from '../src/sim/sim.ts';
 import { firstLine, must, node, TWO } from './helpers.ts';
@@ -71,6 +72,24 @@ describe('research', () => {
     };
     expect(run(60, true)).toEqual(run(7, true));
     expect(run(60, true).far).toBeGreaterThan(run(60, false).far);
+  });
+  it('unlocks chain signals with the tenth signal, and lets older saves keep them', () => {
+    const { s, p } = firstLine();
+    p.has.push('block');
+    p.money = 10000;
+    let placed = 0;
+    for (const k of s.track.edges.keys()) {
+      if (placed === 10) break;
+      expect(p.has).not.toContain('chain');
+      const e = s.track.edges.get(k)!;
+      if (typeof s.command(p.id, { k: 'signal', at: going(e.a, e.d), kind: 'block' }) !== 'string') placed++;
+    }
+    expect(placed).toBe(10);
+    expect(p.done).toContain('signals:1');
+    expect(p.has).toContain('chain');
+    const d = JSON.parse(JSON.stringify(s.save()));
+    for (const q of d.players) q.done = q.done.filter((id: string) => id !== 'signals:1');
+    expect(Sim.load(d).players.get(p.id)!.has).toContain('chain');
   });
   it('gets an unclaimed milestone from an older save, once', () => {
     const { s, p } = firstLine();

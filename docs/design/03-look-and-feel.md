@@ -32,7 +32,7 @@ Cyan means electricity: wires, substations, electric engines' sparks. Nothing el
 
 A tilted, top-down view over a dark wooden table, with free pan, rotate and zoom. A soft miniature blur at the far edges, kept light. The table around the world holds oversized everyday things: pencil, ruler, tape roll, paper clips, glue stick, offcuts. They move outward as sheets open.
 
-At full zoom-out, trains become flat card arrows in their livery, and town names and demand tags stay readable.
+Zooming out, trains are drawn larger than life so they can all be picked out, a long one with fewer wagons, and town names and demand tags stay readable.
 
 ## The things on the board
 

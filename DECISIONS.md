@@ -22,7 +22,7 @@ These weren't settled in the design, or differ from it. Most are quick to change
 | If other threads are slow to find a route, that train waits a little longer and the game carries on. This gives up the design's rule that thread timing never changes anything. | `src/server/planner.ts` |
 | The version and release notes are written in one place. | `src/client/releases.ts` |
 | A server keeps running while everyone is away. | `--sleep` |
-| Friends can also play in a world kept in the host's browser, over WebRTC. Public Nostr relays introduce them (through the Trystero library), so there is no account or server of ours. There is no TURN relay. A guest who can't reach the host goes through another guest who can. | `src/client/net/peer.ts`, `src/net/relay.ts` |
+| Friends can also play in a world kept in the host's browser, over WebRTC. Public Nostr relays introduce them (through the Trystero library), so there is no account or server of ours. A Cloudflare Worker in `cloudflare` also introduces players and, once it has a TURN key, gives them a relay. A guest who can't reach the host goes through another guest who can. | `src/client/net/peer.ts`, `src/net/relay.ts` |
 | Each world keeps its code, so friends come back to their own railway. Guests can't use cheats unless the host ticks the box. A hosted world isn't paused while anyone else is in it. | `src/client/main.ts`, `src/server/room.ts` |
 | The separate server runs on Bun and is packed into one file with the page. The page's tools (Vite, tests) still use Node. | `src/server/main.ts`, `tools/package.ts` |
 | Opening the menu pauses a world only when you're playing alone. | `src/client/game.ts` |
@@ -46,7 +46,7 @@ These weren't settled in the design, or differ from it. Most are quick to change
 - Running from a line restarts the routine there, with `let` names filled in and any list around the line on its first place.
 - "Stuck" is worked out on each screen: trying to get somewhere (or waiting for a full place) and not moving for 60 seconds. It changes nothing in the game.
 - After more than a second without a picture, payments, cargo and scraps from the gap are dropped, not played. Stickers and jams are still told.
-- Ultra is chosen by hand only. Trains turn to arrows at the same distance on every setting.
+- Ultra is chosen by hand only. Track loses its rails at the same distance on every setting (`MAP_VIEW` in view.ts). Trains are never swapped for markers: zoomed out they are drawn up to 2.5 times life size, a long one with fewer wagons so it covers about the same track.
 
 ## Menu scenes, hills and tidy-ups (0.12)
 - Behind the menu are three staged worlds, each a real server run in the page, shown in turn every 40 seconds.
@@ -149,3 +149,7 @@ These weren't settled in the design, or differ from it. Most are quick to change
 - A running train takes a changed routine at once and keeps its place: if the step it is on still exists it carries on, and if that step changed it starts again from that line. A half-made routine (no place chosen, unknown name, empty) is held back and the train keeps its old one; a stopped train takes anything.
 - "Go to" has no load or unload of its own, so its place list is narrowed by the Load and Unload cards that follow it, before the next "Go to".
 - Storage yards count as places to refuel: the sim takes coal or diesel from the yard's stock.
+
+## Clearer routine conditions (0.27)
+- Every choice on a card shows a down arrow, and the first one in a condition says what the condition is about (this replaces the "..." button). Adding "or" / "and" asks what the new part is about, so it no longer arrives as another 30 seconds.
+- `here` in a condition means the station the train is at, unless the routine has used `let` to give the word another meaning.

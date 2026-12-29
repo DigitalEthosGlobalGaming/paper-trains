@@ -451,10 +451,11 @@ export class Sim {
   private spend(p: Player, sum: number) { p.money -= sum; this.news.players.add(p.id); }
   /** How a player stands against the milestones. */
   tally(p: Player): Tally {
-    let trains = 0, decor = 0;
+    let trains = 0, decor = 0, signals = 0;
     for (const t of this.trains.values()) if (t.owner === p.id) trains++;
     for (const s of this.track.stops.values()) if (s.owner === p.id && s.kind === 'decor') decor++;
-    return { got: p.got, trains, earning: earning(p.income), decor, far: p.far };
+    for (const s of this.track.signals.values()) if (s.owner === p.id) signals++;
+    return { got: p.got, trains, earning: earning(p.income), decor, signals, far: p.far };
   }
   /** Hands over whatever each newly reached milestone gives. */
   private check(p: Player, quiet = false) {
@@ -1221,6 +1222,8 @@ export class Sim {
         if (e.v === 'empty') return this.aboard(t, this.only) === 0;
         if (e.v === 'cargo') return this.fullness(t);
         if (e.v === 'fuel') return this.fuelAt(t, this.head(t)) * 100;
+        // Where the train is standing, unless the routine has given the word a meaning of its own.
+        if (e.v === 'here' && t.vm.vars[e.v] === undefined) { const s = this.track.stops.get(t.here); return s?.kind === 'platform' ? { town: s.of! } : { stop: s?.id ?? 0 }; }
         if (t.vm.vars[e.v] === undefined) throw new Fail(`"${e.v}" hasn't been set yet.`);
         return t.vm.vars[e.v];
       case 'not': return !this.truth(this.value(t, l, e.a, now), t);
@@ -1242,7 +1245,10 @@ export class Sim {
         };
         if (e.f === 'cargo') return this.carries(t, good(0));
         if (e.f === 'waiting' || e.f === 'wanted') {
-          const at = this.value(t, l, e.args[0], now), g = good(1), town = this.townOf(at);
+          const at = this.value(t, l, e.args[0], now), g = good(1);
+          // "here", between places, has nothing.
+          if (typeof at === 'object' && 'stop' in at && !at.stop) return 0;
+          const town = this.townOf(at);
           // Places that share a name are counted together.
           if (!town) return Math.floor(this.stopsOf(at, t).reduce((sum, id) => {
             const s = this.track.stops.get(id)!;
@@ -1503,6 +1509,7 @@ export class Sim {
         for (const s of plan.signals) this.putSignal(s);
         this.remember(who, { edges: fresh, signals: plan.signals.map(s => s.at), cost: plan.cost });
         this.settle();
+        if (plan.signals.length) this.check(p);
         return;
       }
       case 'signal': {
@@ -1514,6 +1521,7 @@ export class Sim {
         this.putSignal({ at: c.at, kind: c.kind, owner: who });
         this.remember(who, { signals: [c.at], cost: r.cost });
         this.settle();
+        this.check(p);
         return;
       }
       case 'stop': {

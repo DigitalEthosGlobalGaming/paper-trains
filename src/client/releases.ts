@@ -5,6 +5,18 @@
 export interface Release { version: string; date: string; name: string; notes: string[] }
 export const RELEASES: Release[] = [
   {
+    version: '0.27', date: '29 December 2026', name: 'Signal box',
+    notes: [
+      'Trains are no longer swapped for arrows when you zoom out. They’re drawn bigger instead, so you can spot them all.',
+      'Zooming out, the rails now go at the same point on every graphics setting.',
+      'Chain signals now unlock when you have 10 signals down, not 10 trains.',
+      'Easier routine cards: every choice has a little arrow to change it, and “+ or / and” adds to a condition.',
+      'A Wait card can wait for some seconds or until something happens.',
+      'Conditions can ask about “here”, the station the train is at.',
+      'Joining by code now works on more networks.',
+    ],
+  },
+  {
     version: '0.26', date: '29 December 2026', name: 'Easier going',
     notes: [
       'Milestones hand over their rewards as soon as you reach them, and show what you’ve had.',

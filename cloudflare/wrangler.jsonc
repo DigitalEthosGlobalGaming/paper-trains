@@ -1,0 +1,13 @@
+{
+  "name": "paper-trains",
+  // The degg account.
+  "account_id": "1e4b0517344f90d2ade98b349a297f65",
+  "main": "worker.ts",
+  "compatibility_date": "2026-12-01",
+  // Which web pages may use it. Copies running on localhost always may.
+  "vars": { "ALLOWED": "https://digitalethosglobalgaming.github.io" },
+  "durable_objects": { "bindings": [{ "name": "SWITCHBOARD", "class_name": "Switchboard" }] },
+  // The SQLite kind is the one Cloudflare's free plan allows.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Switchboard"] }],
+  "observability": { "enabled": true }
+}

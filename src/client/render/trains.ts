@@ -10,7 +10,7 @@ import { looks, PAPER_WAGONS } from './wagons.ts';
 import { whole } from './crafted.ts';
 import type { Seen, World } from '../state/world.ts';
 import type { Effects } from './effects.ts';
-import { ARROW, CARGO_MODELS, DASH, TROUBLE } from './models.ts';
+import { CARGO_MODELS, TROUBLE } from './models.ts';
 import { Batch, fold, rgb, type Colour } from './paper.ts';
 import { indexAt, sample, type Spot } from './way.ts';
 import { Strings } from './string.ts';
@@ -21,6 +21,12 @@ interface Memory extends Drawn { ox: number; oy: number; oz: number; os: number;
 const FADE = 0.16, LOST = 4;
 /** Where the smoke comes out, along the engine and up. */
 const STACK: Partial<Record<EngineId, [number, number]>> = { steam1: [0.28, 1.12], steam2: [0.36, 1.0], diesel: [-0.26, 0.95], diesel2: [-0.12, 0.85] };
+
+/**
+ * How much bigger than life trains are drawn, so that they can all be picked out from far off. It grows gently as the
+ * camera pulls back.
+ */
+const bigness = (distance: number) => 1 + 1.5 * Math.min(1, Math.max(0, (distance - 60) / 200));
 
 export class TrainView {
   readonly group = new T.Group();
@@ -36,7 +42,6 @@ export class TrainView {
   private engines = {} as Record<EngineId, Batch[]>;
   private wagons = {} as Record<WagonId, Batch[]>;
   private cargo = {} as Record<GoodId, Batch[]>;
-  private arrows = new Batch(fold(ARROW), 64); private dashes = new Batch(fold(DASH), 64);
   private flags = new Batch(fold(TROUBLE), 8);
   private rings = new Batch(fold(p => { p.col('gold', 1.3).loft([[[0, 0, -0.001], [0.26, 0.4, 0], [-0.26, 0.4, 0]], [[0, 0, 0.05], [0.26, 0.4, 0.05], [-0.26, 0.4, 0.05]]]); }), 8);
   private all: Batch[] = [];
@@ -53,7 +58,7 @@ export class TrainView {
     for (const id of ENGINE_IDS) this.engines[id] = two(whole(PAPER_ENGINES[id]));
     for (const id of WAGON_IDS) this.wagons[id] = two(whole(PAPER_WAGONS[id]));
     for (const id of GOOD_IDS) this.cargo[id] = two(CARGO_MODELS[id]);
-    this.all = [...Object.values(this.engines).flat(), ...Object.values(this.wagons).flat(), ...Object.values(this.cargo).flat(), this.arrows, this.dashes, this.flags, this.rings];
+    this.all = [...Object.values(this.engines).flat(), ...Object.values(this.wagons).flat(), ...Object.values(this.cargo).flat(), this.flags, this.rings];
     for (const b of this.all) this.group.add(b.mesh);
     this.string = new Strings(world);
     this.group.add(this.string.mesh);
@@ -69,6 +74,10 @@ export class TrainView {
     return { x: this.a.x + d.ox, y: this.a.y, z: this.a.z + d.oz };
   }
 
+  /** How much bigger than life trains are being drawn. */
+  private big = 1;
+  /** How many vehicles of a train of `n` are drawn. Bigger than life, a long one shows fewer, so it covers about the same track. */
+  private show(n: number) { return this.big > 1 ? Math.max(Math.min(n, 2), Math.round(n / this.big)) : n; }
   /** How far off things stay detailed: 1 is usual. */
   detail = 1;
   /** Trains that should be getting somewhere and haven't moved for a minute. */
@@ -86,7 +95,7 @@ export class TrainView {
   }
   update(dt: number, cx: number, cz: number, distance: number, building: boolean) {
     const { world: w } = this, now = w.now, steam = setting<boolean>('smoke');
-    const reach = Math.max(34, distance * 1.45), flat = distance > 105, plain = distance > 42 * this.detail ? 1 : 0;
+    const reach = Math.max(34, distance * 1.45), big = this.big = bigness(distance), plain = distance > 42 * this.detail ? 1 : 0;
     for (const b of this.all) b.clear();
     this.shown = 0;
     // Forgotten here, so that they're all known again before anything next asks where one is.
@@ -119,7 +128,7 @@ export class TrainView {
       if (t.stored) continue;
       if (Math.abs(m.x - cx) > reach + 12 || Math.abs(m.z - cz) > reach + 12) continue;
       this.shown++;
-      this.draw(t, m, flat, plain, steam && distance < 80 * this.detail, dt, building);
+      this.draw(t, m, big, plain, steam && distance < 80 * this.detail, dt, building);
     }
     for (const b of this.all) b.done();
     const [chosen] = this.selected, m = this.drawn.get(chosen);
@@ -136,24 +145,16 @@ export class TrainView {
     return least < 0.12 ? best : undefined;
   }
 
-  private draw(t: Seen, m: Memory, flat: boolean, plain: number, steam: boolean, dt: number, building: boolean) {
+  private draw(t: Seen, m: Memory, big: number, plain: number, steam: boolean, dt: number, building: boolean) {
     const { a, b, world: w } = this, n = this.size(t), tint = this.tints[w.livery(t.owner)], p = t.path;
-    if (flat) {
-      // Its lamp is still drawn from here, so which way it faces has to keep up.
-      m.yaw = this.pose(p, m.s - 0.5, m, 0.31);
-      this.lamp(m, m.yaw, Math.atan2(b.y, 0.62));
-      const l = Math.min(n, 9), head = this.pose(p, m.s - 0.9, m, 0.6);
-      this.arrows.push(a.x, a.y + 0.3, a.z, head, tint, 0, 1, 1, 1, 0, 0, 1.3, 1, 1.3);
-      for (let k = 1; k < l; k += 2) { const yaw = this.pose(p, m.s - 1 - k * 1.2, m, 0.6); this.dashes.push(a.x, a.y + 0.3, a.z, yaw, tint, 0, 1, 1, 1, 0, 0, 1.15, 1, 1); }
-      if (t.state === 'flagged' || this.stuck.has(t.id)) { this.pose(p, m.s - 0.9, m, 0.6); this.flags.push(a.x, a.y + 0.4, a.z, 0, tint, w.now * 2, 1, 1, 1, 0, 0, 4); }
-      return;
-    }
     const dry = w.fuelOf(t, m.s) <= 0 && ENGINES[t.engine].fuel !== 'wire', roll = m.s / 0.1;
     let last = NaN, tight = 0;
-    for (let k = 0; k < n; k++) {
-      const car = k - 1, at = m.s - 0.5 - k;
+    // The wagons left out are picked evenly along the train.
+    const show = this.show(n);
+    for (let k = 0; k < show; k++) {
+      const car = !k ? -1 : show === n ? k - 1 : Math.floor(((k - 0.5) * (n - 1)) / (show - 1)), at = m.s - (k + 0.5) * big;
       if (at < -0.45) continue;
-      let yaw = this.pose(p, at, m, 0.31);
+      let yaw = this.pose(p, at, m, 0.31 * big);
       const y = a.y + RIDE, pitch = Math.atan2(b.y, 0.62);
       if (!Number.isNaN(last)) { let d = yaw - last; if (d > Math.PI) d -= 6.283; if (d < -Math.PI) d += 6.283; tight += (d - tight) * 0.6; }
       last = yaw;
@@ -161,29 +162,29 @@ export class TrainView {
       const x = a.x, z = a.z;
       if (car < 0) {
         m.yaw = yaw;
-        this.lamp(m, yaw, pitch);
+        this.lamp(m, yaw, pitch, big);
         const beat = m.v > 0.05 ? Math.sin(m.s * 5) * 0.012 : Math.sin(w.now * 2.6 + t.id) * 0.005, sag = dry ? 0.88 : 1;
         // Leaning back as it pulls away, and forward as it stops.
         const pull = Math.max(-1, Math.min(1, (m.v - (m.at || m.v)) / Math.max(dt, 0.004) / 3)); m.at = m.v; m.tip += (pull * 0.035 - m.tip) * Math.min(1, dt * 7);
-        this.engines[t.engine][plain].push(x, y, z, yaw, tint, roll, 1, 1, 1, pitch + m.tip + (dry ? -0.05 : 0), lean, 1, sag + beat, 1);
+        this.engines[t.engine][plain].push(x, y, z, yaw, tint, roll, 1, 1, 1, pitch + m.tip + (dry ? -0.05 : 0), lean, big, (sag + beat) * big, big);
         this.smoke(t, m, x, y, z, yaw, dry, steam, dt);
-        if (t.state === 'flagged' || this.stuck.has(t.id)) this.flags.push(x, y + 0.75, z, 0, tint, w.now * 2.4, 1);
-        if (this.selected.has(t.id) || this.hovered === t.id) this.rings.push(x, y + 1.5 + Math.sin(w.now * 4) * 0.08, z, -0.3 + Math.sin(w.now * 1.7) * 0.4, tint, 0, 1, 1, 1, 0, 0, this.selected.has(t.id) ? 1 : 0.7);
+        if (t.state === 'flagged' || this.stuck.has(t.id)) this.flags.push(x, y + 0.75 * big, z, 0, tint, w.now * 2.4, 1, 1, 1, 0, 0, big);
+        if (this.selected.has(t.id) || this.hovered === t.id) this.rings.push(x, y + (1.5 + Math.sin(w.now * 4) * 0.08) * big, z, -0.3 + Math.sin(w.now * 1.7) * 0.4, tint, 0, 1, 1, 1, 0, 0, (this.selected.has(t.id) ? 1 : 0.7) * big);
       } else {
         const c = t.cars[car];
         // Turned end for end, its wheels and leaning go the other way round too, and so does what's in it.
         const like = looks(t.id, car), e = like.turned ? -1 : 1, face = e < 0 ? yaw + Math.PI : yaw;
-        this.wagons[c.kind][plain].push(x, y, z, face, tint, e * roll, 1, like.fittings, 1, e * pitch, e * lean);
-        if (c.good && c.n > 0) this.cargo[c.good][plain].push(x, y, z, face, tint, 0, 1, Math.min(1, c.n / this.world.holds(t.owner, c.kind)), 1, e * pitch, e * lean);
+        this.wagons[c.kind][plain].push(x, y, z, face, tint, e * roll, 1, like.fittings, 1, e * pitch, e * lean, big);
+        if (c.good && c.n > 0) this.cargo[c.good][plain].push(x, y, z, face, tint, 0, 1, Math.min(1, c.n / this.world.holds(t.owner, c.kind)), 1, e * pitch, e * lean, big);
       }
       yaw = 0;
     }
     void building;
   }
   /** From the engine's middle in `a`, out to the lamp on its nose, up or down with the slope. */
-  private lamp(m: Memory, yaw: number, pitch: number) {
-    const out = 0.66 * Math.cos(pitch);
-    m.pitch = pitch; m.lx = this.a.x + Math.cos(yaw) * out; m.ly = this.a.y + RIDE + 0.46 + 0.66 * Math.sin(pitch); m.lz = this.a.z + Math.sin(yaw) * out;
+  private lamp(m: Memory, yaw: number, pitch: number, big: number) {
+    const out = 0.66 * big * Math.cos(pitch);
+    m.pitch = pitch; m.lx = this.a.x + Math.cos(yaw) * out; m.ly = this.a.y + RIDE + (0.46 + 0.66 * Math.sin(pitch)) * big; m.lz = this.a.z + Math.sin(yaw) * out;
   }
   /** Puts a carriage's middle in `a`, and the way it climbs in `b`. Gives the way it looks. */
   private pose(p: Seen['path'], s: number, m: Memory, half: number) {
@@ -228,13 +229,13 @@ export class TrainView {
 
   /** The train nearest the pointer, among those drawn close to it. */
   pick(px: number, py: number, project: (x: number, y: number, z: number) => [number, number, boolean], scale: number): number {
-    let best = 0, least = Math.max(15, 0.62 * scale);
+    let best = 0, least = Math.max(15, 0.62 * this.big * scale);
     for (const t of this.world.trains.values()) {
       const m = this.drawn.get(t.id);
       if (!m || m.hidden) continue;
       const [hx, hy, ok] = project(m.x, m.y + 0.5, m.z);
-      if (!ok || Math.hypot(hx - px, hy - py) > (this.size(t) + 1.5) * scale + 20) continue;
-      for (let k = 0; k < this.size(t); k++) { sample(t.path, m.s - 0.5 - k, this.a); const [x, y] = project(this.a.x + m.ox, this.a.y + 0.45, this.a.z + m.oz), d = Math.hypot(x - px, y - py); if (d < least) { least = d; best = t.id; } }
+      if (!ok || Math.hypot(hx - px, hy - py) > (this.size(t) + 1.5) * this.big * scale + 20) continue;
+      for (let k = 0; k < this.show(this.size(t)); k++) { sample(t.path, m.s - (k + 0.5) * this.big, this.a); const [x, y] = project(this.a.x + m.ox, this.a.y + 0.45, this.a.z + m.oz), d = Math.hypot(x - px, y - py); if (d < least) { least = d; best = t.id; } }
     }
     return best;
   }

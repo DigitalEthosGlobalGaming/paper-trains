@@ -4,6 +4,7 @@ import { setting } from '../settings.ts';
 import type { World } from '../state/world.ts';
 import { prestigeIcon } from './art.ts';
 import { bar, div, el, fill, span } from './dom.ts';
+import { picture } from './icons.ts';
 
 /** Pictures are picked up from the stickers folder by name, such as coal.png, or coal-3.png for one level. */
 const ART = import.meta.glob('../stickers/*.{png,webp,svg}', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
@@ -11,15 +12,17 @@ const art = new Map(Object.entries(ART).map(([path, url]) => [path.slice(path.la
 
 export const miles = () => setting<string>('units') === 'miles';
 export function sticker(f: Family, level: number) {
-  const url = art.get(`${f.id}-${level}`) ?? art.get(f.id);
+  // Signals have no drawn sticker yet, so the signal itself stands in.
+  const url = art.get(`${f.id}-${level}`) ?? art.get(f.id) ?? (f.goal === 'signals' ? picture('block') : undefined);
   return div(`sticker${url ? '' : ' blank'}`, url ? el('img', { src: url, alt: '', draggable: false }) : span('', f.name));
 }
 export function tally(w: World): Tally {
   const me = w.me;
-  let trains = 0, decor = 0;
+  let trains = 0, decor = 0, signals = 0;
   for (const t of w.trains.values()) if (w.mine(t)) trains++;
   for (const s of w.track.stops.values()) if (w.mine(s) && s.kind === 'decor') decor++;
-  return { got: me.got, trains, earning: earning(me.income), decor, far: me.far };
+  for (const s of w.track.signals.values()) if (w.mine(s)) signals++;
+  return { got: me.got, trains, earning: earning(me.income), decor, signals, far: me.far };
 }
 export const title = (m: Milestone) => `${m.family.name}${m.family.steps.length > 1 ? ` ${m.level}` : ''}`;
 

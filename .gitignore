@@ -5,3 +5,5 @@ saves
 *.log
 test-out
 release
+.wrangler
+.dev.vars

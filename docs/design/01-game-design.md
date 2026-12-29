@@ -158,7 +158,8 @@ Each player earns their own. All the numbers are in `src/sim/progress.ts`.
 | --- | --- | --- |
 | First delivery | 1 | |
 | Kinds of goods delivered | 2, 4, 6, 9, 12 | Fuel stop at 2, storage yards at 4 |
-| Trains owned | 2, 3, 5, 10, 20, 30 | Block signals at 2; sidings, copying routines and `foreach` at 3; `when` at 5; chain signals at 10; priority signals at 30 |
+| Trains owned | 2, 3, 5, 10, 20, 30 | Block signals at 2; sidings, copying routines and `foreach` at 3; `when` at 5; priority signals at 30 |
+| Signals standing | 10 | Chain signals |
 | Money a minute, over the last 5 whole minutes | 200 to 8,000 | |
 | Decorations standing | 5, 15, 30, 60, 120 | |
 | Distance goods are carried | 10 to 2,500 km (or miles) | |

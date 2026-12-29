@@ -360,6 +360,10 @@ input[type='checkbox']:checked { background: var(--mustard) var(--image-tick) ce
 .bin:hover { opacity: 1; }
 .slot { display: inline-flex; align-items: center; gap: 3px; background: #fff9ec; color: var(--ink); padding: 2px 8px 3px; box-shadow: inset 0 1px 2px #0005; min-height: 26px; }
 .slot:hover { background: #ffe9ad; }
+.slot:not(.add)::after { content: '▾'; font-size: 11px; opacity: .55; margin-left: 1px; }
+.slot.add { background: none; box-shadow: none; border: 2px dashed currentColor; opacity: .7; font-size: 13px; padding-block: 0; }
+.slot.add:hover { background: #ffe9ad; color: var(--ink); opacity: 1; }
+.condition.term { background: #0000001c; padding: 3px 5px; }
 .slot.none { background: #ffd9c4; animation: want 1s infinite alternate; }
 @keyframes want { to { background: #ffb594; } }
 .slot .pic { width: 20px; height: 20px; }
@@ -381,6 +385,7 @@ input[type='checkbox']:checked { background: var(--mustard) var(--image-tick) ce
 .picker .head { font-size: 12px; color: var(--soft); padding: 6px 8px 2px; }
 .option { display: flex; align-items: center; gap: 8px; padding: 4px 10px; text-align: left; min-height: 32px; }
 .option:hover { background: #d29a3677; }
+.option.told { flex-wrap: wrap; column-gap: 8px; row-gap: 0; max-width: 280px; } .option.told small { flex-basis: 100%; margin: 0; color: var(--soft); }
 .option small { margin-left: auto; font-size: 11px; }
 
 /* ---- The menu */

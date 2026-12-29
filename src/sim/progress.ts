@@ -21,7 +21,7 @@ export const deliverPoints = (level: number) => level + 1;
 
 /** One step: how much it needs, the Prestige it gives, and what it unlocks. */
 type Step = [need: number, points: number, unlocks?: string[]];
-export type Goal = 'deliver' | 'first' | 'kinds' | 'trains' | 'earn' | 'decor' | 'distance';
+export type Goal = 'deliver' | 'first' | 'kinds' | 'trains' | 'earn' | 'decor' | 'distance' | 'signals';
 export interface Family { id: string; name: string; goal: Goal; good?: GoodId; steps: Step[] }
 
 /** What delivering a good unlocks on the way, by level. */
@@ -30,7 +30,8 @@ const ALSO: Partial<Record<GoodId, Record<number, string[]>>> = { passengers: { 
 export const FAMILIES: Family[] = [
   { id: 'first', name: 'First delivery', goal: 'first', steps: [[1, 1]] },
   { id: 'kinds', name: 'Mixed goods', goal: 'kinds', steps: [[2, 1, ['fuel']], [4, 3, ['yard']], [6, 4], [9, 6], [12, 8]] },
-  { id: 'trains', name: 'A growing fleet', goal: 'trains', steps: [[2, 1, ['block']], [3, 2, ['siding', 'copy', 'each']], [5, 2, ['when']], [10, 4, ['chain']], [20, 6], [30, 8, ['priority']]] },
+  { id: 'trains', name: 'A growing fleet', goal: 'trains', steps: [[2, 1, ['block']], [3, 2, ['siding', 'copy', 'each']], [5, 2, ['when']], [10, 4], [20, 6], [30, 8, ['priority']]] },
+  { id: 'signals', name: 'Signal box', goal: 'signals', steps: [[10, 2, ['chain']]] },
   { id: 'earn', name: 'Takings', goal: 'earn', steps: [[200, 2], [500, 3], [1000, 4], [2000, 5], [4000, 6], [8000, 8]] },
   { id: 'decor', name: 'Pretty as a picture', goal: 'decor', steps: [[5, 1], [15, 2], [30, 3], [60, 4], [120, 6]] },
   /** In kilometres. */
@@ -46,7 +47,7 @@ export const MILESTONE: Record<string, Milestone> = Object.fromEntries(MILESTONE
 export const SQUARE_KM = 0.1;
 
 /** How much of a milestone's need a player has so far. */
-export interface Tally { got: Partial<Record<GoodId, number>>; trains: number; earning: number; decor: number; /** Squares that goods have been carried. */ far: number }
+export interface Tally { got: Partial<Record<GoodId, number>>; trains: number; earning: number; decor: number; /** Signals standing. */ signals: number; /** Squares that goods have been carried. */ far: number }
 export function reached(m: Milestone, t: Tally): number {
   switch (m.family.goal) {
     case 'deliver': return t.got[m.family.good!] ?? 0;
@@ -55,6 +56,7 @@ export function reached(m: Milestone, t: Tally): number {
     case 'trains': return t.trains;
     case 'earn': return t.earning;
     case 'decor': return t.decor;
+    case 'signals': return t.signals;
     case 'distance': return t.far * SQUARE_KM;
   }
 }
@@ -72,6 +74,7 @@ export function needText(m: Milestone, miles = false): string {
     case 'trains': return `Have ${n} trains`;
     case 'earn': return `Earn ${n} a minute, over 5 minutes`;
     case 'decor': return `Place ${n} decorations`;
+    case 'signals': return `Place ${n} signals`;
     case 'distance': return `Carry goods ${Math.round(inUnit(m.need, miles)).toLocaleString('en')} ${miles ? 'miles' : 'km'}`;
   }
 }
