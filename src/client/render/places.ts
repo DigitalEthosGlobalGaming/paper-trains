@@ -1,13 +1,21 @@
 /** Towns, what's waiting at them, everything players build beside the track, and what grows between. */
 import * as T from 'three';
-import { BUILDINGS, FUEL_STOP, GOODS, LIVERIES, LOAD, SHEET, YARD, type BuildingId, type GoodId, type SignalKind } from '../../sim/data.ts';
+import { flat, PIC, upright } from './art.ts';
+
+/** The painted cut-outs stood in each planted decoration: which picture, where, and how big. */
+const PLANTED: Partial<Record<DecorId, [cell: number, x: number, z: number, size: number][]>> = {
+  flowers: [[PIC.flower, -0.17, -0.05, 0.42], [PIC.flower + 1, 0.18, -0.1, 0.4], [PIC.flower + 2, 0.02, 0.16, 0.44], [PIC.flower + 3, 0.16, 0.14, 0.36], [PIC.flower + 4, -0.14, 0.18, 0.34]],
+  ferns: [[PIC.fern, -0.12, -0.04, 0.62], [PIC.fern + 1, 0.16, 0.08, 0.52], [PIC.fern, 0, 0.18, 0.4]],
+  reeds: [[PIC.reed, -0.12, -0.02, 0.72], [PIC.reed + 1, 0.14, 0.04, 0.62], [PIC.reed, 0.02, 0.17, 0.5]],
+};
+import { BUILDINGS, FUEL_STOP, GOODS, LIVERIES, LOAD, SHEET, YARD, type BuildingId, type DecorId, type GoodId, type SignalKind } from '../../sim/data.ts';
 import { cellOf, DX, DY, goingDir, goingNode, hash, nx, ny, nz, step } from '../../sim/grid.ts';
 import type { Town } from '../../sim/sim.ts';
 import type { Signal, Stop } from '../../sim/track.ts';
 import type { World } from '../state/world.ts';
 import type { Effects } from './effects.ts';
 import { STEP, type Growth } from './ground.ts';
-import { BARREL, BUILDING_MODELS, BUNTING, CARGO_MODELS, CRATE, DEPOT, FUEL, GATE_MODEL, PLATFORM, SIDING, SIGNALS, SUBSTATION_MODEL, WAYPOINT, YARD_MODEL, type Recipe } from './models.ts';
+import { BARREL, BUILDING_MODELS, BUNTING, CARGO_MODELS, CRATE, DECOR_MODELS, DEPOT, FUEL, GATE_MODEL, PLATFORM, SIDING, SIGNALS, SUBSTATION_MODEL, WAYPOINT, YARD_MODEL, type Recipe } from './models.ts';
 import { Batch, fold, paperMaterial, rgb, swaying, type Colour } from './paper.ts';
 import type { TrainView } from './trains.ts';
 
@@ -27,7 +35,10 @@ export class PlaceView {
   private tints = LIVERIES.map(l => rgb(l as Colour));
   private world: World; private trains: TrainView; private effects: Effects;
   private grows = new Map<string, Growth[]>();
-  private growers: Record<Growth['kind'], T.InstancedMesh[]> = { tree: [], pine: [], rock: [], tuft: [] };
+  private growers: Record<Growth['kind'], T.InstancedMesh[]> = { tree: [], pine: [], rock: [], plant: [], litter: [] };
+  /** How much of the small stuff to draw, from none to all of it. */
+  set cover(v: number) { if (v !== this.share) { this.share = v; this.rough = true; } }
+  private share = 1;
   private grown = { x: 1e9, z: 0, far: 0 };
   private rough = true;
   /** Signals that have just changed, for the sound of it. */
@@ -35,6 +46,7 @@ export class PlaceView {
   hidden = new Set<number>();
 
   constructor(world: World, trains: TrainView, effects: Effects) {
+    this.scatter();
     this.world = world; this.trains = trains; this.effects = effects;
     world.on('track', () => { this.rough = true; });
     world.on('stop', () => { this.rough = true; });
@@ -86,14 +98,19 @@ export class PlaceView {
   /** Whether a sheet is still turning over, so nothing stands on it yet. */
   waiting: (sx: number, sy: number) => boolean = () => false;
   /** The models trees and rocks are made of, once they've loaded. */
-  seed(kind: Growth['kind'], geometries: T.BufferGeometry[], simpler?: (g: T.BufferGeometry) => T.BufferGeometry) {
-    const bend = { tree: 0.05, pine: 0.038, tuft: 0.55, rock: 0 }[kind], wind = bend ? swaying(bend) : undefined;
-    for (const g of geometries) { const m = new T.InstancedMesh(g, wind?.material ?? paperMaterial(), 256); if (wind) m.customDepthMaterial = wind.depth; m.count = 0; m.castShadow = kind !== 'tuft'; m.receiveShadow = true; m.frustumCulled = false; m.userData = { near: g, far: simpler?.(g) ?? g }; this.growers[kind].push(m); this.group.add(m); }
+  seed(kind: 'tree' | 'pine' | 'rock', geometries: T.BufferGeometry[], simpler?: (g: T.BufferGeometry) => T.BufferGeometry) {
+    const bend = { tree: 0.05, pine: 0.038, rock: 0 }[kind], wind = bend ? swaying(bend) : undefined;
+    for (const g of geometries) { const m = new T.InstancedMesh(g, wind?.material ?? paperMaterial(), 256); if (wind) m.customDepthMaterial = wind.depth; m.count = 0; m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; m.userData = { near: g, far: simpler?.(g) ?? g }; this.growers[kind].push(m); this.group.add(m); }
     this.rough = true;
+  }
+  /** The cut-outs that stand and lie about. */
+  private scatter() {
+    for (const [kind, first, many, make] of [['plant', PIC.grass, PIC.leaves, upright], ['litter', PIC.leaves, PIC.puff - PIC.leaves, flat]] as const)
+      for (let i = 0; i < many; i++) { const [g, material] = make(first + i), m = new T.InstancedMesh(g, material, 64); m.count = 0; m.receiveShadow = true; m.frustumCulled = false; m.userData = { near: g, far: g }; this.growers[kind].push(m); this.group.add(m); }
   }
   private regrow(cx: number, cz: number, distance: number) {
     const w = this.world, reach = Math.max(40, distance * 1.35) + 14, n = new Map<T.InstancedMesh, number>(), m = new T.Matrix4(), q = new T.Quaternion(), up = new T.Vector3(0, 1, 0), p = new T.Vector3(), z = new T.Vector3();
-    for (const l of Object.values(this.growers)) for (const x of l) { n.set(x, 0); x.geometry = distance > 52 ? x.userData.far : x.userData.near; }
+    for (const l of Object.values(this.growers)) for (const x of l) { n.set(x, 0); x.geometry = distance / this.fine > 52 ? x.userData.far : x.userData.near; }
     const near = (x: number, y: number) => { for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) if (w.track.levels.has((x + i) * 16384 + y + j) || w.track.cells.has((x + i) * 16384 + y + j)) return Math.abs(i) + Math.abs(j) < 1 ? 2 : 1; return 0; };
     for (const [k, l] of this.grows) {
       const [sx, sy] = k.split(',').map(Number);
@@ -101,17 +118,20 @@ export class PlaceView {
       const since = this.sprouting.has(k) ? this.clock - this.sprouting.get(k)! : 9;
       for (const g of l) {
         if (Math.abs(g.x - cx) > reach || Math.abs(g.z - cz) > reach) continue;
-        if ((g.kind === 'tuft' && distance > 70) || (g.kind === 'rock' && distance > 190)) continue;
+        if (g.kind === 'rock' && distance > 190 * this.fine) continue;
+        const small = g.kind === 'plant' || g.kind === 'litter';
+        // Grass, reeds and ferns are seen from further than flowers and what has fallen.
+        if (small && (g.rank! > this.share || distance > (g.kind === 'plant' && g.look < PIC.clover && (g.look < PIC.flower || g.look >= PIC.fern) ? 90 : 62) * this.fine)) continue;
         const beside = near(Math.floor(g.at / 16384), g.at % 16384);
         // Track clears its own square, and trees beside it are pruned.
         if (beside === 2 || w.track.levels.has(g.at) || w.track.cells.has(g.at)) continue;
         const all = this.growers[g.kind];
         if (!all.length) continue;
-        const mesh = all[g.look % all.length], i = n.get(mesh)!;
+        const mesh = all[(g.kind === 'litter' ? g.look - PIC.leaves : g.look) % all.length], i = n.get(mesh)!;
         if (i >= mesh.instanceMatrix.count) { const bigger = new T.InstancedBufferAttribute(new Float32Array(mesh.instanceMatrix.count * 32), 16); (bigger.array as Float32Array).set(mesh.instanceMatrix.array); mesh.instanceMatrix = bigger; }
         let s = g.size * (beside ? 0.72 : 1);
         if (since < 1.2) { const t = Math.min(1, Math.max(0, (since - Math.abs(g.x - (sx + 0.5) * S) / S * 1.3) / 0.45)); if (!t) continue; s *= 1 + 2.4 * (t - 1) ** 3 + 1.4 * (t - 1) ** 2; }
-        m.compose(p.set(g.x, g.y, g.z), q.setFromAxisAngle(up, g.turn), z.set(s, s, s));
+        m.compose(p.set(g.x, g.y, g.z), q.setFromAxisAngle(up, g.kind === 'plant' ? 0 : g.turn), z.set(s, s, s));
         mesh.setMatrixAt(i, m);
         n.set(mesh, i + 1);
       }
@@ -119,22 +139,27 @@ export class PlaceView {
     for (const [mesh, count] of n) { mesh.count = count; mesh.visible = count > 0; mesh.instanceMatrix.needsUpdate = true; }
   }
 
+  /** How far off things stay detailed: 1 is usual. */
+  set detail(v: number) { if (v !== this.fine) { this.fine = v; this.rough = true; } }
+  private fine = 1;
   update(dt: number, cx: number, cz: number, distance: number) {
     this.clock += dt;
+    const lod = distance / this.fine;
     const g = this.grown;
     for (const [k, at] of this.sprouting) { this.rough = true; if (this.clock - at > 1.3) this.sprouting.delete(k); }
     if (this.rough || Math.hypot(cx - g.x, cz - g.z) > 9 || distance > g.far * 1.12 || distance < g.far * 0.6) { this.rough = false; this.grown = { x: cx, z: cz, far: distance }; this.regrow(cx, cz, distance); }
     const { world: w } = this, reach = Math.max(40, distance * 1.4) + 8, seen = (x: number, z: number, r = 0) => Math.abs(x - cx) < reach + r && Math.abs(z - cz) < reach + r;
     for (const b of this.batches.values()) b.clear();
-    for (const t of w.towns.values()) if (seen(t.x, t.y, 10) && !this.waiting(t.sx, t.sy)) this.town(t, dt, distance);
-    for (const s of w.track.stops.values()) if (s.kind !== 'platform' && seen(nx(s.node), ny(s.node), 6) && !(s.kind === 'gate' && this.waiting(Math.floor(nx(s.node) / S), Math.floor(ny(s.node) / S)))) this.stop(s, dt, distance);
-    for (const l of this.leaving) { l.t += dt / 0.28; this.flat = Math.max(0.01, 0.42 * (1 - l.t) ** 2); if (l.t < 1) this.stop(l.s, dt, distance); this.flat = undefined; }
+    for (const m of this.planted.values()) m.count = 0;
+    for (const t of w.towns.values()) if (seen(t.x, t.y, 10) && !this.waiting(t.sx, t.sy)) this.town(t, dt, lod);
+    for (const s of w.track.stops.values()) if (s.kind !== 'platform' && seen(nx(s.node), ny(s.node), 6) && !(s.kind === 'gate' && this.waiting(Math.floor(nx(s.node) / S), Math.floor(ny(s.node) / S)))) this.stop(s, dt, lod);
+    for (const l of this.leaving) { l.t += dt / 0.28; this.flat = Math.max(0.01, 0.42 * (1 - l.t) ** 2); if (l.t < 1) this.stop(l.s, dt, lod); this.flat = undefined; }
     if (this.leaving.length) this.leaving = this.leaving.filter(l => l.t < 1);
     this.flicked.length = 0;
-    if (distance < 130) for (const s of w.track.signals.values()) { const n = goingNode(s.at); if (seen(nx(n), ny(n))) this.signal(s, dt); }
+    if (lod < 130) for (const s of w.track.signals.values()) { const n = goingNode(s.at); if (seen(nx(n), ny(n))) this.signal(s, dt); }
     this.lit = this.lights[this.glow.colour];
     for (const i of this.glow.towns) { const t = w.towns.get(i); if (t) this.town(t, 0, 999); }
-    for (const i of this.glow.stops) { const s = w.track.stops.get(i); if (s) this.stop(s, 0, distance); }
+    for (const i of this.glow.stops) { const s = w.track.stops.get(i); if (s) this.stop(s, 0, lod); }
     for (const i of this.glow.signals) { const s = w.track.signals.get(i); if (s) this.signal(s, 0); }
     this.lit = undefined;
     for (const s of w.sheets.values()) if (!s.open && seen((s.sx + 0.5) * S, (s.sy + 0.5) * S, S / 2)) {
@@ -142,7 +167,21 @@ export class PlaceView {
       this.batch(`${s.hint}0`, () => BUILDING_MODELS[s.hint](0)).push((s.sx + 0.5) * S - 0.5, 0.02, (s.sy + 0.5) * S + 5, 0, this.tints[0], 0, 1, 1, 1, 0, -Math.PI / 2, 6.5, 6.5, 0.25);
     }
     for (const b of this.batches.values()) b.done();
+    for (const m of this.planted.values()) m.instanceMatrix.needsUpdate = true;
   }
+
+  private planted = new Map<number, T.InstancedMesh>();
+  private sprig(cell: number, x: number, y: number, z: number, size: number) {
+    let m = this.planted.get(cell);
+    if (!m || m.count >= m.instanceMatrix.count) {
+      const [g, material] = upright(cell), bigger = new T.InstancedMesh(g, material, m ? m.instanceMatrix.count * 2 : 64);
+      if (m) { (bigger.instanceMatrix.array as Float32Array).set(m.instanceMatrix.array); bigger.count = m.count; this.group.remove(m); m.dispose(); } else bigger.count = 0;
+      bigger.receiveShadow = true; bigger.frustumCulled = false;
+      this.planted.set(cell, (m = bigger)); this.group.add(m);
+    }
+    m.setMatrixAt(m.count++, this.matrix.makeScale(size, size, size).setPosition(x, y, z));
+  }
+  private matrix = new T.Matrix4();
 
   private town(t: Town, dt: number, distance: number) {
     const w = this.world;
@@ -190,6 +229,13 @@ export class PlaceView {
     // Buildings beside the track look back at it: their -z side is the track's.
     const facing = yaw - Math.PI / 2;
     switch (s.kind) {
+      case 'decor': {
+        const look = s.look ?? 'flowers';
+        this.batch(look, () => DECOR_MODELS[look]).push(x, y, z, yaw, tint, 0, 1, 1, up);
+        // Lit up to be chosen, it's only the folded part that glows.
+        if (!this.lit) for (const [cell, dx, dz, size] of PLANTED[look] ?? []) this.sprig(cell, x + dx, y + 0.08, z + dz, size * up);
+        return;
+      }
       case 'depot': this.batch('depot', () => DEPOT).push(x, 0, z, yaw, tint, 0, 1, 1, up); return;
       case 'fuel': { const f = (s.held ?? 0) / FUEL_STOP.holds; this.batch(`fuel${s.fuel}`, () => FUEL[s.fuel ?? 'coal']).push(sx, y, sz, facing, tint, 0, 1, f, up); return; }
       case 'siding': this.batch('siding', () => SIDING).push(sx, y, sz, facing, tint, 0, 1, 1, up); return;

@@ -128,6 +128,7 @@ Signals are little card semaphores. Arm **down** means stop and arm **up** means
 | Waiting siding | A named spot off the main line where trains can queue |
 | Storage yard | Holds your goods to transfer between your trains |
 | Waypoint | A named marker that routines can send trains through |
+| Decorations | Flowers, ferns, reeds, a bench and a lamp. They do nothing but look nice and count towards a milestone |
 | Signals, bridges, tunnels | As above |
 | Substation and overhead wire | Power for electric trains, fed by a town's power station |
 
@@ -147,25 +148,35 @@ Going past "pulls well" is allowed, and slows the train.
 
 **Fuel:** each engine has a tank that drains with distance. Empty, the train runs at **half speed** and keeps going. It can therefore always haul its own rescue coal. Your first fuel stop comes filled.
 
-## Milestones
+## Milestones and research
 
-Each player earns their own from their own deliveries. Unlocking is immediate and marked by a sticker in a book.
+Each player earns their own. All the numbers are in `src/sim/progress.ts`.
 
-| Deliver or do | Unlocks |
+**Milestones** are stickers in a book. Reaching one unlocks something, gives research points, or both.
+
+| Milestone | Levels | Unlocks |
+| --- | --- | --- |
+| First delivery | 1 | |
+| Kinds of goods delivered | 2, 4, 6, 9, 12 | Fuel stop at 2, storage yards at 4 |
+| Trains owned | 2, 3, 5, 10, 20, 30 | Block signals at 2; sidings, copying routines and `foreach` at 3; `when` at 5; chain signals at 10; priority signals at 30 |
+| Money a minute, over the last 5 whole minutes | 200 to 8,000 | |
+| Decorations standing | 5, 15, 30, 60, 120 | |
+| Distance goods are carried | 10 to 2,500 km (or miles) | |
+| Deliver a good, one family for each | 100, 500, 600, 1,100, 1,700 and so on, 8 levels | 100 passengers unlocks `if` |
+
+There is no milestone for holding money, so waiting about earns nothing.
+
+**Research** is a toy railway map. Points run a line on to the next station, and only stations next to yours show what they are.
+
+| Line | Stations |
 | --- | --- |
-| First delivery | Fuel stop |
-| 100 passengers | Block signals |
-| 100 coal | Conditions in routines (`if`) |
-| 3 trains running | Waiting sidings, copy and paste routines |
-| 200 logs | Big steam engine |
-| 200 planks | `when` overrides, waypoints |
-| 10 trains running | Chain signals, `closest()` |
-| 500 grain | Storage yards |
-| 500 bread | `most_wanted()` and `most_waiting()` |
-| 1,000 steel | Diesel engines, `let` and `while` |
-| 30 trains running | Priority signals |
-| 1,000 diesel | Heavy diesel |
-| 1,000 machine parts | Electric |
+| Engines | Big steam, diesel, heavy diesel, electric (which also needs top speed 4) |
+| Top speed | 10 levels of 5%, each half as dear again as the last |
+| Pulling away | 8 levels of 10% quicker acceleration |
+| Bigger loads | 8 levels of 10% more in every wagon |
+| Routine cards | `through` and waypoints, `closest`, most waiting and most wanted, `let` and `while` |
+
+Upgrades apply to all of a player's trains, including those already out.
 
 ## Co-op
 
@@ -185,7 +196,7 @@ One sheet. **Thistleford** (houses, post office) and **Cindermoor** (houses, coa
 2. Place a depot (available from the start), and assemble a little engine with two coaches.
 3. Give it the two-stop routine, shown as two cards.
 4. Watch it arrive and pay out.
-5. The first delivery unlocks the fuel stop. At 100 passengers, block signals unlock: add them, then a second train to haul coal. The face-down sheets light up.
+5. Deliver a second kind of goods and the fuel stop unlocks. Buy a second train and block signals unlock. The face-down sheets light up.
 
 ## Quality of life
 

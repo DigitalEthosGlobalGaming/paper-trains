@@ -1,36 +1,38 @@
 /** What the pointer does: laying track, placing signals and buildings, copying, clearing away, and choosing things to look at. */
 import * as T from 'three';
-import { COSTS, PAY, SHEET, type SignalKind, type StopKind } from '../../sim/data.ts';
+import { COSTS, DECOR_IDS, PAY, SHEET, type DecorId, type SignalKind, type StopKind } from '../../sim/data.ts';
 import { back, cell, cellOf, DX, DY, going, goingDir, goingNode, node, nx, ny, nz, step, turn } from '../../sim/grid.ts';
 import { findWay, meets, planSignal, planStop, planTrack, standsOn, stopCost } from '../../sim/rules.ts';
 import type { Command } from '../../sim/sim.ts';
 import { isPlatform, type Stop } from '../../sim/track.ts';
 import type { Game } from '../game.ts';
 import { STEP, Soup } from '../render/ground.ts';
-import { CHEVRON, DEPOT, FUEL, SIDING, SIGNALS, SUBSTATION_MODEL, WAYPOINT, YARD_MODEL, type Recipe } from '../render/models.ts';
+import { CHEVRON, DECOR_MODELS, DEPOT, FUEL, SIDING, SIGNALS, SUBSTATION_MODEL, WAYPOINT, YARD_MODEL, type Recipe } from '../render/models.ts';
 import { Batch, fold, rgb, type Colour } from '../render/paper.ts';
 import { TrackView } from '../render/track.ts';
 import { LIVERIES } from '../../sim/data.ts';
 
-export type Tool = 'look' | 'track' | 'signals' | 'structures' | 'wires' | 'copy' | 'paste' | 'remove';
-export type Built = Exclude<StopKind, 'platform' | 'gate'>;
+export type Tool = 'look' | 'track' | 'signals' | 'structures' | 'wires' | 'decor' | 'copy' | 'paste' | 'remove';
+export type Built = Exclude<StopKind, 'platform' | 'gate' | 'decor'>;
 export const BUILT: [kind: Built, fuel: 'coal' | 'diesel' | undefined, name: string, picture: string, lock: string][] = [
   ['depot', undefined, 'Depot', 'depot', ''], ['fuel', 'coal', 'Coal stop', 'coalstop', 'fuel'], ['fuel', 'diesel', 'Diesel stop', 'dieselstop', 'fuel'], ['siding', undefined, 'Waiting siding', 'siding', 'siding'],
   ['yard', undefined, 'Storage yard', 'yard', 'yard'], ['waypoint', undefined, 'Waypoint', 'waypoint', 'waypoint'], ['substation', undefined, 'Substation', 'substation', 'substation'],
 ];
 export const KINDS: [SignalKind, string][] = [['block', 'Block signal'], ['chain', 'Chain signal'], ['priority', 'Priority signal']];
 interface Layout { edges: [number, number, number, number, number, number][]; signals: [number, number, number, number, SignalKind][]; w: number; h: number }
-export interface Hint { text: string; cost?: number; bad?: boolean; at: { x: number; y: number; z: number } }
+export interface Hint { text: string; cost?: number; /** Money that would come back. */ gain?: number; bad?: boolean; at: { x: number; y: number; z: number } }
 
 export class Tools {
   tool: Tool = 'look';
   kind: SignalKind = 'block';
   built = 0;
+  /** Which decoration. */
+  decor = 0;
   /** How many steps above the ground new track ends. */
   up = 0;
   hint?: Hint;
   /** What's under the pointer, when only looking. */
-  over: { train?: number; stop?: number; town?: number; sheet?: string; /** Its name in routines. */ place?: string } = {};
+  over: { train?: number; stop?: number; town?: number; gate?: number; sheet?: string; /** Its name in routines. */ place?: string } = {};
   private game: Game;
   private marks: T.Group;
   private from?: number;
@@ -78,10 +80,11 @@ export class Tools {
     return true;
   }
   /** Whether what's being placed can be turned. */
-  get turns() { return this.tool === 'structures' || this.tool === 'paste' || this.tool === 'signals'; }
+  get turns() { return this.tool === 'structures' || this.tool === 'decor' || this.tool === 'paste' || this.tool === 'signals'; }
   /** The next kind of signal or structure. */
   next(by: number) {
     if (this.tool === 'signals') { const l = KINDS.filter(([k]) => this.game.world.has(k)); if (l.length) this.kind = l[(l.findIndex(([k]) => k === this.kind) + by + l.length) % l.length][0]; }
+    else if (this.tool === 'decor') this.decor = (this.decor + by + DECOR_IDS.length) % DECOR_IDS.length;
     else if (this.tool === 'structures') { this.built = (this.built + by + BUILT.length) % BUILT.length; this.spun = undefined; this.sides = 0; }
     this.stale = true;
   }
@@ -157,7 +160,7 @@ export class Tools {
     if (this.tool === 'look') this.look();
     else if (this.tool === 'track' || this.tool === 'wires') this.track(x, z);
     else if (this.tool === 'signals') this.signal(at);
-    else if (this.tool === 'structures') this.place(at, x, z);
+    else if (this.tool === 'structures' || this.tool === 'decor') this.place(at, x, z);
     else if (this.tool === 'paste') this.paste(x, z);
     else this.area(x, z);
     this.flush();
@@ -177,12 +180,15 @@ export class Tools {
     const t = game.picking ? 0 : game.scene.trains.pick(this.last[0], this.last[1], (x, y, z) => v.project(x, y, z), v.camera.projectionMatrix.elements[5] * innerHeight / 2 / v.cfar);
     if (t) over.train = t;
     else if (this.at) {
-      const x = Math.round(this.at.x), z = Math.round(this.at.z), o = w.track.cells.get(cell(x, z));
-      const near = o ?? [[0, 1], [1, 1], [0, 2]].map(([a, b]) => w.track.cells.get(cell(x + a, z + b))).find(q => q !== undefined && q < 0);
-      if (near !== undefined && near > 0) { const s = w.track.stops.get(near); if (s?.kind === 'platform') over.town = s.of; else if (s?.kind === 'gate') { const [a, b] = [Math.floor(s.of! / 16384) - 8192, (s.of! % 16384) - 8192]; over.sheet = `${a},${b}`; over.place = s.name; } else if (s) over.stop = s.id; }
-      else if (near !== undefined) over.town = -1 - near;
-      else if (w.track.stopAt.get(node(x, z, w.ground.high(x, z)))?.[0] && !isPlatform(w.track.stopAt.get(node(x, z, w.ground.high(x, z)))![0])) over.stop = w.track.stopAt.get(node(x, z, w.ground.high(x, z)))![0].id;
-      else { const k = `${Math.floor(x / SHEET.size)},${Math.floor(z / SHEET.size)}`, s = w.sheets.get(k); if (s && !s.open) over.sheet = k; }
+      const x = Math.round(this.at.x), z = Math.round(this.at.z), here = w.track.stopAt.get(node(x, z, w.ground.high(x, z)))?.[0];
+      const near = w.track.cells.get(cell(x, z)), s = near !== undefined && near > 0 ? w.track.stops.get(near) : undefined;
+      // Towns and gates go by what's drawn under the pointer, so the land between their buildings picks nothing.
+      const solid = this.solid();
+      if (s && s.kind !== 'platform' && s.kind !== 'gate') over.stop = s.id;
+      else if (solid?.town) over.town = solid.town;
+      else if (solid?.gate) { const g = solid.gate, [a, b] = [Math.floor(g.of! / 16384) - 8192, (g.of! % 16384) - 8192]; over.gate = g.id; over.sheet = `${a},${b}`; over.place = g.name; }
+      else if (here && !isPlatform(here)) over.stop = here.id;
+      else { const k = `${Math.floor(x / SHEET.size)},${Math.floor(z / SHEET.size)}`, q = w.sheets.get(k); if (q && !q.open) over.sheet = k; }
     }
     over.place ??= over.town ? w.towns.get(over.town)?.name : over.stop ? w.track.stops.get(over.stop)?.name : undefined;
     if (game.picking) this.aim(over);
@@ -190,11 +196,31 @@ export class Tools {
       // Whatever a click would choose is lit, gently.
       const g = game.scene.places.glow;
       g.soft = true; g.colour = 'gold';
-      if (over.town) g.towns.add(over.town); else if (over.stop) g.stops.add(over.stop);
+      if (over.town) g.towns.add(over.town); else if (over.stop ?? over.gate) g.stops.add((over.stop ?? over.gate)!);
     }
     document.body.classList.toggle('can-pick', game.picking && !!over.place);
     this.over = over;
     game.scene.trains.hovered = over.train ?? 0;
+  }
+
+  /** The town building, station or gate the pointer is on, taking the nearest if there's more than one. */
+  private solid(): { town?: number; gate?: Stop } | undefined {
+    const { world: w, scene } = this.game, [px, py] = this.last, at = this.at!;
+    let best: { town?: number; gate?: Stop } | undefined, least = Infinity;
+    const box = (x0: number, z0: number, x1: number, z1: number, high: number, what: { town?: number; gate?: Stop }, base = 0) => { const d = scene.view.hits(px, py, x0, base - 0.1, z0, x1, base + high, z1); if (d !== undefined && d < least) { least = d; best = what; } };
+    for (const t of w.towns.values()) {
+      if (Math.abs(t.x - at.x) > 24 || Math.abs(t.y - at.z) > 24) continue;
+      for (const b of t.buildings) box(b.x - 0.4, b.y - 0.4, b.x + b.w - 0.6, b.y + b.h - 0.6, b.id === 'houses' ? 0.9 : 1.3, { town: t.id });
+      // The station down the middle, between its two platforms.
+      const x = t.along ? t.x : t.x - t.length / 2, z = t.along ? t.y - t.length / 2 : t.y;
+      if (t.along) box(x - 0.5, z - 0.2, x + 0.5, z + t.length + 0.2, 1, { town: t.id }); else box(x - 0.2, z - 0.5, x + t.length + 0.2, z + 0.5, 1, { town: t.id });
+    }
+    for (const g of w.track.stops.values()) {
+      if (g.kind !== 'gate') continue;
+      const x = nx(g.node), z = ny(g.node);
+      if (g.dir) box(x - 0.8, z, x + 0.8, z + g.length, 1.65, { gate: g }); else box(x, z - 0.8, x + g.length, z + 0.8, 1.65, { gate: g });
+    }
+    return best;
   }
 
   /** While a place is being chosen for a routine: finds the one under the pointer, or close to it, and lights it up. */
@@ -295,15 +321,16 @@ export class Tools {
     return { list: [...before.flat(), ...list], ahead, behind };
   }
   private place(at: { x: number; z: number; y: number }, x: number, z: number) {
-    const w = this.game.world, [kind, fuel, name, , lock] = this.structure, me = LIVERIES[w.livery(w.you)] as Colour;
+    const look: DecorId | undefined = this.tool === 'decor' ? DECOR_IDS[this.decor] : undefined;
+    const w = this.game.world, [kind, fuel, name, , lock]: [Built | 'decor', 'coal' | 'diesel' | undefined, string, string, string] = look ? ['decor', undefined, look, '', ''] : this.structure, me = LIVERIES[w.livery(w.you)] as Colour;
     this.shape();
     let n = node(x, z, 0), d = this.spun ?? 0;
     if (kind === 'depot') {
       // Its doors open on to track that's beside it, if there is any.
       if (this.spun === undefined) { const near = [0, 2, 4, 6].filter(q => w.track.adj.has(step(n, q))); d = near.find(q => (w.track.adj.get(step(n, q)) ?? []).some((e, i) => e && turn(q, i) <= 1)) ?? near[0] ?? this.shown; }
-    } else if (kind !== 'substation') {
+    } else if (kind !== 'substation' && kind !== 'decor') {
       const m = this.nearest(at, q => w.track.degree(q) > 0 && !w.track.insidePlatform(q));
-      if (m < 0) { this.hint = { text: 'Place it on track', bad: true, at: { x, y: at.y + 0.8, z } }; this.model(name, STANDS[kind](fuel)).push(x, at.y, z, 0, rgb('brick'), 0, 1, 1, 1); return; }
+      if (m < 0) { this.hint = { text: 'Place it on track', bad: true, at: { x, y: at.y + 0.8, z } }; this.model(name, STANDS[kind as Built](fuel)).push(x, at.y, z, 0, rgb('brick'), 0, 1, 1, 1); return; }
       n = m;
       const free = [0, 1, 2, 3, 4, 5, 6, 7].filter(q => !planStop(w.board, kind, n, q));
       const lean = (q: number) => (DX[q] * (at.x - nx(n)) + DY[q] * (at.z - ny(n))) / Math.hypot(DX[q], DY[q]) - (q & 1 ? 0.12 : 0);
@@ -311,13 +338,13 @@ export class Tools {
       if (this.sides && free.length) d = free[(((free.indexOf(d) + this.sides) % free.length) + free.length) % free.length];
     }
     this.shown = d;
-    const why = !this.game.unlocked(lock) ? this.game.lockText(lock) : planStop(w.board, kind, n, d), cost = stopCost(kind), poor = cost > w.money, bad = !!why || poor;
+    const why = !this.game.unlocked(lock) ? this.game.lockText(lock) : planStop(w.board, kind, n, d), cost = stopCost(kind, look), poor = cost > w.money, bad = !!why || poor;
     const c = standsOn({ kind, node: n, dir: d }), bx = c === undefined ? nx(n) : Math.floor(c / 16384) - 8192, bz = c === undefined ? ny(n) : (c % 16384) - 8192, y = nz(n) * STEP;
-    const yaw = Math.atan2(DY[d], DX[d]) - (kind === 'depot' ? 0 : kind === 'substation' || kind === 'waypoint' ? Math.atan2(DY[d], DX[d]) : Math.PI / 2);
-    this.model(name, STANDS[kind](fuel)).push(kind === 'waypoint' ? bx + 0.52 : bx, y + 0.03, kind === 'waypoint' ? bz - 0.52 : bz, yaw, rgb(bad ? 'brick' : me), 0, 1, 1, 1);
+    const yaw = Math.atan2(DY[d], DX[d]) - (kind === 'depot' || kind === 'decor' ? 0 : kind === 'substation' || kind === 'waypoint' ? Math.atan2(DY[d], DX[d]) : Math.PI / 2);
+    this.model(name, look ? DECOR_MODELS[look] : STANDS[kind as Built](fuel)).push(kind === 'waypoint' ? bx + 0.52 : bx, y + 0.03, kind === 'waypoint' ? bz - 0.52 : bz, yaw, rgb(bad ? 'brick' : me), 0, 1, 1, 1);
     this.box(bx, y, bz);
     this.hint = { text: why ?? (poor ? 'Not enough money' : ''), cost, bad, at: { x: bx, y: y + 1.8, z: bz } };
-    if (!bad) this.plan = { k: 'stop', kind, node: n, dir: d, fuel };
+    if (!bad) this.plan = { k: 'stop', kind, node: n, dir: d, fuel, ...(look ? { look } : {}) };
   }
 
   // ---- Areas
@@ -352,11 +379,10 @@ export class Tools {
     this.shape(TrackView.ghost(edges.slice(0, 1500).flatMap(k => { const e = w.track.edges.get(k)!; return [e.a, e.d, e.dz, 0]; }), false));
     const { glow } = this.game.scene.places, single = edges.length + signals.length + stops.length === 1;
     if (single && signals.length) { const k = signals[0], n = goingNode(k), yaw = Math.atan2(DY[goingDir(k)], DX[goingDir(k)]) + Math.PI / 2; this.box(nx(n) + Math.cos(yaw) * 0.5, nz(n) * STEP, ny(n) + Math.sin(yaw) * 0.5, 0.6, 0.6); }
-    const name = single && (signals.length ? KINDS.find(([k]) => k === w.track.signals.get(signals[0])!.kind)![1] : stops.length ? w.track.stops.get(stops[0])!.name : 'Track');
     glow.colour = 'brick';
     for (const i of stops.slice(0, 200)) glow.stops.add(i);
     for (const i of signals.slice(0, 400)) glow.signals.add(i);
-    this.hint = { text: `${name ? `${name}, gives` : 'Gives'} back ${Math.round(sum * PAY.refund).toLocaleString('en')}`, at: { x, y: 0.9 + this.at!.y, z } };
+    this.hint = { text: '', gain: Math.round(sum * PAY.refund), at: { x, y: 0.9 + this.at!.y, z } };
     this.plan = { k: 'remove', edges, signals, stops };
   }
   /** The player's own signal nearest the pointer, going by where its post stands or by the whole of it on the screen. */

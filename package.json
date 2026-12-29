@@ -3,12 +3,15 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.18" },
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "server": "node src/server/main.ts",
-    "start": "vite build && node src/server/main.ts",
+    "server": "bun src/server/main.ts",
+    "package": "vite build && node tools/package.ts",
+    "start": "vite build && bun src/server/main.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "check": "npm run typecheck && npm test",
@@ -21,12 +24,13 @@
     "@fontsource/lilita-one": "^6.0.0",
     "@fontsource/nunito": "^6.0.1",
     "three": "^0.188.0",
-    "ws": "^8.23.4"
+    "trystero": "^0.27.0"
   },
   "devDependencies": {
+    "@types/bun": "^1.5.0",
     "@types/node": "^26.6.12",
     "@types/three": "^0.188.0",
-    "@types/ws": "^8.18.2",
+    "bun": "^1.5.0",
     "playwright-core": "^1.66.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.5",

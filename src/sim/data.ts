@@ -6,7 +6,13 @@ export type GoodId =
 export type WagonId = 'coach' | 'mailvan' | 'hopper' | 'flat' | 'boxcar' | 'tanker';
 export type EngineId = 'steam1' | 'steam2' | 'diesel' | 'diesel2' | 'electric';
 export type SignalKind = 'block' | 'chain' | 'priority';
-export type StopKind = 'platform' | 'gate' | 'depot' | 'fuel' | 'siding' | 'yard' | 'waypoint' | 'substation';
+export type StopKind = 'platform' | 'gate' | 'depot' | 'fuel' | 'siding' | 'yard' | 'waypoint' | 'substation' | 'decor';
+export type DecorId = 'flowers' | 'ferns' | 'reeds' | 'bench' | 'lamp';
+/** Things that are only there to look nice. */
+export const DECOR: Record<DecorId, { name: string; cost: number }> = {
+  flowers: { name: 'Flowers', cost: 10 }, ferns: { name: 'Ferns', cost: 10 }, reeds: { name: 'Reeds', cost: 10 }, bench: { name: 'Bench', cost: 20 }, lamp: { name: 'Lamp', cost: 30 },
+};
+export const DECOR_IDS = Object.keys(DECOR) as DecorId[];
 
 export interface Good {
   name: string;
@@ -168,41 +174,3 @@ export const THINK = 0.2;
 /** The first four are the design's. The rest are for bigger tables, and past twelve players colours are shared. */
 export const LIVERIES = ['#d29a36', '#a34d2a', '#5c7b8a', '#8a60b6', '#5f8f4e', '#c96f8c', '#e8e0cc', '#3f4f9e', '#8a5a3a', '#4fa59a', '#d9703a', '#6b6f78'];
 export const LIVERY_NAMES = ['Mustard', 'Brick red', 'Teal', 'Violet', 'Green', 'Pink', 'Cream', 'Blue', 'Brown', 'Sea green', 'Orange', 'Grey'];
-
-/** What a player can earn. `need` is an amount of a good delivered, a number of trains running, or a first delivery. */
-export interface Milestone { id: string; name: string; need: { good?: GoodId; trains?: number; first?: true; n: number }; unlocks: string[]; gives: string }
-export const MILESTONES: Milestone[] = [
-  { id: 'first', name: 'First delivery', need: { first: true, n: 1 }, unlocks: ['fuel'], gives: 'Fuel stop' },
-  { id: 'pass100', name: 'All aboard', need: { good: 'passengers', n: 100 }, unlocks: ['block'], gives: 'Block signals' },
-  { id: 'coal100', name: 'Warm hands', need: { good: 'coal', n: 100 }, unlocks: ['if'], gives: 'Conditions in routines: if' },
-  { id: 'trains3', name: 'A small fleet', need: { trains: 3, n: 3 }, unlocks: ['siding', 'copy'], gives: 'Waiting sidings, and copying routines' },
-  { id: 'logs200', name: 'Timber!', need: { good: 'logs', n: 200 }, unlocks: ['steam2'], gives: 'Big steam engine' },
-  { id: 'planks200', name: 'Straight and true', need: { good: 'planks', n: 200 }, unlocks: ['when', 'waypoint'], gives: 'when overrides, and waypoints' },
-  { id: 'trains10', name: 'Busy lines', need: { trains: 10, n: 10 }, unlocks: ['chain', 'closest'], gives: 'Chain signals, and closest()' },
-  { id: 'grain500', name: 'Good harvest', need: { good: 'grain', n: 500 }, unlocks: ['yard'], gives: 'Storage yards' },
-  { id: 'bread500', name: 'Daily bread', need: { good: 'bread', n: 500 }, unlocks: ['most'], gives: 'most_wanted() and most_waiting()' },
-  { id: 'steel1000', name: 'Strong stuff', need: { good: 'steel', n: 1000 }, unlocks: ['diesel', 'let', 'while'], gives: 'Diesel engines, let and while' },
-  { id: 'trains30', name: 'Rush hour', need: { trains: 30, n: 30 }, unlocks: ['priority'], gives: 'Priority signals' },
-  { id: 'diesel1000', name: 'Black and gold', need: { good: 'diesel', n: 1000 }, unlocks: ['diesel2'], gives: 'Heavy diesel' },
-  { id: 'parts1000', name: 'Clockwork', need: { good: 'parts', n: 1000 }, unlocks: ['electric', 'wire', 'substation'], gives: 'Electric engines, wires and substations' },
-];
-/** Which milestone unlocks each thing. Anything not listed is open from the start. */
-export const LOCKS: Record<string, Milestone> = Object.fromEntries(MILESTONES.flatMap(m => m.unlocks.map(u => [u, m])));
-/** Pieces of routines. Earning one puts it on the research card, and it joins the editor once it's been picked up there. */
-export interface Piece { id: string; name: string; does: string; looks: string }
-export const PIECES: Piece[] = [
-  { id: 'if', name: 'If and Otherwise', does: 'Does the cards inside only when something is true, such as the train being full.', looks: 'if full:' },
-  { id: 'copy', name: 'Give to others', does: 'Hands one routine to as many trains as you like at once.', looks: '' },
-  { id: 'when', name: 'Whenever', does: 'Drops everything the moment something becomes true, such as fuel running low, then carries on.', looks: 'when fuel < 20%:' },
-  { id: 'waypoint', name: 'Through', does: 'Sends a train by way of a waypoint without stopping. Waypoints come with it.', looks: "through('Waypoint 1')" },
-  { id: 'closest', name: 'The closest', does: 'Goes to the nearest place for something, without you naming it.', looks: "go(closest('coal'))" },
-  { id: 'most', name: 'Most waiting, most wanted', does: 'Goes wherever there’s most to pick up, or wherever it’s needed most.', looks: "go(most_waiting('coal'))" },
-  { id: 'let', name: 'Remember', does: 'Gives a place a name, so later cards can use it again.', looks: "let place = closest('coal')" },
-  { id: 'while', name: 'While', does: 'Goes round the cards inside for as long as something is true.', looks: 'while not full:' },
-];
-export const isPiece = (id: string) => PIECES.some(p => p.id === id);
-export function needText(m: Milestone) {
-  if (m.need.first) return 'Make your first delivery';
-  if (m.need.trains) return `Have ${m.need.n} trains running`;
-  return `Deliver ${m.need.n.toLocaleString('en')} ${GOODS[m.need.good!].name.toLowerCase()}`;
-}

@@ -1,6 +1,8 @@
 /** The card on the right, about whatever is chosen: a train, a depot, a building, a town or a sheet. */
-import { BUILDINGS, ENGINE_IDS, ENGINES, FUEL_STOP, GOODS, LIVERIES, LOCKS, MAX_WAGONS, PAY, WAGON_IDS, WAGONS, YARD, goodsFor, type EngineId, type GoodId, type WagonId } from '../../sim/data.ts';
+import { BUILDINGS, DECOR, ENGINE_IDS, ENGINES, FUEL_STOP, GOODS, LIVERIES, MAX_WAGONS, PAY, WAGON_IDS, WAGONS, YARD, goodsFor, type EngineId, type GoodId, type WagonId } from '../../sim/data.ts';
 import { cell } from '../../sim/grid.ts';
+import { boost, inUnit, SQUARE_KM } from '../../sim/progress.ts';
+import { miles } from './book.ts';
 import { isFree, type Town } from '../../sim/sim.ts';
 import type { Stop } from '../../sim/track.ts';
 import type { Game } from '../game.ts';
@@ -11,6 +13,8 @@ import { picture } from './icons.ts';
 
 export interface Chosen { k: 'train' | 'stop' | 'town' | 'sheet'; id: number | string }
 export const inTrouble = (t: Seen) => !!t.flag;
+/** A number of squares, as a distance. */
+const far = (squares: number) => `${Math.round(inUnit(squares * SQUARE_KM, miles())).toLocaleString('en')} ${miles() ? 'mi' : 'km'}`;
 /** What a train is up to, in a few words. */
 export function doing(w: World, t: Seen): string {
   if (t.flag) return t.flag.jam ? 'Stuck in a ring' : `Line ${t.flag.line} needs a look`;
@@ -22,7 +26,7 @@ export function doing(w: World, t: Seen): string {
   if (ahead) { const home = t.path.n.length && t.motion.x < 1 ? w.track.stopAt.get(t.path.n[0])?.find(s => s.kind === 'depot') : undefined; return `${home ? `In ${home.name}, waiting` : 'Waiting'} for ${ahead} to clear the track`; }
   return { moving: 'On its way', signal: 'Waiting at a signal', loading: `Loading at ${at || 'a stop'}`, unloading: `Unloading at ${at || 'a stop'}`, waiting: at ? `Waiting at ${at}` : 'Waiting', refuelling: 'Filling up', thinking: 'Thinking', stopped: 'Stopped', stored: 'In a depot', flagged: 'Needs a look' }[t.state];
 }
-const holds = (w: WagonId) => goodsFor(w).map(g => GOODS[g].name.toLowerCase()).join(', ');
+const carries = (w: WagonId) => goodsFor(w).map(g => GOODS[g].name.toLowerCase()).join(', ');
 
 export class Cards {
   readonly root = div('side');
@@ -58,7 +62,7 @@ export class Cards {
   private train(t?: Seen) {
     if (!t) return;
     const { game } = this, w = game.world, mine = w.mine(t), id = t.id;
-    const state = div('state'), strip = div('strip'), gauge = el('div', { className: 'fuel', title: 'How many squares it can go before it needs fuel' }), sums = div('sums'), acts = div('row'), home = div('home');
+    const state = div('state'), strip = div('strip'), gauge = el('div', { className: 'fuel', title: 'How far it can go before it needs fuel' }), sums = div('sums'), acts = div('row'), home = div('home');
     const owner = w.players.get(t.owner);
     if (!mine) {
       this.live = () => { const n = w.trains.get(id); if (n) this.vitals(n, state, strip, gauge, sums); };
@@ -83,7 +87,7 @@ export class Cards {
         n.on && !n.flag ? button('Stop', () => void this.do({ k: 'run', trains: [id], on: false }), `btn ${icon('pause')}`) : button('Go', () => { if (!n.routine.trim() || game.desk.draft(id) !== undefined) return game.desk.open(id); void this.do({ k: 'run', trains: [id], on: true, restart: !!n.flag }); }, `btn main ${icon('play')}`),
         button(following ? 'Let go' : 'Follow', () => { game.follow(id); this.live?.(); }, `btn light ${icon('camera')}`),
         n.stored ? button('Wagons', () => change('edit'), 'btn light') : button('Lift out', () => void this.do({ k: 'lift', train: id }), 'btn light', { title: `Puts it back in the nearest depot, for ${PAY.rescue}` }),
-        n.stored && button('Sell', async () => { await this.do({ k: 'sell', train: id }); }, 'btn warn', { title: `Gives back ${money((ENGINES[n.engine].cost + n.cars.reduce((a, c) => a + WAGONS[c.kind].cost, 0)) * PAY.refund)}` }),
+        n.stored && this.sell(id, (ENGINES[n.engine].cost + n.cars.reduce((a, c) => a + WAGONS[c.kind].cost, 0)) * PAY.refund),
       ]);
       if (n.stored && !home.hidden) this.wagons(home, n); else if (!n.stored) home.hidden = true;
     };
@@ -92,17 +96,23 @@ export class Cards {
   private vitals(t: Seen, state: HTMLElement, strip: HTMLElement, gauge: HTMLElement, sums: HTMLElement) {
     const { game } = this, w = game.world, e = ENGINES[t.engine], s = game.scene.trains.drawn.get(t.id)?.s ?? t.motion.s, f = w.fuelOf(t, s);
     fill(state, `${doing(w, t)}${t.flag?.msg}`, () => [span(t.flag ? 'bad' : '', t.flag ? t.flag.msg.replace(/^./, c => c.toUpperCase()) : doing(w, t))]);
-    fill(strip, t.cars.map(c => `${c.kind}${c.good}${c.n}`).join(), () => [pic(picture(t.engine), e.name, 'pic engine'), ...t.cars.map(c => { const b = div('car', pic(picture(c.kind), WAGONS[c.kind].name), c.good && c.n > 0 ? pic(picture(c.good), GOODS[c.good].name, 'pic load') : undefined, span('n', `${c.n}/${WAGONS[c.kind].holds}`)); b.title = `${WAGONS[c.kind].name}: ${c.n ? `${c.n} ${GOODS[c.good!].name.toLowerCase()}` : `empty, takes ${holds(c.kind)}`}`; return b; })]);
+    fill(strip, t.cars.map(c => `${c.kind}${c.good}${c.n}`).join(), () => [pic(picture(t.engine), e.name, 'pic engine'), ...t.cars.map(c => { const b = div('car', pic(picture(c.kind), WAGONS[c.kind].name), c.good && c.n > 0 ? pic(picture(c.good), GOODS[c.good].name, 'pic load') : undefined, span('n', `${c.n}/${w.holds(t.owner, c.kind)}`)); b.title = `${WAGONS[c.kind].name}: ${c.n ? `${c.n} ${GOODS[c.good!].name.toLowerCase()}` : `empty, takes ${carries(c.kind)}`}`; return b; })]);
     if (e.fuel === 'wire') fill(gauge, 'wire', () => [span('', 'Runs on wires')]);
-    else { const lots = Math.round(f * 60); fill(gauge, `${lots}`, () => [pic(picture(`${e.fuel}stop`)), bar(f, f < 0.15 ? 'low' : ''), span('n', f <= 0 ? 'Empty' : String(Math.round(f * e.range)))]); }
+    else { const lots = Math.round(f * 60); fill(gauge, `${lots}${miles()}`, () => [pic(picture(`${e.fuel}stop`)), bar(f, f < 0.15 ? 'low' : ''), span('n', f <= 0 ? 'Empty' : far(f * e.range))]); }
     fill(sums, `${t.made},${t.spent},${t.recent}`, () => [span('', 'Made ', el('b', {}, money(t.made))), span('', 'Cost ', el('b', {}, money(t.spent))), span(t.recent < 0 ? 'bad' : '', 'Lately ', el('b', {}, `${t.recent >= 0 ? '+' : ''}${money(t.recent)}`))]);
   }
   /** Adding and taking off wagons in the depot. */
+  /** Selling shows what comes back on the button itself. */
+  private sell(id: number, back: number) {
+    const b = button('Sell', async () => { await this.do({ k: 'sell', train: id }); }, 'btn light');
+    b.append(span('gain', `+${money(back)}`, pic(picture('coin'))));
+    return b;
+  }
   private wagons(root: HTMLElement, t: Seen) {
     const kinds = t.cars.map(c => c.kind);
     fill(root, kinds.join(), () => [
       div('strip edit', ...kinds.map((k, i) => { const b = button('', () => void this.do({ k: 'edit', train: t.id, cars: kinds.filter((_, j) => j !== i) }), 'car', { title: `Take off the ${WAGONS[k].name.toLowerCase()}` }); b.append(pic(picture(k)), span('n', '×')); return b; })),
-      div('shelf', ...WAGON_IDS.map(k => { const b = button('', () => (kinds.length < MAX_WAGONS ? void this.do({ k: 'edit', train: t.id, cars: [...kinds, k] }) : this.game.no('That’s as long as trains get')), 'slot-btn', { title: `${WAGONS[k].name}: ${holds(k)}` }); b.append(pic(picture(k)), span('name', WAGONS[k].name), span('cost', String(WAGONS[k].cost))); return b; })),
+      div('shelf', ...WAGON_IDS.map(k => { const b = button('', () => (kinds.length < MAX_WAGONS ? void this.do({ k: 'edit', train: t.id, cars: [...kinds, k] }) : this.game.no('That’s as long as trains get')), 'slot-btn', { title: `${WAGONS[k].name}: ${carries(k)}` }); b.append(pic(picture(k)), span('name', WAGONS[k].name), span('cost', String(WAGONS[k].cost))); return b; })),
     ]);
   }
 
@@ -116,8 +126,8 @@ export class Cards {
       const mineT = [...w.trains.values()].filter(t => w.mine(t)), e = ENGINES[o.engine], cost = (e.cost + o.cars.reduce((a, c) => a + WAGONS[c].cost, 0)), stored = mineT.filter(t => t.stored && t.here === s.id), free = isFree({ ...w.me, money: w.money }, o.engine, o.cars.length, 1, cost);
       fill(engines, `${o.engine}${w.me.has.length}`, () => ENGINE_IDS.map(id => { const lock = !game.unlocked(id), b = button('', () => { if (lock) return game.no(game.lockText(id)); o.engine = id; again(); }, `slot-btn${lock ? ' locked' : ''}`, { 'aria-pressed': String(o.engine === id), title: lock ? game.lockText(id) : ENGINES[id].name }); b.append(pic(picture(id)), span('name', ENGINES[id].name), lock ? el('i', { className: `lock ${icon('lock')}` }) : span('cost', String(ENGINES[id].cost))); return b; }));
       fill(strip, `${o.engine}${o.cars}`, () => [pic(picture(o.engine), '', 'pic engine'), ...o.cars.map((k, i) => { const b = button('', () => { o.cars.splice(i, 1); again(); }, 'car', { title: `Take off the ${WAGONS[k].name.toLowerCase()}` }); b.append(pic(picture(k)), span('n', '×')); return b; }), !o.cars.length && span('empty', 'Click wagons to add them')]);
-      fill(shelf, 'x', () => WAGON_IDS.map(k => { const b = button('', () => { if (o.cars.length >= MAX_WAGONS) return game.no('That’s as long as trains get'); o.cars.push(k); again(); }, 'slot-btn', { title: `${WAGONS[k].name}: ${holds(k)}` }); b.append(pic(picture(k)), span('name', WAGONS[k].name), span('cost', String(WAGONS[k].cost))); return b; }));
-      fill(about, `${o.engine}${o.cars.length > e.pulls}`, () => [`Speed ${e.speed}, pulls ${e.pulls} wagons, ${e.fuel === 'wire' ? 'needs wires' : `goes ${money(e.range)} squares on a tank`}, costs ${e.upkeep} a minute.`, o.cars.length > e.pulls && span('bad', ' That’s more than it can pull, so it’ll be slow.')]);
+      fill(shelf, 'x', () => WAGON_IDS.map(k => { const b = button('', () => { if (o.cars.length >= MAX_WAGONS) return game.no('That’s as long as trains get'); o.cars.push(k); again(); }, 'slot-btn', { title: `${WAGONS[k].name}: ${carries(k)}` }); b.append(pic(picture(k)), span('name', WAGONS[k].name), span('cost', String(WAGONS[k].cost))); return b; }));
+      fill(about, `${o.engine}${o.cars.length > e.pulls}${w.me.has.length}${miles()}`, () => [`Speed ${Math.round(e.speed * boost(w.me.has, 'speed') * 10) / 10}, pulls ${e.pulls} wagons, ${e.fuel === 'wire' ? 'needs wires' : `goes ${far(e.range)} on a tank`}, costs ${e.upkeep} a minute.`, o.cars.length > e.pulls && span('bad', ' That’s more than it can pull, so it’ll be slow.')]);
       fill(foot, `${cost > w.money}${cost}${free}`, () => [button(free ? 'Take it, it’s free' : `Buy for ${money(cost)}`, async () => {
         const r = await this.do({ k: 'buy', depot: s.id, engine: o.engine, cars: [...o.cars] });
         if (r.why) return;
@@ -139,7 +149,7 @@ export class Cards {
       if (n.kind === 'yard') { const sum = new Map<string, number>(); for (const l of n.lots ?? []) sum.set(l.good, (sum.get(l.good) ?? 0) + l.n); fill(held, JSON.stringify([...sum]), () => (sum.size ? [...[...sum].map(([g, c]) => span('n', pic(picture(g)), `${Math.round(c)}`)), span('', `of ${YARD.holds}`)] : [span('', 'Nothing in it yet')])); }
     };
     const save = (name: string) => w.order({ k: 'rename', what: 'stop', id: s.id, name });
-    return this.frame(mine && s.kind !== 'substation' ? this.title(s.name, save) : s.name, picture(s.kind === 'fuel' ? `${s.fuel}stop` : s.kind), !mine && div('note', `${w.players.get(s.owner)?.name ?? 'Someone'} built this`), held, div('note', names[s.kind] ?? ''), mine && div('row', button('Remove', () => { void game.build({ k: 'remove', edges: [], signals: [], stops: [s.id] }); game.choose(); }, 'btn warn small')));
+    return this.frame(mine && s.kind !== 'substation' && s.kind !== 'decor' ? this.title(s.name, save) : s.look ? DECOR[s.look].name : s.name, picture(s.kind === 'fuel' ? `${s.fuel}stop` : s.look ?? s.kind), !mine && div('note', `${w.players.get(s.owner)?.name ?? 'Someone'} built this`), held, div('note', names[s.kind] ?? ''), mine && div('row', button('Remove', () => { void game.build({ k: 'remove', edges: [], signals: [], stops: [s.id] }); game.choose(); }, 'btn warn small')));
   }
   private town(t?: Town) {
     if (!t) return;
@@ -166,4 +176,3 @@ export class Cards {
     return this.frame('Face down', picture(first.hint), div('note', `Turn this sheet over to find new towns. There’s a ${BUILDINGS[first.hint].name.toLowerCase()} on the other side.`), body, acts, gates.length > 0 && div('note', `Bring the goods to ${gates.map(g => g.name).join(' or ')}, on the edge of the sheet: go('${gates[0].name}')`));
   }
 }
-export { LOCKS };

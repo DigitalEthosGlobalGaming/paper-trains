@@ -17,6 +17,8 @@ export interface Options {
   hz: number;
   world: string;
   cheats?: boolean;
+  /** Whether people from elsewhere may cheat too. Left out, they may whenever cheats are on. */
+  guestCheats?: boolean;
   password?: string;
   /** Most people at once. Left out, everyone fits. */
   most?: number;
@@ -36,6 +38,7 @@ export class Room {
   private seats = new Map<Conn, Seat>();
   private tokens: Record<string, number> = {};
   private claim?: number;
+  private guestCheats: boolean;
   /** Where people are pointing, sent together a few times a second so that a full table isn't a flood. */
   private pointers = new Map<number, [number, number]>();
   private pointed = 0;
@@ -52,6 +55,7 @@ export class Room {
   constructor(options: Options, save?: SaveFile) {
     this.options = options;
     this.hz = options.hz;
+    this.guestCheats = options.guestCheats ?? true;
     if (save) {
       if (save.game !== 'paper-trains') throw new Error('That isn’t a Paper Trains save');
       this.sim = Sim.load(save.sim, options.planner);
@@ -61,6 +65,7 @@ export class Room {
     this.sim.cheats = !!options.cheats;
   }
   get people() { return this.seats.size; }
+  private mayCheat(conn: Conn) { return this.sim.cheats && (!!conn.local || this.guestCheats); }
   save(): SaveFile { return { game: 'paper-trains', saved: new Date().toISOString(), world: this.options.world, tokens: { ...this.tokens }, ...(this.claim === undefined ? {} : { claim: this.claim }), sim: this.sim.save() }; }
 
   private tell(conn: Conn, m: ToClient) { conn.send(m, () => JSON.stringify(m)); }
@@ -89,6 +94,9 @@ export class Room {
       }
       case 'rate': if (conn.local && [10, 20, 30, 60, 120].includes(m.hz)) { this.hz = m.hz; this.all({ k: 'rate', hz: m.hz }); } return;
       case 'pause': if (conn.local) this.paused = !!m.on; return;
+      case 'guests':
+        if (conn.local) { this.guestCheats = !!m.cheats; for (const s of this.seats.values()) if (!s.conn.local) this.tell(s.conn, { k: 'cheats', on: this.mayCheat(s.conn) }); }
+        return;
       case 'watch': if (Number.isSafeInteger(m.train) && seat.budget-- > 0) { seat.watch = m.train; seat.told = undefined; } return;
       case 'save': if (conn.local) this.tell(conn, { k: 'saved', data: this.save() }); return;
     }
@@ -117,7 +125,7 @@ export class Room {
     // Everyone else hears any news first, so that the newcomer's picture and theirs agree.
     this.flush();
     this.seats.set(conn, { conn, player: p.id, todo: [], done: [], budget: SPARE, chat: 5 });
-    this.tell(conn, { k: 'welcome', you: p.id, hz: this.hz, seed: sim.seed, opened: sim.sheetsOpened, cheats: sim.cheats, world: this.options.world, state: this.everything() });
+    this.tell(conn, { k: 'welcome', you: p.id, hz: this.hz, seed: sim.seed, opened: sim.sheetsOpened, cheats: this.mayCheat(conn), world: this.options.world, state: this.everything() });
   }
   leave(conn: Conn) {
     const s = this.seats.get(conn);
@@ -132,7 +140,8 @@ export class Room {
     if (this.last < 0) this.last = ms;
     const real = Math.max(0, (ms - this.last) / 1000);
     this.last = ms;
-    if (this.paused || (this.options.rests && !this.seats.size)) return;
+    // Nobody's world stands still under them because the host opened a menu.
+    if ((this.paused && this.seats.size < 2) || (this.options.rests && !this.seats.size)) return;
     this.owed += real;
     if (this.owed > 0.5) { this.dropped += this.owed - 0.5; this.owed = 0.5; }
     const dt = 1 / this.hz;
@@ -148,7 +157,7 @@ export class Room {
       for (const { seq, c } of s.todo.splice(0)) {
         if (n++ > 60) { s.done.push([seq, 'Slow down a little']); continue; }
         let r: ReturnType<Sim['command']>;
-        try { r = goodCommand(c) ? sim.command(s.player, c) : 'That made no sense'; } catch (e) { console.error('A command failed:', e); r = 'Something went wrong'; }
+        try { r = !goodCommand(c) ? 'That made no sense' : c.k === 'cheat' && !this.mayCheat(s.conn) ? 'Cheats are off on this server' : sim.command(s.player, c); } catch (e) { console.error('A command failed:', e); r = 'Something went wrong'; }
         s.done.push(typeof r === 'string' ? [seq, r] : r ? [seq, 0, r.id] : [seq, 0]);
       }
     }

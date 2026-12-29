@@ -28,7 +28,8 @@ import { PROTOCOL } from '../src/net/protocol.ts';
 import { Room, type Conn } from '../src/server/room.ts';
 import type { ThreadedPlanner } from '../src/server/planner.ts';
 import { pool } from '../src/server/threads.ts';
-import { MILESTONES, type GoodId } from '../src/sim/data.ts';
+import type { GoodId } from '../src/sim/data.ts';
+import { EVERYTHING } from '../src/sim/progress.ts';
 import { going, nx, ny, nz, step } from '../src/sim/grid.ts';
 import { findWay } from '../src/sim/rules.ts';
 import { platformEnd, type Ask } from '../src/sim/track.ts';
@@ -49,6 +50,8 @@ const PARTS: [string, RegExp][] = [
   ['Finding routes', /^track\.ts:(search|run|seg|offer)$/],
   // `busy` listed every busy block in the world until 0.3, and has only told other threads what changed since.
   ['Asking for routes', /^sim\.ts:(busy|question|puzzle)$/],
+  ['Checking which places are taken', /^sim\.ts:(taken|called|nearest)$/],
+  ['Live state of a watched train', /^(sim\.ts:(peek|ask|timed|aboard|pure|hasSeconds)|room\.ts:watchers)$/],
   ['Signals and blocks', /^sim\.ts:(extend|release|wakeBlock|poke|unwait|first|hold|jam|rehold|letGo)$/],
   ['Planning motion', /^(motion\.ts:.+|sim\.ts:(replan|plan|head|topSpeed|fuelAt|decideAt|endPoint|onMove))$/],
   ['Paths (joining and turning)', /^sim\.ts:(setPath|turnBack|arrive|store)$/],
@@ -219,12 +222,15 @@ async function measure(c: Case, file: string) {
   got.keep = false;
   const packed = got.sample.reduce((a, t) => a + deflateRawSync(t).length, 0) / got.sample.reduce((a, t) => a + t.length, 0);
   const zip = time(() => got.sample.forEach(t => deflateRawSync(t)), 3) / (10 * HZ);
+  const watched = watching(room, sim, step);
   const wasTrains = states(sim);
   inspector.connect();
   const many = (n: number) => () => { for (let i = 0; i < n * HZ; i++) step(); };
   // The engine folds this into whatever calls it, which would hide what it costs. A call through a proxy is left alone.
   const open = Sim.prototype as unknown as { busy: (t: unknown) => number[] };
-  open.busy = new Proxy(open.busy, {});
+  if (open.busy) open.busy = new Proxy(open.busy, {});
+  const also = Sim.prototype as unknown as { taken?: (t: unknown) => unknown };
+  if (also.taken) also.taken = new Proxy(also.taken, {});
   // Long enough for a steady picture, however little there is to do.
   const cpu = cpuParts(() => { const t = performance.now(); do many(10)(); while (performance.now() - t < 3000); });
   const made = heapParts(many(Math.min(30, seconds)));
@@ -249,7 +255,7 @@ async function measure(c: Case, file: string) {
   return {
     ...c, squares: sim.track.edges.size, blocks: sim.track.blocks.size, sheets: sim.sheetsOpened + 1, made: sim.trains.size,
     states: atStart, statesEnd: wasTrains, clashes: sim.clashes().length, alone, served, players,
-    kb: each, packed, zip, cpu, garbage: { ...made, all: made.all / MB / Math.min(30, seconds) }, used, rss,
+    kb: each, watched, packed, zip, cpu, garbage: { ...made, all: made.all / MB / Math.min(30, seconds) }, used, rss,
     once: { save: time(() => JSON.stringify(room.save()), 3), saveMB: text.length / MB, load: time(() => Sim.load(JSON.parse(text).sim), 1), join: time(() => seat(sim, 1), 3), joinMB: got.first / MB, edit: edits.length ? q(edits.sort((a, b) => a - b), 0.5) : null, editWorst: edits.at(-1) ?? null },
   };
 }
@@ -269,6 +275,25 @@ function watch(sim: Sim) {
   return w;
 }
 const FARE = 300;
+/** Has every player open one train's routine for a minute of game, and says what that adds. Before 0.6 there was nothing to open. */
+function watching(room: Room, sim: Sim, step: () => void) {
+  const seats = [...(room as unknown as { seats: Map<Conn, { conn: Conn; player: number }> }).seats.values()];
+  const peek = (sim as unknown as { peek?: (id: number) => unknown }).peek?.bind(sim), owner = [...sim.players.keys()][0];
+  const out = [...sim.trains.values()].filter(t => t.on && !t.stored), was = seats.map(s => ({ player: s.player, send: s.conn.send }));
+  let bytes = 0;
+  if (peek) seats.forEach((s, i) => {
+    const send = s.conn.send;
+    s.player = owner;
+    s.conn.send = (m, text) => { if ((m.k as string) === 'watched') bytes += text().length; send(m, text); };
+    room.receive(s.conn, { k: 'watch', train: out[(i * 97) % out.length].id } as never);
+  });
+  for (let i = 0; i < 60 * HZ; i++) step();
+  if (!peek) return undefined;
+  seats.forEach((s, i) => { room.receive(s.conn, { k: 'watch', train: 0 } as never); s.player = was[i].player; s.conn.send = was[i].send; });
+  const t0 = performance.now();
+  for (const t of out) peek(t.id);
+  return { kb: bytes / seats.length / 60 / 1024, us: ((performance.now() - t0) * 1000) / out.length };
+}
 /** How trains get on, rather than how fast it runs. No threads, so it's the same every time. */
 function fare(c: Case | undefined, file: string, shut: number) {
   const sim = c ? load(file) : undefined, d = sim ? undefined : detour(shut), s = sim ?? d!.sim;
@@ -291,7 +316,7 @@ function detour(shut: number) {
   if (!home) throw new Error('No way back');
   must(s, p, { k: 'build', edges: home });
   const depot = (must(s, p, { k: 'stop', kind: 'depot', node: step(a.node, 4), dir: 0 }) as { id: number }).id;
-  for (const m of MILESTONES) p.has.push(...m.unlocks);
+  p.has.push(...EVERYTHING);
   const { straight: l } = passing(s, p, platformEnd(a), b.id);
   // Signals along the rest, so that all four trains can be out at once.
   for (const [x, y] of [[a, b], [b, a]]) {
@@ -378,6 +403,7 @@ if (v.child) {
     for (const x of p) console.log(`  Real speed, ${x.threads} route threads: ${f(x.speed)}x, ${pc(x.core)} of a core (${pc(x.main)} on the main thread), step 99% ${f(x.p99)} ms, worst ${f(x.worst)}, dropped ${f(x.dropped, 1)}s, routes answered after ${f(x.wait)}s of game time on average, longest ${f(x.longest)}s, in time ${x.early}, late ${x.late}`);
     console.log(`  ${fared(g)}`);
     console.log(`  Each player: ${f(r.kb, 0)} KB/s, ${f(r.kb * r.packed, 0)} KB/s compressed`);
+    if (r.watched) console.log(`  A routine open on every screen adds ${f(r.watched.kb, 2)} KB/s each, ${f(r.watched.us, 1)} microseconds a look`);
     console.log(`  In one go: save ${f(r.once.save, 0)} ms (${f(r.once.saveMB, 1)} MB), someone joining ${f(r.once.join, 0)} ms (${f(r.once.joinMB, 1)} MB), one track edit ${f(r.once.edit, 1)} ms, worst ${f(r.once.editWorst, 1)}, load ${f(r.once.load, 0)} ms`);
     console.log(`  Memory: ${f(r.used, 0)} MB in use by the world, ${f(r.rss, 0)} MB process. Garbage made: ${f(r.garbage.all, 1)} MB for each second of game`);
     console.log(`  Processor by part:\n${list(r.cpu.parts)}\n  Busiest lines:\n${list(r.cpu.lines)}`);

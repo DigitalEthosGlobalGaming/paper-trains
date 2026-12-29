@@ -1,5 +1,5 @@
 /** The recipe for everything made of card. Vehicles look along +x and are one square long. Buildings look along +z. */
-import type { BuildingId, EngineId, GoodId, WagonId } from '../../sim/data.ts';
+import type { BuildingId, DecorId, EngineId, GoodId, WagonId } from '../../sim/data.ts';
 import { MOVE, type Colour, type Paper } from './paper.ts';
 
 export type Recipe = (p: Paper) => void;
@@ -438,4 +438,14 @@ export const MOUTH: Recipe = p => {
   for (let k = 0; k < 5; k++) p.loft([[o[k], o[k + 1], i[k + 1], i[k]].map(([z, y]) => [-0.32, y, z] as [number, number, number]), [o[k], o[k + 1], i[k + 1], i[k]].map(([z, y]) => [0.5, y, z] as [number, number, number])]);
   p.use('paper').col('soot', 0.35).face(i.map(([z, y]) => [0.12, y, z] as [number, number, number]), [1, 0.5, 0]);
   p.col('livery');
+};
+
+/** Things that are only there to look nice. The plants have painted cut-outs stood in them as well. */
+const bed = (p: Paper) => { p.use('kraft').col('board').drum(9, 0.4, 0.36, 0.07).use('paper'); p.col('woodD').drum(9, 0.32, 0.3, 0.03, 0, 0.07); };
+export const DECOR_MODELS: Record<DecorId, Recipe> = {
+  flowers: p => { bed(p); for (const [x, z, c] of [[-0.16, -0.08, 'brick'], [0.14, -0.14, 'gold'], [0.02, 0.16, 'bone']] as [number, number, Colour][]) p.col('grass').box(0.025, 0.16, 0.025, x, 0.08, z).col(c).drum(6, 0.07, 0.04, 0.05, x, 0.23, z); },
+  ferns: p => { bed(p); for (const [x, z, s] of [[-0.14, 0.04, 1], [0.15, -0.08, 0.8], [0.05, 0.17, 0.65]]) p.col('grass').stack(5, [[0.03, 0], [0.15 * s, 0.14 * s], [0.02, 0.34 * s]], x, 0.09, z); },
+  reeds: p => { bed(p); for (const [x, z, h] of [[-0.12, 0, 0.55], [0.06, -0.12, 0.42], [0.13, 0.1, 0.5]]) p.col('grass').box(0.025, h, 0.025, x, 0.08, z).col('rust').box(0.055, 0.14, 0.055, x, h + 0.04, z); },
+  bench: p => { for (const x of [-0.3, 0.3]) p.col('ink').box(0.05, 0.2, 0.28, x, 0, 0).box(0.05, 0.3, 0.05, x, 0.2, -0.12); p.col('wood').box(0.76, 0.05, 0.1, 0, 0.2, -0.04).box(0.76, 0.05, 0.1, 0, 0.2, 0.09).box(0.76, 0.1, 0.04, 0, 0.34, -0.14); },
+  lamp: p => { p.col('navy').drum(8, 0.1, 0.07, 0.08); p.box(0.05, 0.95, 0.05, 0, 0.08); p.lit(() => p.col('gold').drum(6, 0.08, 0.11, 0.18, 0, 1.03)); p.col('navy').drum(6, 0.15, 0.02, 0.09, 0, 1.21); },
 };

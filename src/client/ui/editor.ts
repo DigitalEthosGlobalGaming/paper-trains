@@ -22,18 +22,20 @@ export interface Hosts {
   /** Waits for a click on something with a name. */
   choose(done: (name: string) => void): void;
   changed(text: string): void;
+  /** Sets the train off from a line, counting from 1. */
+  runFrom(line: number): void;
 }
-const FAMILY: Record<string, string> = { go: 'move', through: 'move', refuel: 'move', load: 'cargo', unload: 'cargo', wait: 'wait', stop: 'wait', loop: 'control', if: 'control', else: 'control', while: 'control', let: 'control', when: 'when', comment: 'note', blank: 'note' };
+const FAMILY: Record<string, string> = { go: 'move', through: 'move', refuel: 'move', load: 'cargo', unload: 'cargo', wait: 'wait', stop: 'wait', loop: 'control', if: 'control', else: 'control', while: 'control', foreach: 'control', let: 'control', when: 'when', comment: 'note', blank: 'note' };
 const NEW: [LineKind, string, string][] = [
   ['go', 'Go to', "go('')"], ['load', 'Load', 'load until full or 30s'], ['unload', 'Unload', 'unload until empty'], ['wait', 'Wait', 'wait(10s)'], ['refuel', 'Refuel', "refuel('')"],
-  ['loop', 'Repeat', 'loop:'], ['if', 'If', 'if full:'], ['else', 'Otherwise', 'else:'], ['when', 'Whenever', 'when fuel < 20%:'], ['through', 'Through', "through('')"], ['while', 'While', 'while not full:'], ['let', 'Remember', "let place = closest('coal')"], ['stop', 'Stop', 'stop()'], ['comment', 'Note', '# '],
+  ['loop', 'Repeat', 'loop:'], ['if', 'If', 'if full:'], ['else', 'Otherwise', 'else:'], ['when', 'Whenever', 'when fuel < 20%:'], ['through', 'Through', "through('')"], ['while', 'While', 'while not full:'], ['foreach', 'For each', "foreach '' as spot:"], ['let', 'Remember', "let place = closest('coal')"], ['stop', 'Stop', 'stop()'], ['comment', 'Note', '# '],
 ];
-const GROUPS: [string, LineKind[]][] = [['Going places', ['go', 'through', 'refuel']], ['Cargo', ['load', 'unload']], ['Waiting', ['wait', 'stop']], ['Deciding', ['loop', 'if', 'else', 'when', 'while', 'let']], ['Other', ['comment']]];
+const GROUPS: [string, LineKind[]][] = [['Going places', ['go', 'through', 'refuel']], ['Cargo', ['load', 'unload']], ['Waiting', ['wait', 'stop']], ['Deciding', ['loop', 'if', 'else', 'when', 'while', 'foreach', 'let']], ['Other', ['comment']]];
 const HINTS: Partial<Record<LineKind, string>> = {
   go: 'Drive to a station, or anywhere with a name', through: 'Pass a waypoint on the way', refuel: 'Fill up at a fuel stop', load: 'Take on what fits its wagons', unload: 'Hand over what this place wants', wait: 'Stay put for a while', stop: 'Halt until you press Go',
-  loop: 'Go round the cards inside forever', if: 'Only when something is true', else: 'When the If above isn’t', when: 'Interrupt everything for this', while: 'Go round for as long as it’s true', let: 'Give a place a name for later', comment: 'A reminder for yourself',
+  loop: 'Go round the cards inside forever', if: 'Only when something is true', else: 'When the If above isn’t', when: 'Interrupt everything for this', while: 'Go round for as long as it’s true', foreach: 'Once for each place in a list', let: 'Give a place a name for later', comment: 'A reminder for yourself',
 };
-const WORDS: Partial<Record<LineKind, string>> = { go: 'Go to', through: 'Go through', refuel: 'Refuel at', load: 'Load', unload: 'Unload', wait: 'Wait', stop: 'Stop here', loop: 'Repeat forever', if: 'If', else: 'Otherwise', while: 'While', when: 'Whenever', let: 'Remember' };
+const WORDS: Partial<Record<LineKind, string>> = { go: 'Go to', through: 'Go through', refuel: 'Refuel at', load: 'Load', unload: 'Unload', wait: 'Wait', stop: 'Stop here', loop: 'Repeat forever', if: 'If', else: 'Otherwise', while: 'While', when: 'Whenever', let: 'Remember', foreach: 'For each' };
 /** Every place a routine names to go to, in order. */
 export const placesIn = (text: string) => text.split('\n').flatMap(s => { const l = readLine(s); return typeof l !== 'string' && l.kind === 'go' && l.e?.t === 'str' && l.e.v ? [l.e.v] : []; });
 /** One line in the words on its card, and which colour the card is. */
@@ -42,6 +44,7 @@ export function wordsFor(s: string): { text: string; family: string; indent: num
   if (typeof l === 'string') return { text: s.trim(), family: 'torn', indent: 0 };
   if (l.kind === 'blank') return;
   const e = l.e ? show(l.e).replace(/waiting\('([^']*)', '(\w+)'\)/g, '$2 at $1').replace(/wanted\('([^']*)', '(\w+)'\)/g, 'room for $2 at $1').replace(/closest\('(\w+)'\)/g, 'the closest $1').replace(/most_(waiting|wanted)\('(\w+)'\)/g, 'most $1 $2').replace(/'/g, '') : '';
+  if (l.kind === 'foreach') return { text: `For each ${l.list!.join(', ')} as ${l.what}`, family: FAMILY[l.kind], indent: l.indent };
   return { text: l.kind === 'comment' ? l.note : [WORDS[l.kind], l.what && l.kind !== 'let' ? GOODS[l.what as GoodId]?.name.toLowerCase() : l.what, l.kind === 'load' || l.kind === 'unload' || l.until ? 'until' : l.kind === 'let' ? 'as' : '', e].filter(Boolean).join(' '), family: FAMILY[l.kind], indent: l.indent };
 }
 const parse = (s: string): Expr | undefined => { const l = readLine(`wait until ${s}`); return typeof l === 'string' ? undefined : l.e; };
@@ -111,7 +114,13 @@ export class Editor {
     {
       const wrong = new Set(faults.map(f => f.line));
       if (this.fault) wrong.add(this.fault.line);
-      fill(this.gutter, this.lines.length + ':' + this.line + ':' + [...wrong], () => this.lines.map((_, i) => div(`${wrong.has(i + 1) ? 'wrong' : ''} ${this.line === i + 1 ? 'here' : ''}`, String(i + 1))));
+      // A line number chooses its line, and the chosen one turns into a button that runs from it.
+      fill(this.gutter, this.lines.length + ':' + this.line + ':' + this.chosen + ':' + [...wrong], () => this.lines.map((_, i) => {
+        const picked = this.chosen === i, d = div(`${wrong.has(i + 1) ? 'wrong' : ''} ${this.line === i + 1 ? 'here' : ''} ${picked ? 'picked' : ''}`, picked ? '▶' : String(i + 1));
+        d.title = picked ? 'Run from here' : `Line ${i + 1}`;
+        d.onclick = () => { if (picked) this.host.runFrom(i + 1); else { this.chosen = i; this.draw(); } };
+        return d;
+      }));
     }
     const open = NEW.filter(([kind, , text]) => !this.lockOf(text) && (kind !== 'refuel' || this.host.has('fuel')));
     fill(this.tray, open.map(o => o[0]).join(), () => GROUPS.flatMap(([title, kinds]) => {
@@ -161,22 +170,42 @@ export class Editor {
     const kind = typeof l === 'string' ? 'torn' : FAMILY[l.kind], c = div(`card ${kind}${wrong ? ' wrong' : ''}${this.line === i + 1 ? ' here' : ''}${this.chosen === i ? ' chosen' : ''}`);
     c.dataset.line = String(i);
     c.onclick = e => { if ((e.target as Element).closest('button, input')) return; this.chosen = this.chosen === i ? -1 : i; this.draw(); };
-    if (this.line === i + 1) c.append(span('clip'));
     if (typeof l === 'string') { const f = el('input', { value: raw.trim(), className: 'raw', 'aria-label': 'This line as text' }); f.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') f.blur(); }; f.onchange = () => this.line_(i, raw.match(/^ */)![0] + f.value); c.append(f); }
     else if (l.kind === 'comment') { const f = el('input', { value: l.note, className: 'raw', placeholder: 'A note to yourself', 'aria-label': 'Note' }); f.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') f.blur(); }; f.onchange = () => this.line_(i, ' '.repeat(l.indent) + '# ' + f.value); c.append(f); }
     else {
       const set = (e: Expr) => this.line_(i, writeLine({ ...l, e }));
       c.append(span('word', WORDS[l.kind] ?? l.kind));
+      if (l.kind === 'foreach') this.list(c, l, i);
       if (l.kind === 'let') { const f = el('input', { value: l.what, className: 'raw name', 'aria-label': 'Name to remember it by' }); f.onkeydown = e => e.stopPropagation(); f.onchange = () => this.line_(i, writeLine({ ...l, what: f.value.replace(/\W/g, '') || 'place' })); c.append(f, span('word', 'as')); }
       if (l.kind === 'load' || l.kind === 'unload') { c.append(this.good(l.what as GoodId | undefined, 'anything', g => this.line_(i, writeLine({ ...l, what: g }))), span('word', 'until')); }
       if (l.kind === 'wait' && l.until) c.append(span('word', 'until'));
       if (l.e) c.append(['go', 'through', 'refuel', 'let'].includes(l.kind) ? this.place(l.e, set) : l.kind === 'wait' && !l.until ? this.number(l.e as Expr & { t: 'num' }, 's', set) : this.condition(l.e, set));
       if (l.note) c.append(span('sticky', l.note));
     }
+    if (this.chosen === i && typeof l !== 'string' && l.kind !== 'comment') c.append(button('▶ Run from here', () => this.host.runFrom(i + 1), 'btn small main from'));
     c.append(button('×', () => this.cut(i), 'bin', { title: 'Take this card out' }));
     this.dragging(c, () => this.lines.slice(i, this.endOf(i)), i);
     return c;
   }
+  /** The places a "for each" card goes through, and what it calls the one it's on. */
+  private list(c: HTMLElement, l: Line, i: number) {
+    const all = l.list!, write = (list: string[], what = l.what) => this.line_(i, writeLine({ ...l, list, what }));
+    const options = (done: (name: string) => void) => [
+      { label: 'Point at it on the table', do: () => this.host.choose(done) },
+      { label: 'By name', head: true }, ...this.host.places().map(p => ({ label: p.name, pic: picture(p.kind), do: () => done(p.name) })),
+    ];
+    all.forEach((v, n) => {
+      const put = (x: string) => write(all.map((y, m) => (m === n ? x : y)));
+      c.append(this.slot(v || 'choose a place', at => this.pick(at, [...options(put), ...(all.length > 1 ? [{ label: 'Take this one off the list', do: () => write(all.filter((_, m) => m !== n)) }] : [])]), '', !v));
+    });
+    if (all.every(v => v)) c.append(this.slot('+', at => this.pick(at, options(x => write([...all, x])))));
+    const f = el('input', { value: l.what, className: 'raw name', 'aria-label': 'Name for the one it’s on' });
+    f.onkeydown = e => e.stopPropagation();
+    f.onchange = () => write(all, f.value.replace(/\W/g, '') || 'spot');
+    c.append(span('word', 'as'), f);
+  }
+  /** Names a routine gives to places. */
+  private get named() { return [...new Set(this.lines.flatMap(s => { const l = readLine(s); return typeof l !== 'string' && (l.kind === 'let' || l.kind === 'foreach') ? [l.what!] : []; }))]; }
   private line_(i: number, s: string) { const l = this.lines; l[i] = s; this.put(l.join('\n')); }
   private cut(i: number) { const l = this.lines; l.splice(i, this.endOf(i) - i); this.chosen = -1; this.put(l.join('\n')); }
   private add(text: string) {
@@ -261,6 +290,7 @@ export class Editor {
       const best = ([['closest', 'the closest…', 'coal'], ['most_waiting', 'most waiting of…', 'passengers'], ['most_wanted', 'most wanted of…', 'passengers']] as const).filter(([f]) => this.host.has(LOCKED_WORDS[f]));
       const fn = (f: string, arg: string): Expr => ({ t: 'call', f, args: [{ t: 'str', v: arg }] });
       this.pick(at, [
+        ...(this.named.length ? [{ label: 'Remembered', head: true }, ...this.named.map(v => ({ label: v, do: () => set({ t: 'name', v }) }))] : []),
         { label: 'Point at it on the table', do: () => this.host.choose(n => set({ t: 'str', v: n })) },
         { label: 'By name', head: true }, ...this.host.places().map(p => ({ label: p.name, pic: picture(p.kind), do: () => set({ t: 'str', v: p.name }) })),
         ...(best.length ? [{ label: 'Wherever is best', head: true }] : []), ...best.map(([f, label, g]) => ({ label, do: () => set(fn(f, g)) })),
@@ -332,7 +362,7 @@ Conditions
   Join them with and, or, not, <, >, ==, <=, >=
 
 Control
-  loop:                     repeat what's indented under it forever${only('if', `  if CONDITION: / else:`)}${only('while', `  while CONDITION:`)}${only('let', `  let name = 'Thistleford'    gives a place a name`)}${only('when', `  when CONDITION:           at the top level only. Interrupts the train when the condition becomes true, then it carries on`)}
+  loop:                     repeat what's indented under it forever${only('if', `  if CONDITION: / else:`)}${only('while', `  while CONDITION:`)}${only('let', `  let name = 'Thistleford'    gives a place a name`)}${only('each', `  foreach 'Name' as spot:    once for each place with that name. Also foreach ['A', 'B'] as spot:\n                            then use it: go(spot), waiting(spot, 'coal')`)}${only('when', `  when CONDITION:           at the top level only. Interrupts the train when the condition becomes true, then it carries on`)}
 
 Goods: ${GOOD_IDS.join(', ')}
 Places in this world: ${places.map(p => `'${p.name}'`).join(', ')}

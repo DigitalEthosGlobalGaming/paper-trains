@@ -19,6 +19,7 @@ export class Feel {
 
   /** One answer to one thing. The same thing again within a moment is let go, so a crowd of trains never becomes a din. */
   play(name: string, size: Size, at?: { x: number; y?: number; z: number }, options: { sound?: string; colours?: Colour[]; gap?: number; mine?: boolean } = {}) {
+    if (document.hidden) return;
     const now = performance.now(), key = name + (options.mine ? '!' : '');
     if (now - (this.last.get(key) ?? -1e9) < (options.gap ?? 40)) return;
     this.last.set(key, now);

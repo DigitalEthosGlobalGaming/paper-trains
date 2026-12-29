@@ -29,7 +29,8 @@ export class Sound {
   /** Plays a sound so loud, and so far to the left or right. */
   at(name: string, level: number, pan = 0, speed = 1) {
     const desk = open(), recipe = EFFECTS[name];
-    if (!desk || !recipe || level < 0.03) return;
+    // Nothing is saved up to be heard all at once on coming back.
+    if (!desk || !recipe || level < 0.03 || document.hidden) return;
     const now = desk.context.currentTime;
     if (now - (this.played.get(name) ?? -Infinity) < recipe.gap) return;
     this.played.set(name, now);

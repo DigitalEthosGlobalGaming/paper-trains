@@ -14,7 +14,7 @@ import { findWay } from '../src/sim/rules.ts';
 
 const { values: v } = parseArgs({ options: { players: { type: 'string', default: '4' }, lag: { type: 'string', default: '100' }, tick: { type: 'string', default: '30' }, seconds: { type: 'string', default: '15' }, port: { type: 'string', default: '8799' } } });
 const many = Number(v.players), lag = Number(v.lag), seconds = Number(v.seconds), wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-const server = spawn(process.execPath, [join(import.meta.dirname, '../src/server/main.ts'), '--port', v.port!, '--host', '127.0.0.1', '--tick', v.tick!, '--cheats', '--seed', '1', '--save', join(mkdtempSync(join(tmpdir(), 'crowd-')), 'world.json')], { stdio: ['ignore', 'ignore', 'inherit'] });
+const server = spawn(join(import.meta.dirname, '../node_modules/bun/bin/bun.exe'), [join(import.meta.dirname, '../src/server/main.ts'), '--port', v.port!, '--host', '127.0.0.1', '--tick', v.tick!, '--cheats', '--seed', '1', '--save', join(mkdtempSync(join(tmpdir(), 'crowd-')), 'world.json')], { stdio: ['ignore', 'ignore', 'inherit'] });
 process.on('exit', () => server.kill());
 for (let i = 0; i < 50; i++) { try { await fetch(`http://127.0.0.1:${v.port}/status`); break; } catch { await wait(100); } }
 

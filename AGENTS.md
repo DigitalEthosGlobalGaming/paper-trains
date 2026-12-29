@@ -1,8 +1,8 @@
 # How it fits together
 
 - `src/sim` is the whole game with no screen, clock or network. `Sim.command` is the only way anything changes. Numbers to tune are in `data.ts`.
-- `src/server/room.ts` runs a `Sim` and tells screens what changed. `worker.ts` hosts it in the page for one player, and `main.ts` hosts it in Node. Both run the same room.
-- `src/net/protocol.ts` is every message.
+- `src/server/room.ts` runs a `Sim` and tells screens what changed. `worker.ts` hosts it in the page, for one player and for friends who join that page, and `main.ts` hosts it on Bun. Both run the same room.
+- `src/net/protocol.ts` is every message. A screen sends them over a `Link`: to the worker, down a socket (`client/net/link.ts`) or to a friend's browser (`client/net/peer.ts`, with who talks to whom in `net/relay.ts`).
 - `src/client/state/world.ts` is a screen's copy. It applies its own building at once with the same rules, and undoes it if the server says no.
 - `src/client/render` draws with three.js. `src/client/ui` is plain HTML over the top. `src/client/audio` makes every sound in code.
 - `src/client/feel.ts` is the one place that decides how strongly the game answers something.

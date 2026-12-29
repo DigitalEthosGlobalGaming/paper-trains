@@ -1,5 +1,6 @@
 /** One world being played: the table, what the pointer and keys do, and everything that happens on it. */
-import { BUILDINGS, GOODS, isPiece, LIVERIES, LOCKS, MILESTONES, needText, SHEET, type GoodId } from '../sim/data.ts';
+import { BUILDINGS, GOODS, LIVERIES, SHEET, type GoodId } from '../sim/data.ts';
+import { LOCKS, MILESTONE } from '../sim/progress.ts';
 import { cell, nx, ny, nz } from '../sim/grid.ts';
 import type { Command, Town } from '../sim/sim.ts';
 import type { Stop } from '../sim/track.ts';
@@ -9,12 +10,14 @@ import { STEP } from './render/ground.ts';
 import { rgb, type Colour } from './render/paper.ts';
 import { Scene } from './render/scene.ts';
 import { actionFor, setting } from './settings.ts';
+import { Debug } from './ui/debug.ts';
 import type { World } from './state/world.ts';
 import { Cards, type Chosen } from './ui/cards.ts';
 import { Desk } from './ui/desk.ts';
 import { div } from './ui/dom.ts';
 import { Guide } from './ui/guide.ts';
 import { Hud } from './ui/hud.ts';
+import type { Share } from './ui/invite.ts';
 import { Tags } from './ui/tags.ts';
 import { Tools } from './ui/tools.ts';
 
@@ -27,6 +30,8 @@ export interface Host {
   leave(): void;
   save(): Promise<boolean>;
   export(): void;
+  /** Letting friends in, for worlds that live in this browser. */
+  share?: Share;
 }
 const TAPES: Colour[] = ['gold', 'teal', 'brick', 'bone', '#8a60b6', '#a9c47c'];
 
@@ -38,6 +43,7 @@ export class Game {
   readonly hud: Hud;
   readonly cards: Cards;
   readonly desk: Desk;
+  readonly debug: Debug;
   readonly tags: Tags;
   readonly guide: Guide;
   readonly host: Host;
@@ -56,6 +62,8 @@ export class Game {
   private press?: { x: number; y: number; button: number; far: number; tool: boolean; id: number };
   private known = new Set<number>();
   private off = new AbortController();
+  /** Held down to see what's waiting in each town. */
+  ctrl = false;
   private cursorAt = 0;
   private frame = 0;
 
@@ -70,8 +78,9 @@ export class Game {
     this.hud = new Hud(this);
     this.cards = new Cards(this);
     this.desk = new Desk(this);
+    this.debug = new Debug(this);
     this.guide = new Guide(this);
-    this.root.append(this.tags.root, flash, this.cards.root, this.desk.root, this.hud.root);
+    this.root.append(this.tags.root, flash, this.cards.root, this.desk.root, this.hud.root, this.debug.root);
     this.hud.left.append(this.guide.root);
     host.sound.scene = this.scene;
     for (const t of world.towns.keys()) this.known.add(t);
@@ -79,15 +88,12 @@ export class Game {
     this.news();
     this.whole(true);
   }
-  get mates() { return !this.host.local; }
+  get mates() { return !this.host.local || !!this.host.share?.code; }
 
   // ---- What tools and cards ask for
   unlocked(lock: string) { return !lock || !LOCKS[lock] || this.world.has(lock); }
-  /** Earned, and waiting on the research card. */
-  canResearch(k: string) { return isPiece(k) && !this.world.has(k) && !!this.world.me?.done.includes(LOCKS[k].id); }
-  lockText(k: string) { return this.canResearch(k) ? 'Pick it up from Research first' : LOCKS[k] ? `${needText(LOCKS[k])} to unlock` : ''; }
+  lockText(k: string) { return LOCKS[k] ? `${LOCKS[k]} to unlock` : ''; }
   toast(text: string, bad = false) { this.hud.toast(text, bad); }
-  private toast_(text: string, act: () => void) { this.hud.toast(text, false, act); }
   no(why: string) { this.toast(why, true); this.feel.play('no', 'tiny', undefined, { sound: 'no' }); }
 
   /** Builds or takes away. It shows, sounds and shakes at once, and only then is the server asked. */
@@ -205,8 +211,9 @@ export class Game {
         scene.effects.hop(e.into ? off : on, e.into ? on : off, e.good, Math.min(4, Math.ceil(e.n / 2)));
         feel.play('cargo', 'tiny', { x: on[0], z: on[2] }, { sound: 'cargo', gap: 200 });
       } else if (e.k === 'milestone') {
-        const m = MILESTONES.find(q => q.id === e.id);
-        if (m && e.player === w.you) { this.hud.sticker(m); if (m.unlocks.some(isPiece)) setTimeout(() => this.toast_('There’s something new to research', () => this.hud.research()), 5200); feel.play('sticker', 'large', undefined, { sound: 'sticker', mine: true }); } else if (m) this.toast(`${w.players.get(e.player)?.name ?? 'Someone'} earned a sticker: ${m.name}`);
+        const m = MILESTONE[e.id];
+        if (m && e.player === w.you) this.hud.sticker(m);
+        else if (m) this.toast(`${w.players.get(e.player)?.name ?? 'Someone'} earned a sticker: ${m.family.name}`);
       } else if (e.k === 'jam') {
         const t = e.trains.map(i => w.trains.get(i)).find(q => q && w.mine(q));
         if (t) this.hud.toast(`${e.trains.length} trains are waiting for each other in a ring`, true, () => { this.choose({ k: 'train', id: t.id }); this.flyTo({ k: 'train', id: t.id }); });
@@ -261,10 +268,14 @@ export class Game {
     canvas.addEventListener('dblclick', () => { if (this.tools.tool === 'look' && this.chosen) this.flyTo(this.chosen); }, o);
     canvas.addEventListener('wheel', e => { e.preventDefault(); const by = Math.exp(Math.max(-140, Math.min(140, e.deltaY * (e.deltaMode ? 30 : 1))) * 0.0016); v.zoom(by, e.clientX, e.clientY); }, { passive: false, ...o });
     canvas.addEventListener('contextmenu', e => e.preventDefault(), o);
+    const ctrl = (e: KeyboardEvent | PointerEvent) => { this.ctrl = e.ctrlKey || e.metaKey; };
+    for (const k of ['keydown', 'keyup', 'pointermove'] as const) addEventListener(k, ctrl, { capture: true, ...o });
     const typing = (e: Event) => (e.target as Element).closest?.('input, textarea, select');
     addEventListener('keydown', (e: KeyboardEvent) => {
       if (this.hud.blocked || this.hud.binding) return;
       if (e.key === 'Escape') { if (typing(e)) (e.target as HTMLElement).blur(); else this.escape(); return; }
+      // The cheat card's key works even with its slider in hand, but never while words are being typed.
+      if (e.code === 'Backquote' && !e.ctrlKey && !e.metaKey && !e.altKey && !this.desk.shown && !(e.target as Element).closest?.('input:not([type=range]):not([type=checkbox]), textarea, select')) { e.preventDefault(); if (!e.repeat) this.debug.toggle(); return; }
       if (typing(e) || this.desk.shown) return;
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); void this.undo(); return; }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -275,12 +286,15 @@ export class Game {
       if (!e.repeat || a === 'raise' || a === 'lower') this.act(a, e.shiftKey);
     }, o);
     addEventListener('keyup', (e: KeyboardEvent) => { const a = actionFor(e.code) ?? ({ ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' } as Record<string, string>)[e.code]; if (a) { this.held.delete(a); this.steer(); } }, o);
-    addEventListener('blur', () => { this.held.clear(); this.steer(); }, o);
+    addEventListener('blur', () => { this.held.clear(); this.ctrl = false; this.steer(); }, o);
+    // Back after time away: the table is shown as it is now, with nothing left over still in the air.
+    this.world.on('resumed', () => { this.scene.settle(); this.tags.settle(); });
   }
   private steer() { const h = this.held, n = (a: string, b: string) => Number(h.has(b)) - Number(h.has(a)); this.scene.view.push = [n('left', 'right'), n('down', 'up'), n('turnLeft', 'turnRight')]; }
   private escape() {
     if (this.pointing) this.pointed();
     else if (this.hud.close()) return;
+    else if (this.debug.shown) this.debug.close();
     else if (this.desk.close()) return;
     else if (this.tools.cancel()) return;
     else if (this.busyView) this.act('busy');
@@ -290,7 +304,7 @@ export class Game {
   act(a: string, back = false) {
     const t = this.tools;
     switch (a) {
-      case 'track': case 'signals': case 'structures': case 'wires': case 'copy': case 'remove': t.pick(t.tool === a ? 'look' : a); if (t.tool !== 'look') this.busyView = false; this.overlay(); break;
+      case 'track': case 'signals': case 'structures': case 'wires': case 'decor': case 'copy': case 'remove': t.pick(t.tool === a ? 'look' : a); if (t.tool !== 'look') this.busyView = false; this.overlay(); break;
       case 'raise': if (t.turns) t.spin(back ? -1 : 1); else t.raise(back ? -1 : 1); break;
       case 'lower': if (!t.turns) t.raise(-1); break;
       case 'kind': t.next(back ? -1 : 1); break;

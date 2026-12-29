@@ -11,8 +11,9 @@ const chrome = spots.find(p => p && existsSync(p));
 if (!chrome) { console.error('No browser found. Set CHROME to where Chrome is.'); process.exit(1); }
 const port = 8797, save = join(mkdtempSync(join(tmpdir(), 'paper-trains-')), 'world.json'), errors = [];
 const root = join(import.meta.dirname, '..');
+const bun = join(root, 'node_modules/bun/bin/bun.exe');
 const serve = async () => {
-  const s = spawn(process.execPath, ['src/server/main.ts', '--port', String(port), '--host', '127.0.0.1', '--seed', '1', '--cheats', '--save', save], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] });
+  const s = spawn(bun, ['src/server/main.ts', '--port', String(port), '--host', '127.0.0.1', '--seed', '1', '--cheats', '--save', save], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] });
   for (let i = 0; i < 80; i++) { try { await fetch(`http://127.0.0.1:${port}/status`); return s; } catch { await new Promise(r => setTimeout(r, 100)); } }
   throw new Error('The server did not start');
 };

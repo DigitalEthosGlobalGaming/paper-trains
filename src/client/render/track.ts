@@ -73,6 +73,8 @@ export class TrackView {
   /** Whether the last drawing marked where each player's track begins. */
   private shared = false;
   /** Builds a few patches again, and shows the right detail for how far off the camera is. */
+  /** How far off things stay detailed: 1 is usual. */
+  detail = 1;
   update(cx: number, cz: number, distance: number, most = 3) {
     let n = 0;
     if (this.world.players.size > 1 !== this.shared) { this.shared = !this.shared; for (const k of this.patches.keys()) this.stale.add(k); }
@@ -81,7 +83,7 @@ export class TrackView {
     const reach = Math.max(70, distance * 1.7);
     for (const p of this.patches.values()) {
       const off = Math.hypot(p.cx - cx, p.cz - cz) - PATCH * 0.7;
-      const close = distance < 75 && off < 80;
+      const close = distance < 75 * this.detail && off < 80 * this.detail;
       if (p.near) p.near.visible = close && off < reach;
       if (p.far) p.far.visible = !close && off < reach * 1.6;
     }
@@ -181,12 +183,14 @@ export class TrackView {
     const q = (k: number, v: number, y: number): P3 => { const { p, s: d } = pts[k]; return [p[0] + d[0] * v, p[1] + y, p[2] + d[1] * v]; };
     for (let i = 0; i < segs; i++) {
       const u0 = pts[i].u, u1 = pts[i + 1].u;
+      // The cut edge of the card shows its flutes, spaced by how far along the track it is.
+      const f0 = (i / segs) * length * 0.32, f1 = ((i + 1) / segs) * length * 0.32;
       for (const e of [-1, 1]) {
         // From the pale cut edge in to the middle.
         const a = q(i, e * w, y0), b = q(i + 1, e * w, y0), c = q(i + 1, 0, y0), d = q(i, 0, y0);
         const uv = [u0, 0.425, u1, 0.425, u1, 0.5, u0, 0.5];
         if (e > 0) s.quad(a, b, c, d, bed, uv); else s.quad(d, c, b, a, bed, [u0, 0.5, u1, 0.5, u1, 0.425, u0, 0.425]);
-        s.quad(q(i, e * w, deep), q(i + 1, e * w, deep), b, a, raised ? bed : edge, [u0, 0.6, u1, 0.6, u1, 0.44, u0, 0.44], 0.82);
+        s.quad(q(i, e * w, deep), q(i + 1, e * w, deep), b, a, raised ? bed : edge, [f0, 0.872, f1, 0.872, f1, 0.766, f0, 0.766], 0.95);
         for (const r of [e * 0.2]) {
           const rr = 0.022, y1 = y0 + 0.075;
           s.quad(q(i, r + rr, y1), q(i + 1, r + rr, y1), q(i + 1, r - rr, y1), q(i, r - rr, y1), rail);
@@ -207,6 +211,7 @@ export class TrackView {
       s.quad(c(-k, m, y0), c(k, m, y0), c(k, m, y1), c(-k, m, y1), wood, undefined, 0.7);
       s.quad(c(k, m, y0), c(k, -m, y0), c(k, -m, y1), c(k, m, y1), wood, undefined, 0.8);
       s.quad(c(-k, -m, y0), c(-k, m, y0), c(-k, m, y1), c(-k, -m, y1), wood, undefined, 0.8);
+      s.quad(c(k, -m, y0), c(-k, -m, y0), c(-k, -m, y1), c(k, -m, y1), wood, undefined, 0.7);
     }
     if (stop) {
       const p = at(1), a = at(0.9), l = Math.hypot(p[0] - a[0], p[2] - a[2]), ux = (p[0] - a[0]) / l, uz = (p[2] - a[2]) / l;

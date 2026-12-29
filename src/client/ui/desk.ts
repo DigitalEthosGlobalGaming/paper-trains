@@ -1,5 +1,4 @@
 /** The big routine editor: the cards to choose from, the routine itself, and the same thing as text, with a lesson the first time. */
-import { PIECES } from '../../sim/data.ts';
 import type { Game } from '../game.ts';
 import { change, setting } from '../settings.ts';
 import type { Seen } from '../state/world.ts';
@@ -23,7 +22,6 @@ export class Desk {
   private state = span('state');
   private face = div('desk-face');
   private lesson = div('lesson');
-  private research = div('row');
   private shelf?: Shelf;
   private left = div('tabs');
   private parts: Part[] = [];
@@ -41,12 +39,11 @@ export class Desk {
     if (!t) return;
     this.id = id; this.was = t.routine;
     const ed = (this.ed = new Editor({
-      has: k => w.has(k), places: () => game.places(), choose: f => this.point(f),
+      has: k => w.has(k), places: () => game.places(), choose: f => this.point(f), runFrom: line => void this.go(line),
       changed: s => { const now = this.train; if (now && s === now.routine) this.drafts.delete(id); else this.drafts.set(id, s); this.refresh(); },
     }));
     ed.set(this.drafts.get(id) ?? t.routine);
     ed.side.append(div('row', button('Help for an AI', async () => { try { await navigator.clipboard.writeText(helpForAI(game.places(), k => w.has(k))); game.toast('Copied. Paste it to an AI, then paste its answer over the text'); } catch { game.no('The browser wouldn’t let it be copied'); } }, 'link', { title: 'Copies everything an AI needs to write a routine for this world' }), button('Show me how this works', () => this.teach(), 'link')));
-    ed.pieces.append(this.research);
     const shelf = (this.shelf = new Shelf({
       text: () => ed.text, name: () => this.train?.name ?? 'Routine', no: s => game.no(s),
       use: s => { ed.replace(s); game.feel.play('done', 'tiny', undefined, { sound: 'done' }); },
@@ -92,12 +89,12 @@ export class Desk {
     this.refresh();
     return true;
   }
-  private async go() {
+  private async go(from?: number) {
     const { game, id } = this, t = this.train, ed = this.ed;
     if (!t || !ed) return;
     if (!ed.text.trim()) return game.no('Give it a routine first');
     if (this.draft(id) !== undefined && !(await this.give())) return;
-    const r = await game.world.order({ k: 'run', trains: [id], on: true, restart: !!t.flag });
+    const r = await game.world.order({ k: 'run', trains: [id], on: true, restart: !!t.flag || !!from, from });
     if (r.why) game.no(r.why); else game.feel.play('done', 'tiny', undefined, { sound: 'done' });
     this.refresh();
   }
@@ -123,17 +120,14 @@ export class Desk {
     fill(this.face, t.name + t.engine, () => [pic(picture(t.engine), '', 'pic big'), el('h2', {}, `${t.name}’s routine`)]);
     fill(this.state, says + !!t.flag, () => [span(t.flag ? 'bad' : '', says.replace(/^./, c => c.toUpperCase()))]);
     const others = [...w.trains.values()].filter(o => w.mine(o) && o.id !== t.id && o.routine.trim()).sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
-    fill(this.bar, `${draft}${empty}${t.on}${!!t.flag}${w.has('copy')}${others.map(o => o.id + o.name)}`, () => [
+    fill(this.bar, `${draft}${empty}${t.on}${!!t.flag}${others.map(o => o.id + o.name)}`, () => [
       button('Undo', () => ed.undo(), 'link'),
       draft && t.routine.trim() && button('Put it back', () => { this.drafts.delete(t.id); ed.set(t.routine); this.refresh(); }, 'link', { title: 'Go back to the routine it’s using now' }),
       empty && button('Fill it in for two stations', () => this.between(), 'btn light small'),
       others.length > 0 && button('Copy from…', e => this.copy(e.currentTarget as HTMLElement, others.map(o => w.trains.get(o.id)!).filter(o => o)), 'btn light small'),
-      !empty && w.has('copy') && button('Give to others', () => game.hud.trains('all', ed.text), 'btn light small'),
       draft && t.on && !t.flag && button('Use this routine', () => void this.give(), 'btn main small use'),
       t.on && !t.flag ? button('Stop', () => void game.world.order({ k: 'run', trains: [t.id], on: false }), `btn small ${icon('pause')}`) : button('Go', () => void this.go(), `btn main small go ${icon('play')}`),
     ]);
-    const ready = PIECES.filter(p => game.canResearch(p.id)).length, left = PIECES.filter(p => !w.has(p.id)).length;
-    fill(this.research, `${ready},${left}`, () => [left > 0 && button(ready ? `Research: ${ready} new` : 'Research more cards', () => game.hud.research(), ready ? 'btn main small' : 'link')]);
     this.follow();
   }
 
@@ -142,9 +136,9 @@ export class Desk {
     this.side('cards');
     const { game } = this, ed = this.ed!, w = game.world, towns = [...w.towns.values()].sort((x, y) => x.id - y.id), a = towns.find(t => t.name === 'Thistleford')?.name ?? towns[0].name, b = towns.find(t => t.name === 'Cindermoor')?.name ?? towns[1]?.name ?? a;
     const kinds = () => ed.kinds, count = (k: string) => kinds().filter(x => x === k).length, goes = () => placesIn(ed.text);
-    const end: Part = { title: 'That’s all there is to it', text: 'Drag cards to move them, and press × to take one out. New cards come from Research as you deliver more.', on: '.pieces .row', next: 'Done' };
+    const end: Part = { title: 'That’s all there is to it', text: 'Drag cards to move them, and press × to take one out.', on: '.cards', next: 'Done' };
     this.parts = ed.text.trim() ? [
-      { title: 'This is its routine', text: 'The train does each card from top to bottom, then starts again. The one with the paper clip is what it’s doing now.', on: '.cards', next: 'Next' },
+      { title: 'This is its routine', text: 'The train does each card from top to bottom, then starts again. The green one is what it’s doing now.', on: '.cards', next: 'Next' },
       { title: 'Cards to add', text: 'Click one to add it under the card you’ve chosen, or drag it to where you want it.', on: '.pieces', next: 'Next' },
       { title: 'The same thing, written down', text: 'This always matches the cards. Type here if you’d rather, or paste in a routine from somewhere else.', on: '.side-text', next: 'Next' },
       { title: 'Nothing changes until you say so', text: 'The train keeps to its old routine while you work. Press “Use this routine” when you’re happy.', on: '.desk-acts', next: 'Next' },

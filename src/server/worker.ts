@@ -1,11 +1,14 @@
-/** Single player's server: the same room other hosts run, in a worker beside the page. */
+/** Single player's server: the same room other hosts run, in a worker beside the page. Friends can be let in too. */
 import type { ToClient, ToServer } from '../net/protocol.ts';
 import { ThreadedPlanner, type Searcher } from './planner.ts';
 import { Room, type Conn, type Options, type SaveFile } from './room.ts';
 
 export interface Boot { options: Omit<Options, 'planner'>; save?: SaveFile; threads: number }
+/** What the page says for someone joining through it. */
+type Guest = { peer: string; m?: ToServer; gone?: boolean };
 const port = self as unknown as Worker;
 const conn: Conn = { local: true, send: (m: ToClient) => port.postMessage(m), close: () => {} };
+const guests = new Map<string, Conn>();
 let room: Room | undefined;
 
 function searchers(count: number): Searcher[] {
@@ -14,8 +17,14 @@ function searchers(count: number): Searcher[] {
     return { post: m => w.postMessage(m), listen: f => { w.onmessage = e => f(e.data); }, failed: f => { w.onerror = w.onmessageerror = f; }, stop: () => w.terminate() };
   });
 }
-port.onmessage = (e: MessageEvent<Boot | ToServer>) => {
-  if (room) return room.receive(conn, e.data as ToServer);
+function guest({ peer, m, gone }: Guest) {
+  let c = guests.get(peer);
+  if (gone) { if (c) room!.leave(c); guests.delete(peer); return; }
+  if (!c) guests.set(peer, (c = { send: (_m, text) => port.postMessage({ peer, text: text() }), close: () => {} }));
+  room!.receive(c, m!);
+}
+port.onmessage = (e: MessageEvent<Boot | ToServer | Guest>) => {
+  if (room) return 'peer' in e.data ? guest(e.data) : room.receive(conn, e.data as ToServer);
   const { options, save, threads } = e.data as Boot;
   try {
     let planner: ThreadedPlanner | undefined;

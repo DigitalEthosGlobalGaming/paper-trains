@@ -1,0 +1,151 @@
+/**
+ * Everything a player earns: milestones, research points and the research map. All the numbers to tune are here.
+ *
+ * Milestones hand out the pieces that keep a railway moving, and research points. Points are spent on the map, on engines,
+ * on cards for routines, and on upgrades that every train of the player's gets.
+ */
+import { GOOD_IDS, GOODS, type GoodId } from './data.ts';
+
+// ---- Milestones
+
+/** How much the delivery milestones ask for, level by level: 100, 500, 600, 1,100, 1,700, 2,800 and so on. */
+export function scale(level: number): number {
+  let a = 100, b = 500;
+  for (let i = 1; i < level; i++) [a, b] = [b, a + b];
+  return Math.round(a);
+}
+/** Levels of each delivery milestone. */
+export const DELIVER_LEVELS = 8;
+/** Research points for reaching a level of a delivery milestone. */
+export const deliverPoints = (level: number) => level + 1;
+
+/** One step: how much it needs, the research points it gives, and what it unlocks. */
+type Step = [need: number, points: number, unlocks?: string[]];
+export type Goal = 'deliver' | 'first' | 'kinds' | 'trains' | 'earn' | 'decor' | 'distance';
+export interface Family { id: string; name: string; goal: Goal; good?: GoodId; steps: Step[] }
+
+/** What delivering a good unlocks on the way, by level. */
+const ALSO: Partial<Record<GoodId, Record<number, string[]>>> = { passengers: { 1: ['if'] } };
+
+export const FAMILIES: Family[] = [
+  { id: 'first', name: 'First delivery', goal: 'first', steps: [[1, 1]] },
+  { id: 'kinds', name: 'Mixed goods', goal: 'kinds', steps: [[2, 1, ['fuel']], [4, 3, ['yard']], [6, 4], [9, 6], [12, 8]] },
+  { id: 'trains', name: 'A growing fleet', goal: 'trains', steps: [[2, 1, ['block']], [3, 2, ['siding', 'copy', 'each']], [5, 2, ['when']], [10, 4, ['chain']], [20, 6], [30, 8, ['priority']]] },
+  { id: 'earn', name: 'Takings', goal: 'earn', steps: [[200, 2], [500, 3], [1000, 4], [2000, 5], [4000, 6], [8000, 8]] },
+  { id: 'decor', name: 'Pretty as a picture', goal: 'decor', steps: [[5, 1], [15, 2], [30, 3], [60, 4], [120, 6]] },
+  /** In kilometres. */
+  { id: 'distance', name: 'Far and wide', goal: 'distance', steps: [[10, 1], [50, 2], [150, 3], [400, 5], [1000, 7], [2500, 9]] },
+  ...GOOD_IDS.map((g): Family => ({ id: g, name: GOODS[g].name, goal: 'deliver', good: g, steps: Array.from({ length: DELIVER_LEVELS }, (_, i): Step => [scale(i + 1), deliverPoints(i + 1), ALSO[g]?.[i + 1]]) })),
+];
+
+export interface Milestone { id: string; family: Family; level: number; need: number; points: number; unlocks: string[] }
+export const MILESTONES: Milestone[] = FAMILIES.flatMap(f => f.steps.map(([need, points, unlocks = []], i) => ({ id: `${f.id}:${i + 1}`, family: f, level: i + 1, need, points, unlocks })));
+export const MILESTONE: Record<string, Milestone> = Object.fromEntries(MILESTONES.map(m => [m.id, m]));
+
+/** A square of the table, in kilometres. */
+export const SQUARE_KM = 0.1;
+
+/** How much of a milestone's need a player has so far. */
+export interface Tally { got: Partial<Record<GoodId, number>>; trains: number; earning: number; decor: number; /** Squares that goods have been carried. */ far: number }
+export function reached(m: Milestone, t: Tally): number {
+  switch (m.family.goal) {
+    case 'deliver': return t.got[m.family.good!] ?? 0;
+    case 'first': return GOOD_IDS.some(g => t.got[g]) ? 1 : 0;
+    case 'kinds': return GOOD_IDS.filter(g => t.got[g]).length;
+    case 'trains': return t.trains;
+    case 'earn': return t.earning;
+    case 'decor': return t.decor;
+    case 'distance': return t.far * SQUARE_KM;
+  }
+}
+/** Money a minute, over the last five whole minutes. The newest number is the minute still going, so it's left out. */
+export const earning = (income: number[]) => (income.length > 5 ? income.slice(-6, -1).reduce((a, b) => a + b, 0) / 5 : 0);
+
+/** Kilometres in the unit a player likes. */
+export const inUnit = (km: number, miles: boolean) => (miles ? km * 0.621371 : km);
+export function needText(m: Milestone, miles = false): string {
+  const n = m.need.toLocaleString('en');
+  switch (m.family.goal) {
+    case 'deliver': return `Deliver ${n} ${GOODS[m.family.good!].name.toLowerCase()}`;
+    case 'first': return 'Make your first delivery';
+    case 'kinds': return `Deliver ${n} kinds of goods`;
+    case 'trains': return `Have ${n} trains`;
+    case 'earn': return `Earn ${n} a minute, over 5 minutes`;
+    case 'decor': return `Place ${n} decorations`;
+    case 'distance': return `Carry goods ${Math.round(inUnit(m.need, miles)).toLocaleString('en')} ${miles ? 'miles' : 'km'}`;
+  }
+}
+
+// ---- Research
+
+export type Upgrade = 'speed' | 'accel' | 'load';
+export interface UpgradeLine { name: string; does: string; /** How much each level adds. */ by: number; first: number; /** What each level's price is multiplied by. */ dearer: number; levels: number; picture: string }
+export const UPGRADES: Record<Upgrade, UpgradeLine> = {
+  speed: { name: 'Top speed', does: 'Every train goes 5% faster.', by: 0.05, first: 2, dearer: 1.5, levels: 10, picture: 'arrow' },
+  accel: { name: 'Pulling away', does: 'Every train gets up to speed 10% sooner.', by: 0.1, first: 2, dearer: 1.5, levels: 8, picture: 'steam1' },
+  load: { name: 'Bigger loads', does: 'Every wagon holds 10% more.', by: 0.1, first: 3, dearer: 1.5, levels: 8, picture: 'hopper' },
+};
+export const upgradeCost = (u: Upgrade, level: number) => Math.round(UPGRADES[u].first * UPGRADES[u].dearer ** (level - 1));
+/** How many levels of an upgrade are among the things a player has. */
+export function levelOf(has: readonly string[], u: Upgrade) {
+  let n = 0;
+  while (has.includes(`${u}${n + 1}`)) n++;
+  return n;
+}
+/** What the upgrades multiply a train's speed, pull or wagons by. */
+export const boost = (has: readonly string[], u: Upgrade) => 1 + UPGRADES[u].by * levelOf(has, u);
+
+/** A card for routines. */
+export interface Card { name: string; does: string; looks: string }
+
+export type LineId = 'engines' | 'cards' | Upgrade;
+export const LINES: Record<LineId, { name: string; colour: string }> = {
+  engines: { name: 'Engines', colour: '#a34d2a' },
+  speed: { name: 'Top speed', colour: '#3f6f80' },
+  accel: { name: 'Pulling away', colour: '#c98f2e' },
+  load: { name: 'Bigger loads', colour: '#54793d' },
+  cards: { name: 'Routine cards', colour: '#6c4b93' },
+};
+/** A station on the research map. `x` counts stops along the map and `y` lines down it. */
+export interface Station { id: string; line: LineId; name: string; does: string; cost: number; needs: string[]; gives: string[]; picture: string; x: number; y: number; card?: Card }
+const engine = (id: string, name: string, does: string, cost: number, needs: string[], x: number, y: number, gives = [id]): Station => ({ id, line: 'engines', name, does, cost, needs, gives, picture: id, x, y });
+const card = (id: string, cost: number, needs: string[], x: number, y: number, c: Card, gives = [id]): Station => ({ id, line: 'cards', name: c.name, does: c.does, cost, needs, gives, picture: 'routine', x, y, card: c });
+const track = (u: Upgrade, y: number): Station[] => Array.from({ length: UPGRADES[u].levels }, (_, i) => ({ id: `${u}${i + 1}`, line: u, name: `${UPGRADES[u].name} ${i + 1}`, does: UPGRADES[u].does, cost: upgradeCost(u, i + 1), needs: i ? [`${u}${i}`] : [], gives: [`${u}${i + 1}`], picture: UPGRADES[u].picture, x: i + 1, y }));
+
+export const STATIONS: Station[] = [
+  engine('steam2', 'Big steam', 'Faster than the little one, and pulls 7 wagons.', 4, [], 1, 0),
+  engine('diesel', 'Diesel', 'Fast, and goes a long way on a tank. Burns diesel.', 12, ['steam2'], 3, 0),
+  engine('diesel2', 'Heavy diesel', 'Pulls 11 wagons.', 14, ['diesel'], 5, 0),
+  /** Where two lines meet. */
+  engine('electric', 'Electric', 'The fastest, on wires fed by a power station. Comes with wires and substations.', 30, ['diesel', 'speed4'], 7, 0, ['electric', 'wire', 'substation']),
+  ...track('speed', 1),
+  ...track('accel', 2),
+  ...track('load', 3),
+  card('waypoint', 2, [], 1, 4, { name: 'Through', does: 'Sends a train by way of a waypoint without stopping. Waypoints come with it.', looks: "through('Waypoint 1')" }),
+  card('closest', 3, ['waypoint'], 2, 4, { name: 'The closest', does: 'Goes to the nearest place for something, without you naming it.', looks: "go(closest('coal'))" }),
+  card('most', 5, ['closest'], 3, 4, { name: 'Most waiting, most wanted', does: 'Goes wherever there’s most to pick up, or wherever it’s needed most.', looks: "go(most_waiting('coal'))" }),
+  card('let', 6, ['most'], 4, 4, { name: 'Remember and While', does: 'Keeps a place by name for later, and goes round cards for as long as something is true.', looks: "let place = closest('coal')" }, ['let', 'while']),
+];
+export const STATION: Record<string, Station> = Object.fromEntries(STATIONS.map(s => [s.id, s]));
+export const owns = (has: readonly string[], s: Station) => s.gives.every(g => has.includes(g));
+/** Whether the stations before it have been reached. */
+export const open = (has: readonly string[], s: Station) => s.needs.every(n => owns(has, STATION[n]));
+
+// ---- Locks
+
+/** How to get each thing that isn't there from the start. */
+export const LOCKS: Record<string, string> = Object.fromEntries([
+  ...MILESTONES.flatMap(m => m.unlocks.map(u => [u, needText(m)])),
+  ...STATIONS.flatMap(s => s.gives.map(g => [g, `Research ${s.name}`])),
+]);
+/** Every lock there is, for cheats, tests and tools. Upgrades aren't among them. */
+export const EVERYTHING = [...new Set([...MILESTONES.flatMap(m => m.unlocks), ...STATIONS.filter(s => !(s.line in UPGRADES)).flatMap(s => s.gives)])];
+/** Short names for what a milestone hands over. */
+export const UNLOCKS: Record<string, string> = { fuel: 'Coal stop', block: 'Block signals', if: 'If card', siding: 'Sidings', copy: 'Copying routines', each: 'For each card', when: 'Whenever card', chain: 'Chain signals', priority: 'Priority signals', yard: 'Storage yards' };
+export const rewardText = (m: Milestone) => [...m.unlocks.map(u => UNLOCKS[u] ?? u), m.points ? `${m.points} ${m.points === 1 ? 'point' : 'points'}` : ''].filter(Boolean).join(', ');
+
+/** What the milestones of older saves had unlocked, so that nobody loses anything. */
+export const OLD_UNLOCKS: Record<string, string[]> = {
+  first: ['fuel'], pass100: ['block'], coal100: ['if'], trains3: ['siding', 'copy', 'each'], logs200: ['steam2'], planks200: ['when', 'waypoint'],
+  trains10: ['chain', 'closest'], grain500: ['yard'], bread500: ['most'], steel1000: ['diesel', 'let', 'while'], trains30: ['priority'], diesel1000: ['diesel2'], parts1000: ['electric', 'wire', 'substation'],
+};

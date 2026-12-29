@@ -3,6 +3,7 @@ import * as T from 'three';
 import { SHEET } from '../../sim/data.ts';
 import { hash, noise } from '../../sim/grid.ts';
 import { FOREST, GRASS, ROCK, WATER, type Land } from '../../sim/terrain.ts';
+import { groundMaterial, PIC } from './art.ts';
 import { paperMaterial, rgb, type Colour } from './paper.ts';
 
 /** How high one step of track height is on the board. */
@@ -16,6 +17,15 @@ export class Soup {
   p: number[] = []; n: number[] = []; u: number[] = []; c: number[] = [];
   /** A flat-shaded triangle. `v` is where each corner is on the trim texture, or nothing to lay the grain flat. */
   tri(a: number[], b: number[], c: number[], col: readonly number[], uv?: number[], shade = 1) {
+    if (uv) return this.piece(a, b, c, col, uv, shade);
+    // The grain folds back every so often. A triangle that reaches over a fold is cut along it, or its two ends would
+    // read nearly the same line of the paper and smear it out between them.
+    for (const q of folded([a, b, c])) {
+      const band = Math.floor((q.reduce((s, v) => s + v[2], 0) / q.length) * GRAIN), at = (v: number[]) => { const t = v[2] * GRAIN - band; return 0.06 + (band & 1 ? 1 - t : t) * 0.32; };
+      for (let i = 1; i + 1 < q.length; i++) this.piece(q[0], q[i], q[i + 1], col, [q[0][0] * GRAIN, at(q[0]), q[i][0] * GRAIN, at(q[i]), q[i + 1][0] * GRAIN, at(q[i + 1])], shade);
+    }
+  }
+  private piece(a: number[], b: number[], c: number[], col: readonly number[], uv: number[], shade: number) {
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
     let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
     const l = Math.hypot(nx, ny, nz);
@@ -23,7 +33,7 @@ export class Soup {
     nx /= l; ny /= l; nz /= l;
     [a, b, c].forEach((q, i) => {
       this.p.push(q[0], q[1], q[2]); this.n.push(nx, ny, nz);
-      if (uv) this.u.push(uv[i * 2], uv[i * 2 + 1]); else this.u.push(q[0] * 0.16, 0.06 + pong(q[2] * 0.16) * 0.32);
+      this.u.push(uv[i * 2], uv[i * 2 + 1]);
       this.c.push((col[0] / 0.7486) * shade, (col[1] / 0.7486) * shade, (col[2] / 0.7486) * shade);
     });
   }
@@ -40,8 +50,28 @@ export class Soup {
     return m;
   }
 }
-/** The trim's sheet of paper doesn't repeat downwards, so the grain folds back on itself. */
-const pong = (v: number) => { const m = ((v % 2) + 2) % 2; return m > 1 ? 2 - m : m; };
+/** How much of the trim texture one square of the table takes up. It doesn't repeat downwards, so the grain folds back. */
+const GRAIN = 0.16;
+/** Cuts a flat shape into the parts that lie between one fold of the grain and the next. */
+export function folded(shape: number[][]): number[][][] {
+  const z = shape.map(v => v[2] * GRAIN), first = Math.floor(Math.min(...z) + 1e-9), last = Math.ceil(Math.max(...z) - 1e-9);
+  if (last - first <= 1) return [shape];
+  const out: number[][][] = [];
+  let rest = shape;
+  for (let k = first + 1; k < last; k++) {
+    const under: number[][] = [], over: number[][] = [];
+    rest.forEach((p, i) => {
+      const q = rest[(i + 1) % rest.length], d = p[2] - k / GRAIN, e = q[2] - k / GRAIN;
+      if (d <= 0) under.push(p);
+      if (d >= 0) over.push(p);
+      if (d * e < 0) { const t = d / (d - e), m = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, k / GRAIN]; under.push(m); over.push(m); }
+    });
+    if (under.length > 2) out.push(under);
+    rest = over;
+  }
+  if (rest.length > 2) out.push(rest);
+  return out;
+}
 
 /**
  * Cuts a shape out of paper. `field` says how far inside the shape a fine corner is: above nothing is in. The outline goes
@@ -110,9 +140,10 @@ function smooth(land: Uint8Array, test: (v: number) => boolean, salt: number, sx
 let sheen: T.MeshStandardMaterial | undefined;
 const waterMaterial = () => (sheen ??= (() => { const m = paperMaterial().clone(); m.roughness = 0.42; m.normalScale = new T.Vector2(0.35, -0.35); return m; })());
 
-export interface Growth { kind: 'tree' | 'pine' | 'rock' | 'tuft'; x: number; y: number; z: number; turn: number; size: number; look: number; at: number }
+/** A plant stands and litter lies flat. For those two, `look` is which cut-out, and `rank` which go first when there are fewer. */
+export interface Growth { kind: 'tree' | 'pine' | 'rock' | 'plant' | 'litter'; x: number; y: number; z: number; turn: number; size: number; look: number; at: number; rank?: number }
 /** A sheet's paper, and where things grow on it. Squares' centres are at whole numbers, so a sheet begins half a square before. */
-export function makeSheet(sx: number, sy: number, land: Land, biome: number): { group: T.Group; grows: Growth[] } {
+export function makeSheet(sx: number, sy: number, land: Land, biome: number): { group: T.Group; grows: Growth[]; trodden: T.DataTexture } {
   const X = sx * S - 0.5, Z = sy * S - 0.5, group = new T.Group(), soup = new Soup();
   const green = rgb(GREENS[biome & 3]), wet = smooth(land.kind, v => v === WATER, 11, sx, sy);
   const lift = 0.004 + (((sx * 3 + sy * 5) % 4) + 4) % 4 * 0.004;
@@ -123,7 +154,7 @@ export function makeSheet(sx: number, sy: number, land: Land, biome: number): { 
   cut(soup, (i, j) => Math.min(rag(i, j), any ? -wet(i - 1, j - 1) : 1), X, Z, lift, -0.24, green, { blocks: 8, from: -4, to: N + 4, lip: 0.06, side: green.map(v => v * 1.07) });
   // A slightly lighter sheet of grass lies on the first here and there.
   cut(soup, (i, j) => Math.min(rag(i, j) - 1.6, any ? -wet(i - 1, j - 1) - 0.36 : 1, noise((i + sx * N) / 19, (j + sy * N) / 19, 41) - 0.6 + (hash(i + sx * N, j + sy * N, 42) - 0.5) * 0.03), X, Z, lift + 0.005, lift + 0.005, green, { shade: 1.06, lip: 0 });
-  const paper = soup.mesh(paperMaterial());
+  const trodden = patches(land, sx, sy), paper = soup.mesh(groundMaterial(trodden, X, Z));
   group.add(paper);
   if (any) {
     const w = new Soup(), shore = new Soup(), c = rgb('water');
@@ -152,7 +183,7 @@ export function makeSheet(sx: number, sy: number, land: Land, biome: number): { 
       cut(tops, (i, j) => f(i - 1, j - 1) - (k - 1) * 0.11, X, Z, y1, y0, c, { lip: 0.07, from: 0, to: N, blocks: k === 2 ? 4 : 0 });
     }
   }
-  if (tops.p.length) group.add(tops.mesh(paperMaterial()));
+  if (tops.p.length) group.add(tops.mesh(groundMaterial(null, X, Z)));
 
   const grows: Growth[] = [];
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
@@ -162,10 +193,56 @@ export function makeSheet(sx: number, sy: number, land: Land, biome: number): { 
     const put = (kind: Growth['kind'], size: number, wobble = 0.3) => grows.push({ kind, x: gx + (hash(gx, gy, 62) - 0.5) * 2 * wobble, z: gy + (hash(gx, gy, 63) - 0.5) * 2 * wobble, y: h * STEP, turn: hash(gx, gy, 64) * 6.28, size, look: Math.floor(hash(gx, gy, 65) * 4), at: (gx + 8192) * 16384 + gy + 8192 });
     if (k === FOREST) put(r > 0.45 ? 'pine' : 'tree', 0.75 + r * 0.45, 0.22);
     else if (k === ROCK) put('rock', 0.6 + r * 0.5);
-    else if (k === GRASS && r > 0.9) put('tuft', 0.7 + hash(gx, gy, 66) * 0.6, 0.4);
     else if (h && r > 0.55) put('pine', 0.6 + r * 0.3);
+    scatter(grows, land, x, y, gx, gy);
   }
-  return { group, grows };
+  return { group, grows, trodden };
+}
+
+/** Which squares of a sheet are next to, or are, a kind of land. */
+const beside = (land: Land, x: number, y: number, k: number) => [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => x + a >= 0 && y + b >= 0 && x + a < S && y + b < S && land.kind[(y + b) * S + x + a] === k);
+/** One value a square for the shader: forest floor, shore, stony ground, and the trodden ground round a town. */
+function patches(land: Land, sx: number, sy: number) {
+  const data = new Uint8Array(S * S * 4);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const at = y * S + x, k = land.kind[at];
+    data[at * 4] = k === FOREST ? 215 : 0;
+    data[at * 4 + 1] = k !== WATER && beside(land, x, y, WATER) ? 230 : 0;
+    data[at * 4 + 2] = k === ROCK ? 230 : beside(land, x, y, ROCK) ? 90 : 0;
+  }
+  const t = new T.DataTexture(data, S, S);
+  t.magFilter = t.minFilter = T.LinearFilter;
+  t.needsUpdate = true;
+  return t;
+}
+/** Wears the ground round a town's buildings down to card. */
+export function tread(t: T.DataTexture, sx: number, sy: number, buildings: { x: number; y: number; w: number; h: number }[]) {
+  const data = t.image.data as Uint8Array;
+  for (const b of buildings) for (let y = b.y - 1; y < b.y + b.h + 1; y++) for (let x = b.x - 1; x < b.x + b.w + 1; x++) { const i = x - sx * S, j = y - sy * S; if (i >= 0 && j >= 0 && i < S && j < S) data[(j * S + i) * 4 + 3] = 215; }
+  t.needsUpdate = true;
+}
+/** The small things on one square: grass, flowers in drifts, ferns by the woods, reeds by the water, and what has fallen. */
+function scatter(grows: Growth[], land: Land, x: number, y: number, gx: number, gy: number) {
+  const at = y * S + x, k = land.kind[at], h = land.high[at], roll = (n: number) => hash(gx, gy, 70 + n);
+  const put = (kind: 'plant' | 'litter', look: number, size: number, n: number) => grows.push({ kind, look, size: size * (0.8 + roll(n + 1) * 0.4), x: gx + (roll(n + 2) - 0.5) * 0.8, z: gy + (roll(n + 3) - 0.5) * 0.8, y: h * STEP + (kind === 'litter' ? 0.035 + roll(n + 4) * 0.008 : 0), turn: roll(n + 5) * 6.28, at: (gx + 8192) * 16384 + gy + 8192, rank: roll(n + 6) });
+  const pick = (from: number, many: number, n: number) => from + Math.floor(roll(n) * many);
+  if (k === FOREST) {
+    if (roll(0) > 0.88) put('plant', pick(PIC.fern, 2, 1), 0.6, 2);
+    if (roll(10) > 0.7) put('litter', pick(PIC.leaves, 4, 11), 0.75, 12);
+    return;
+  }
+  if (k === ROCK) { if (roll(0) > 0.5) put('litter', pick(PIC.pebbles, 4, 1), 0.65, 2); return; }
+  const wet = !h && beside(land, x, y, WATER), wood = !h && beside(land, x, y, FOREST), stony = !h && beside(land, x, y, ROCK);
+  if (roll(20) > 0.78) put('plant', pick(PIC.grass, 6, 21), 0.55, 22);
+  if (h) return;
+  if (wet && roll(30) > 0.55) put('plant', pick(PIC.reed, 2, 31), 0.72, 32);
+  if (wood && roll(40) > 0.7) put('plant', pick(PIC.fern, 2, 41), 0.55, 42);
+  // Flowers come in drifts, mostly of one colour each.
+  if (!wet && noise(gx / 6, gy / 6, 81) > 0.66 && roll(50) > 0.5) put('plant', PIC.flower + (roll(51) > 0.8 ? Math.floor(roll(52) * 6) : Math.floor(hash(Math.floor(gx / 11), Math.floor(gy / 11), 82) * 6)), 0.55, 53);
+  if (noise(gx / 4, gy / 4, 83) > 0.7 && roll(60) > 0.6) put('plant', pick(PIC.clover, 4, 61), 0.5, 62);
+  if (wood && roll(70) > 0.78) put('litter', pick(PIC.leaves, 4, 71), 0.7, 72);
+  else if ((stony || wet) && roll(70) > 0.82) put('litter', pick(PIC.pebbles, 4, 71), 0.55, 72);
+  else if (stony && roll(70) < 0.04) put('litter', pick(PIC.dirt, 4, 71), 0.6, 72);
 }
 
 /** The underside of a sheet that's still face down: brown card, with creases where it will fold. */

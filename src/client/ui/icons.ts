@@ -1,7 +1,7 @@
 /** Little pictures of the game's own models, for buttons and tags. They're photographed once when the game starts. */
 import * as T from 'three';
 import { BUILDING_IDS, ENGINE_IDS, GOOD_IDS, WAGON_IDS, type GoodId } from '../../sim/data.ts';
-import { ARROW, BUILDING_MODELS, CARGO_MODELS, COIN, DEPOT, ENGINE_MODELS, FUEL, SIDING, SIGNALS, SUBSTATION_MODEL, TROUBLE, WAGON_MODELS, WAYPOINT, YARD_MODEL, type Recipe } from '../render/models.ts';
+import { ARROW, BUILDING_MODELS, CARGO_MODELS, COIN, DECOR_MODELS, DEPOT, ENGINE_MODELS, FUEL, SIDING, SIGNALS, SUBSTATION_MODEL, TROUBLE, WAGON_MODELS, WAYPOINT, YARD_MODEL, type Recipe } from '../render/models.ts';
 import { Batch, fold, paperMaterial, rgb, type Colour, type Paper } from '../render/paper.ts';
 
 const rail = (p: Paper) => {
@@ -23,6 +23,7 @@ const PICTURES: Partial<Record<GoodId, Recipe>> = {
 };
 const wagonFor = (g: GoodId): Recipe => p => p.at(0, -0.2, 0, () => CARGO_MODELS[g](p));
 const TOOLS: Record<string, Recipe> = {
+  ...DECOR_MODELS,
   track: rail,
   wire: p => { rail(p); p.col('wood').box(0.07, 1.2, 0.07, -0.3, 0, -0.5).box(0.07, 0.07, 0.6, -0.3, 1.1, -0.25); p.col('cyan', 1.5).box(1.5, 0.04, 0.05, 0, 1.06, 0); },
   bridge: p => { p.at(0, 0.7, 0, () => rail(p)); for (const x of [-0.5, 0.5]) p.use('kraft').col('board').box(0.18, 0.7, 0.6, x, 0).use('paper'); },

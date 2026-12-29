@@ -1,7 +1,7 @@
 /** The first thing anyone sees: worlds to carry on with, a new one, or a friend's. */
 import { LIVERIES, LIVERY_NAMES } from '../../sim/data.ts';
 import { forget, keep, newId, pickFile, remember, worlds, type Kept } from '../saves.ts';
-import { button, div, el, icon, money, pic, span } from './dom.ts';
+import { button, div, el, icon, pic, span } from './dom.ts';
 import { newsPage, settingsPage, versionTag } from './hud.ts';
 import { picture } from './icons.ts';
 
@@ -34,7 +34,7 @@ export class Menu {
     const big = (title: string, small: string, image: string, act: () => void, main = false) => { const b = button('', act, `btn way${main ? ' main' : ''}`); const p = pic(picture(image)); p.dataset.name = image; b.append(p, span('words', span('name', title), small && span('small', small))); return b; };
     this.put(
       s && big(`Join ${s.world}`, 'The world on this server', 'electric', () => void this.enter(s.host), true),
-      last && big(`Carry on with ${last.name}`, `${last.trains} trains, ${ago(last.at)}`, 'steam1', () => void this.try(() => this.ways.alone(last)), !s),
+      last && big(`Carry on with ${last.name}`, ago(last.at), 'steam1', () => void this.try(() => this.ways.alone(last)), !s),
       big('New world', 'On your own, on this computer', 'track', () => this.fresh(), !last && !s),
       l.length > 0 && big('Worlds', `${l.length} kept here`, 'depot', () => void this.list()),
       big('Join a friend', 'Play together on a server', 'coach', () => this.join()),
@@ -56,17 +56,16 @@ export class Menu {
     const l = await worlds();
     this.put(el('h2', {}, 'Worlds'), div('rows', ...l.map(k => {
       const go = button('', () => void this.try(() => this.ways.alone(k)), 'row'), bin = button('', () => { if (bin.dataset.sure) { void forget(k.id).then(() => this.list()); return; } bin.dataset.sure = '1'; bin.className = 'btn warn small'; bin.textContent = 'Throw away?'; setTimeout(() => { if (bin.isConnected) { delete bin.dataset.sure; bin.className = `bin ${icon('close')}`; bin.textContent = ''; } }, 3500); }, `bin ${icon('close')}`, { title: 'Throw this world away', 'aria-label': `Throw ${k.name} away` });
-      go.append(span('name', k.name), span('state', `${k.trains} trains, ${k.sheets} sheets, ${money(k.money)}`), span('sum', ago(k.at)));
+      go.append(span('name', k.name), span('sum', ago(k.at)));
       return div('entry', go, bin);
     }), !l.length && div('empty', 'None yet.')), div('row', this.back(), button('Bring in a file…', async () => {
       try { const save = await pickFile(); await keep({ id: newId(), name: save.world || 'A world', at: Date.now(), hz: 30, trains: save.sim.trains.length, sheets: 1, money: 0, save }); await this.list(); } catch (e) { this.say((e as Error).message); }
     }, 'btn light')));
   }
   private join() {
-    const name = el('input', { value: remember('name'), placeholder: 'Player', maxLength: 20 }), at = el('input', { value: remember('last') || '', placeholder: '192.168.1.20:8790' }), pass = el('input', { type: 'password', placeholder: 'If it has one', autocomplete: 'off' });
-    this.put(el('h2', {}, 'Join a friend'), el('form', { className: 'fields', onsubmit: (e: Event) => { e.preventDefault(); remember('name', name.value.trim()); if (!at.value.trim()) return this.say('Type the address your friend’s server shows'); remember('last', at.value.trim()); void this.enter(at.value, pass.value || undefined); } },
-      div('field', el('label', {}, 'Your name', name)), div('field', el('label', {}, 'Address', at)), div('field', el('label', {}, 'Password', pass)), this.liveries(), div('row', this.back(), el('button', { className: 'btn main' }, 'Join'))),
-      div('note', 'To host, run “npm start” in the game’s folder. The world keeps going while you’re all away, and is saved on that computer.'));
+    const name = el('input', { value: remember('name'), placeholder: 'Player', maxLength: 20 }), at = el('input', { value: remember('last') || '', placeholder: 'ABCD-EFGH-JKLM' }), pass = el('input', { type: 'password', placeholder: 'If it has one', autocomplete: 'off' });
+    this.put(el('h2', {}, 'Join a friend'), el('form', { className: 'fields', onsubmit: (e: Event) => { e.preventDefault(); remember('name', name.value.trim()); if (!at.value.trim()) return this.say('Type the code or address your friend gave you'); remember('last', at.value.trim()); void this.enter(at.value, pass.value || undefined); } },
+      div('field', el('label', {}, 'Your name', name)), div('field', el('label', {}, 'Code or address', at)), div('field', el('label', {}, 'Password', pass)), this.liveries(), div('row', this.back(), el('button', { className: 'btn main' }, 'Join'))));
   }
   private enter(address: string, password?: string) {
     return this.try(async () => {

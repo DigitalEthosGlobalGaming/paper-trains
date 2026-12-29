@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest';
+import { boost, earning, scale, STATION, upgradeCost } from '../src/sim/progress.ts';
+import { Sim } from '../src/sim/sim.ts';
+import { firstLine, must, node, TWO } from './helpers.ts';
+
+/** A first line with one train on it. */
+function running() {
+  const line = firstLine();
+  must(line.s, line.p, { k: 'buy', depot: line.depot, engine: 'steam1', cars: ['coach', 'coach'], routine: TWO, on: true });
+  return line;
+}
+
+describe('milestones', () => {
+  it('ask for more level by level, and the top speed costs half as much again each time', () => {
+    expect([1, 2, 3, 4, 5, 6].map(scale)).toEqual([100, 500, 600, 1100, 1700, 2800]);
+    expect([1, 2, 3, 4].map(l => upgradeCost('speed', l))).toEqual([2, 3, 5, 7]);
+  });
+  it('take the takings from the last five whole minutes', () => {
+    expect(earning([9000, 0, 0, 0])).toBe(0);
+    expect(earning([9000, 100, 200, 300, 400, 500, 9000])).toBe(300);
+  });
+  it('give points and things as a railway grows', () => {
+    const { s, p, depot } = running();
+    s.advance(180);
+    expect(p.done).toContain('first:1');
+    expect(p.points).toBeGreaterThan(0);
+    expect(p.far).toBeGreaterThan(0);
+    expect(p.has).not.toContain('block');
+    p.money = 10000;
+    must(s, p, { k: 'buy', depot, engine: 'steam1', cars: ['coach'] });
+    expect(p.has).toContain('block');
+  });
+  it('count the decorations that are standing', () => {
+    const { s, p } = firstLine();
+    p.money = 1000;
+    let placed = 0;
+    for (let x = 2; placed < 5 && x < 60; x++) if (typeof s.command(p.id, { k: 'stop', kind: 'decor', node: node(x, 6), dir: 0, look: 'flowers' }) !== 'string') placed++;
+    expect(placed).toBe(5);
+    expect(s.tally(p).decor).toBe(5);
+    expect(p.done).toContain('decor:1');
+  });
+});
+
+describe('research', () => {
+  it('has to be reached in order and paid for', () => {
+    const { s, p } = firstLine();
+    expect(s.command(p.id, { k: 'research', what: 'speed1' })).toBe('Not enough research points');
+    p.points = 100;
+    expect(s.command(p.id, { k: 'research', what: 'speed2' })).toBeTypeOf('string');
+    must(s, p, { k: 'research', what: 'speed1' });
+    expect(p.points).toBe(100 - STATION.speed1.cost);
+    expect(boost(p.has, 'speed')).toBeCloseTo(1.05);
+    must(s, p, { k: 'research', what: 'speed1' });
+    expect(p.points).toBe(100 - STATION.speed1.cost);
+  });
+  it('speeds up trains that are already out, the same at any tick rate', () => {
+    const run = (hz: number, upgrade: boolean) => {
+      const { s, p } = running();
+      p.points = 1000;
+      for (let i = 1; i <= 600 * hz; i++) {
+        s.advance(i / hz);
+        if (upgrade && i === 20 * hz) for (const what of ['speed1', 'speed2', 'speed3', 'accel1', 'load1']) must(s, p, { k: 'research', what });
+      }
+      return { money: p.money, far: p.far, motion: [...s.trains.values()][0].motion };
+    };
+    expect(run(60, true)).toEqual(run(7, true));
+    expect(run(60, true).far).toBeGreaterThan(run(60, false).far);
+  });
+  it('lets an older save keep everything it had', () => {
+    const { s, p } = running();
+    s.advance(120);
+    const d = JSON.parse(JSON.stringify(s.save()));
+    for (const q of d.players) { delete q.points; delete q.far; q.has = []; q.done = ['first', 'pass100', 'steel1000']; q.got.passengers = 150; }
+    const back = Sim.load(d).players.get(p.id)!;
+    for (const k of ['fuel', 'block', 'diesel', 'let', 'while', 'if']) expect(back.has).toContain(k);
+    expect(back.done).toContain('first:1');
+    expect(back.done).not.toContain('pass100');
+    expect(back.points).toBeGreaterThan(0);
+  });
+});

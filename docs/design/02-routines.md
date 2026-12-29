@@ -77,7 +77,7 @@ The train **stops at the next safe place** (never across a junction) and raises 
 | No route | `Line 6: no track from here to Cindermoor.` |
 | Doesn't fit | `Line 6: this train is 8 long. Oakham's platform takes 6.` |
 | Unknown or removed place | `Line 3: there's no place called "Old yard".` |
-| Not unlocked yet | `Line 1: "when" unlocks at 200 planks.` |
+| Not unlocked yet | `Line 1: "when" is still locked. Have 5 trains to use it.` |
 | Never pauses | `Line 2: this loop does nothing that takes time.` |
 
 Waiting at a signal or for cargo is **not** a failure. After the track or the routine is fixed, the flag drops and the train carries on.
@@ -88,7 +88,7 @@ Each train owns its routine. **Copy** and **paste** move it to other trains, one
 
 ## Unlocking
 
-At the start there are only `go`, `load`, `unload`, `wait` and `refuel`, which is a simple list of stops. Milestones add the rest (see [01-game-design.md](01-game-design.md#milestones)). Locked blocks show greyed with their milestone.
+At the start there are only `go`, `load`, `unload`, `wait` and `refuel`, which is a simple list of stops. Milestones and research add the rest (see [01-game-design.md](01-game-design.md#milestones-and-research)). Locked blocks show greyed with how to get them.
 
 ## Block editor
 

@@ -1,5 +1,6 @@
 /** Plays the opening the way a sensible beginner might, and says how long each thing took. Then it prices steady lines. */
-import { ENGINES, GOODS, MILESTONES, WAGONS, type EngineId, type GoodId, type WagonId } from '../src/sim/data.ts';
+import { ENGINES, GOODS, WAGONS, type EngineId, type GoodId, type WagonId } from '../src/sim/data.ts';
+import { MILESTONE, needText } from '../src/sim/progress.ts';
 import { going, node, nx, ny } from '../src/sim/grid.ts';
 import { findWay } from '../src/sim/rules.ts';
 import { Sim, type Command } from '../src/sim/sim.ts';
@@ -12,7 +13,7 @@ const clock = () => `${String(Math.floor(sim.now / 60)).padStart(3)}:${String(Ma
 const log = (s: string) => console.log(`${clock()}  ${String(Math.round(me.money)).padStart(6)}  ${s}`);
 const go = (c: Command) => { const r = sim.command(me.id, c); if (typeof r === 'string') { log(`!! ${c.k}: ${r}`); return undefined; } return r ?? {}; };
 const done = new Set<string>();
-const run = (seconds: number) => { const to = sim.now + seconds; while (sim.now < to) { sim.advance(Math.min(to, sim.now + 1)); for (const m of me.done) if (!done.has(m)) { done.add(m); log(`** ${MILESTONES.find(x => x.id === m)!.name}`); } } };
+const run = (seconds: number) => { const to = sim.now + seconds; while (sim.now < to) { sim.advance(Math.min(to, sim.now + 1)); for (const m of me.done) if (!done.has(m)) { done.add(m); log(`** ${needText(MILESTONE[m], false)}`); } } };
 const until = (what: string, f: () => boolean, most = 3600) => { const to = sim.now + most; while (!f() && sim.now < to) run(1); log(f() ? what : `gave up waiting: ${what}`); return f(); };
 const lay = (a: [number, number], b: [number, number], heading = -1, apart = false) => { const e = findWay(board, node(...a), b, 0, false, heading, apart); if (!e) return log(`!! no way ${a} ${b}`); go({ k: 'build', edges: e }); };
 const depot = (x: number, y: number, d: number) => (go({ k: 'stop', kind: 'depot', node: node(x, y), dir: d }) as { id: number }).id;
@@ -31,7 +32,7 @@ void fuel;
 const pass = "loop:\n    go('Thistleford')\n    unload until empty\n    load until full or 20s\n    go('Cindermoor')\n    unload until empty\n    load until full or 20s";
 const t1 = buy(d1, 'steam1', ['coach', 'coach'], 'First', pass)!;
 log('first train running');
-until('first delivery', () => done.has('first'));
+until('first delivery', () => done.has('first:1'));
 flags();
 until('a fuel stop', () => me.money >= 125);
 { const [x, y] = near(28, 28); const d = [0, 2, 4, 6].find(q => typeof sim.command(me.id, { k: 'stop', kind: 'fuel', node: node(x, y), dir: q, fuel: 'coal' }) !== 'string'); log(d === undefined ? '!! no room for fuel' : 'coal stop placed'); }

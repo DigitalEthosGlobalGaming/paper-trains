@@ -1,5 +1,6 @@
 /** The language trains are driven with: reading it, checking it, and turning it into steps. */
-import { GOOD_IDS, GOODS, LOCKS, needText, type GoodId } from './data.ts';
+import { GOOD_IDS, GOODS, type GoodId } from './data.ts';
+import { LOCKS } from './progress.ts';
 
 export type Expr =
   | { t: 'num'; v: number; u: '' | '%' | 's' }
@@ -9,7 +10,7 @@ export type Expr =
   | { t: 'bin'; op: string; a: Expr; b: Expr }
   | { t: 'not'; a: Expr };
 export type LineKind =
-  | 'blank' | 'comment' | 'loop' | 'if' | 'else' | 'while' | 'when' | 'let'
+  | 'blank' | 'comment' | 'loop' | 'if' | 'else' | 'while' | 'when' | 'let' | 'foreach'
   | 'go' | 'through' | 'load' | 'unload' | 'wait' | 'refuel' | 'stop';
 export interface Line {
   kind: LineKind;
@@ -17,16 +18,18 @@ export interface Line {
   /** The words after `#`, if any. */
   note: string;
   e?: Expr;
-  /** `load 'coal'`, or the name in `let`. */
+  /** `load 'coal'`, or the name in `let` and `foreach`. */
   what?: string;
+  /** The places `foreach` goes through. */
+  list?: string[];
   /** `wait until`, as opposed to `wait(…)`. */
   until?: boolean;
 }
 export interface Fault { line: number; msg: string; /** Clears itself when this is unlocked. */ lock?: string }
 
-const BODY = new Set<LineKind>(['loop', 'if', 'else', 'while', 'when']);
+const BODY = new Set<LineKind>(['loop', 'if', 'else', 'while', 'when', 'foreach']);
 export const hasBody = (k: LineKind) => BODY.has(k);
-const WORDS = ['loop', 'if', 'else', 'while', 'when', 'let', 'go', 'through', 'load', 'unload', 'wait', 'refuel', 'stop'];
+const WORDS = ['foreach', 'as', 'loop', 'if', 'else', 'while', 'when', 'let', 'go', 'through', 'load', 'unload', 'wait', 'refuel', 'stop'];
 const READINGS = ['full', 'empty', 'cargo', 'fuel'];
 export const FUNCTIONS: Record<string, { args: ('good' | 'near' | 'place')[]; gives: 'place' | 'number' }> = {
   closest: { args: ['near'], gives: 'place' },
@@ -68,7 +71,7 @@ const bad = (m: string): never => { throw new Bad(m); };
 type Tok = { t: 'num' | 'str' | 'word' | 'op'; v: string; n?: number; u?: '' | '%' | 's' };
 function tokens(text: string): Tok[] {
   const out: Tok[] = [];
-  const re = /\s*(?:(\d+(?:\.\d+)?)(%|ms|s|m)?(?![\w.])|'([^']*)'|"([^"]*)"|‘([^’]*)’|“([^”]*)”|([A-Za-z_][\w]*)|(==|!=|<=|>=|[<>(),=:]))/y;
+  const re = /\s*(?:(\d+(?:\.\d+)?)(%|ms|s|m)?(?![\w.])|'([^']*)'|"([^"]*)"|‘([^’]*)’|“([^”]*)”|([A-Za-z_][\w]*)|(==|!=|<=|>=|[<>(),=:\[\]]))/y;
   let i = 0;
   while (i < text.length) {
     if (!text.slice(i).trim()) break;
@@ -176,6 +179,22 @@ export function readLine(raw: string): Line | string {
         r.done();
         break;
       }
+      case 'foreach': {
+        const one = () => { const p = r.take(); if (p?.t !== 'str') bad('"foreach" needs places in quotes, such as foreach \'coal\' as spot:'); return p!.v; };
+        const list: string[] = [];
+        if (r.take('[')) {
+          do list.push(one()); while (r.take(','));
+          r.need(']', 'this list is never closed with ]');
+        } else list.push(one());
+        r.need('as', '"foreach" needs "as" and a name, such as foreach \'coal\' as spot:');
+        const n = r.take();
+        if (n?.t !== 'word') bad('"as" needs a name after it, such as spot');
+        if (READINGS.includes(n!.v) || FUNCTIONS[n!.v] || WORDS.includes(n!.v)) bad(`"${n!.v}" already means something. Pick another name`);
+        line.list = list;
+        line.what = n!.v;
+        colon();
+        break;
+      }
       case 'go': case 'through': case 'refuel':
         r.need('(', `"${word}" needs a place in brackets`);
         if (r.peek(')')) bad(`"${word}" needs a place in brackets`);
@@ -221,6 +240,8 @@ export type Step =
   | { op: 'load' | 'unload'; good?: GoodId; e: Expr; line: number }
   | { op: 'wait'; e: Expr; until: boolean; line: number }
   | { op: 'let'; name: string; e: Expr; line: number }
+  /** Takes the next place into `name` and runs what follows, or carries on at `to` when there are none left. */
+  | { op: 'each'; name: string; list: string[]; to: number; line: number }
   /** Carries on at `to` when the condition is false. */
   | { op: 'test'; e: Expr; to: number; line: number }
   | { op: 'jump'; to: number; line: number }
@@ -233,7 +254,7 @@ export interface Program {
 }
 
 export const LOCKED_WORDS: Record<string, string> = {
-  if: 'if', else: 'if', while: 'while', when: 'when', let: 'let', through: 'waypoint', closest: 'closest', most_waiting: 'most', most_wanted: 'most',
+  if: 'if', else: 'if', while: 'while', when: 'when', let: 'let', through: 'waypoint', closest: 'closest', most_waiting: 'most', most_wanted: 'most', foreach: 'each',
 };
 
 /** Reads a whole routine. `has` is what the player has unlocked, or nothing to skip that check. */
@@ -253,7 +274,7 @@ export function compile(text: string, has?: { has(k: string): boolean }): { prog
   const lock = (word: string, line: number) => {
     const k = LOCKED_WORDS[word];
     if (k && has && !has.has(k)) {
-      faults.push({ line, lock: k, msg: `"${word}" hasn't been researched yet. ${needText(LOCKS[k])}, then pick it up from Research.` });
+      faults.push({ line, lock: k, msg: `"${word}" is still locked. ${LOCKS[k]} to use it.` });
     }
   };
   const check = (e: Expr, line: number) => {
@@ -287,6 +308,15 @@ export function compile(text: string, has?: { has(k: string): boolean }): { prog
         case 'while': {
           const at = steps.length;
           steps.push({ op: 'test', e: l.e!, to: 0, line: no });
+          body({ l, no }, inside);
+          steps.push({ op: 'jump', to: at, line: no });
+          jump(at, steps.length);
+          break;
+        }
+        case 'foreach': {
+          const at = steps.length;
+          steps.push({ op: 'each', name: l.what!, list: l.list!, to: 0, line: no });
+          known.add(l.what!);
           body({ l, no }, inside);
           steps.push({ op: 'jump', to: at, line: no });
           jump(at, steps.length);
@@ -355,7 +385,8 @@ export function writeLine(l: Line): string {
   const pad = ' '.repeat(l.indent), note = l.note ? `# ${l.note}` : '';
   const e = l.e ? show(l.e) : '';
   const code: Record<LineKind, () => string> = {
-    blank: () => '', comment: () => '', loop: () => 'loop:', else: () => 'else:', if: () => `if ${e}:`, while: () => `while ${e}:`,
+    blank: () => '', comment: () => '',
+    foreach: () => { const all = (l.list ?? []).map(v => show({ t: 'str', v })); return `foreach ${all.length === 1 ? all[0] : `[${all.join(', ')}]`} as ${l.what}:`; }, loop: () => 'loop:', else: () => 'else:', if: () => `if ${e}:`, while: () => `while ${e}:`,
     when: () => `when ${e}:`, let: () => `let ${l.what} = ${e}`, go: () => `go(${e})`, through: () => `through(${e})`, refuel: () => `refuel(${e})`,
     load: () => `load ${l.what ? `'${l.what}' ` : ''}until ${e}`, unload: () => `unload ${l.what ? `'${l.what}' ` : ''}until ${e}`,
     wait: () => (l.until ? `wait until ${e}` : `wait(${e})`), stop: () => 'stop()',

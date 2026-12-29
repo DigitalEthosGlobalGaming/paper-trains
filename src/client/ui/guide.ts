@@ -55,9 +55,9 @@ export class Guide {
       { title: 'Join them up', picture: 'track', text: 'Drag track from the depot’s doors on to your line. Trains can’t take sharp corners, so come in at a slant.', done: () => { const d = depot(); return !!d && !!find(d.node, d.dir, plat(a()).map(s => s.id), true).way; }, at: () => { const d = depot(); return d && spot(step(d.node, d.dir)); } },
       { title: 'Buy a train', picture: 'steam1', text: 'Click the depot. Pick the little engine and two coaches.', done: () => mine().length > 0, at: () => { const d = depot(); return d && spot(d.node); } },
       { title: 'Tell it where to go', picture: 'passengers', text: 'Click your train, then click the routine on its card to open the routine editor.', done: () => mine().some(t => t.on), at: () => { const t = mine()[0], m = t && game.scene.trains.middle(t.id); return m && { ...m, y: m.y + 1.6 }; } },
-      { title: 'Watch it earn', picture: 'coin', text: 'People pay when they arrive. Quick trips over a long way pay best.', done: () => !!w.me?.done.includes('first') },
-      { title: 'Keep it fed', picture: 'coalstop', text: 'Engines burn coal, and an empty one only goes at half speed. Place a coal stop beside your line, then add a Refuel card to the routine.', done: () => [...w.track.stops.values()].some(s => s.kind === 'fuel' && s.owner === w.you) && mine().some(t => t.routine.includes('refuel')) },
-      { title: 'There’s more table', picture: 'arrow', text: 'The sheets around yours are face down. Click one to see what it costs to turn over. At 100 passengers you’ll unlock signals, so that two trains can share a line.', done: () => false, button: 'Got it' },
+      { title: 'Watch it earn', picture: 'coin', text: 'People pay when they arrive. Quick trips over a long way pay best.', done: () => !!w.me?.done.includes('first:1') },
+      { title: 'Keep it fed', picture: 'coalstop', text: 'An empty engine only goes at half speed. Carry mail in a mail van too, and a coal stop is yours. Place it beside your line, then add a Refuel card.', done: () => [...w.track.stops.values()].some(s => s.kind === 'fuel' && s.owner === w.you) && mine().some(t => t.routine.includes('refuel')) },
+      { title: 'There’s more table', picture: 'arrow', text: 'The sheets around yours are face down. Click one to see what it costs to turn over. A second train brings signals, so that two can share a line.', done: () => false, button: 'Got it' },
     ];
     this.at = w.me?.guided ?? 0;
     // Someone joining a world that's well under way doesn't need the first steps.

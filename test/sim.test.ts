@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { endOf, placeAt, speedAt, timeAt } from '../src/sim/motion.ts';
-import { MILESTONES } from '../src/sim/data.ts';
+import { EVERYTHING } from '../src/sim/progress.ts';
 import { compile } from '../src/sim/routine.ts';
 import { Sim } from '../src/sim/sim.ts';
 import { platformEnd } from '../src/sim/track.ts';
@@ -30,7 +30,7 @@ describe('a first line', () => {
     s.advance(180);
     const t = [...s.trains.values()][0];
     expect(t.flag).toBeUndefined();
-    expect(p.done).toContain('first');
+    expect(p.done).toContain('first:1');
     expect(t.made).toBeGreaterThan(100);
     expect(p.money).toBeGreaterThan(before);
   });
@@ -163,7 +163,7 @@ describe('routines', () => {
   const faults = (t: string, has: string[] = []) => compile(t, new Set(has)).faults.map(f => `Line ${f.line}: ${f.msg}`);
   it('explains what it can’t read', () => {
     expect(faults('go(\'A\')\n\nwait(5s)\nlod until full')).toEqual(['Line 4: I don\'t know "lod". Did you mean "load"?']);
-    expect(faults('when fuel < 20%:\n    wait(3s)')[0]).toContain('Deliver 200 planks, then pick it up from Research');
+    expect(faults('when fuel < 20%:\n    wait(3s)')[0]).toContain('Have 5 trains to use it');
     expect(faults('loop:\ngo(\'A\')')[0]).toContain('nothing indented');
     expect(faults('go(closest(\'passengrs\'))', ['closest'])[0]).toContain('Did you mean "passengers"');
   });
@@ -257,17 +257,13 @@ describe('getting started', () => {
     p.money = 0;
     expect(s.command(p.id, { k: 'buy', depot, engine: 'steam1', cars: ['coach'] })).toBe('Not enough money');
   });
-  it('keeps new routine pieces back until they’ve been researched', () => {
+  it('keeps new routine pieces back until they’ve been earned', () => {
     const { s, p, depot } = firstLine();
-    expect(s.command(p.id, { k: 'research', what: 'if' })).toBeTypeOf('string');
-    p.got.coal = 100;
-    must(s, p, { k: 'buy', depot, engine: 'steam1', cars: ['coach', 'coach'], routine: TWO, on: true });
-    s.advance(120);
-    expect(p.done).toContain('coal100');
-    expect(p.has).not.toContain('if');
-    must(s, p, { k: 'research', what: 'if' });
+    expect(s.command(p.id, { k: 'research', what: 'waypoint' })).toBe('Not enough research points');
+    p.got.passengers = 100;
+    must(s, p, { k: 'buy', depot, engine: 'steam1', cars: ['coach'], routine: TWO, on: true });
     expect(p.has).toContain('if');
-    expect(s.command(p.id, { k: 'research', what: 'block' })).toBeTypeOf('string');
+    expect(p.has).not.toContain('block');
   });
 });
 
@@ -289,7 +285,7 @@ describe('places with the same name', () => {
   /** Two sidings called the same, one close along the line and one further on. */
   const sidings = () => {
     const { s, p, depot } = firstLine();
-    for (const m of MILESTONES) p.has.push(...m.unlocks);
+    p.has.push(...EVERYTHING);
     const at = (skip: number) => { for (let k = skip; ; k++) { const n = nodeOnLine(s, p, k, true); const r = s.command(p.id, { k: 'stop', kind: 'siding', node: n.node, dir: n.side }); if (r && typeof r === 'object') return s.track.stops.get(r.id)!; } };
     const [a, b] = [at(8), at(40)];
     must(s, p, { k: 'rename', what: 'stop', id: a.id, name: 'Lay-by' });
@@ -318,7 +314,7 @@ describe('places with the same name', () => {
 describe('watching a train', () => {
   it('says how far through a wait it is, and whether each if is true', () => {
     const { s, p, depot } = firstLine();
-    for (const m of MILESTONES) p.has.push(...m.unlocks);
+    p.has.push(...EVERYTHING);
     const id = (must(s, p, { k: 'buy', depot, engine: 'steam1', cars: ['coach'], routine: "if empty:\n    wait(10s)\nif fuel < 20%:\n    stop()", on: true }) as { id: number }).id;
     s.advance(5);
     const seen = s.peek(id)!;
@@ -328,7 +324,7 @@ describe('watching a train', () => {
   });
   it('fills as a train loads and empties', () => {
     const { s, p, depot } = firstLine();
-    for (const m of MILESTONES) p.has.push(...m.unlocks);
+    p.has.push(...EVERYTHING);
     const id = (must(s, p, { k: 'buy', depot, engine: 'steam1', cars: ['coach'], routine: "loop:\n    go('Thistleford')\n    unload until empty\n    load until full or 20s\n    go('Cindermoor')\n    unload until empty", on: true }) as { id: number }).id;
     const seen: Record<number, number[]> = {};
     for (let i = 1; i < 2400; i++) { s.advance(i / 5); const k = s.peek(id)!; if (k.part !== undefined) (seen[k.line] ??= []).push(k.part); }

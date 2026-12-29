@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ThreadedPlanner, type Searcher, type ToSearcher } from '../src/server/planner.ts';
 import { handle } from '../src/server/search-worker.ts';
-import { MILESTONES } from '../src/sim/data.ts';
+import { EVERYTHING } from '../src/sim/progress.ts';
 import { Sim, type SaveData } from '../src/sim/sim.ts';
 import { going, node, step } from '../src/sim/grid.ts';
 import { platformEnd, Track, type Answer, type Ask } from '../src/sim/track.ts';
@@ -104,7 +104,7 @@ describe('waiting at a signal', () => {
   /** A train on its way to where the line splits, with something in the way on both sides. */
   const stuck = () => {
     const { s, p, a, b, depot } = firstLine();
-    for (const m of MILESTONES) p.has.push(...m.unlocks);
+    p.has.push(...EVERYTHING);
     const { straight, other } = passing(s, p, platformEnd(a), b.id);
     const id = (buy(s, p, depot) as { id: number }).id, t = s.trains.get(id)!;
     const goes = (l: number[]) => l.every(n => t.path.n.includes(n));

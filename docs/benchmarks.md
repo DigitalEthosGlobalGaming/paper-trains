@@ -4,6 +4,35 @@ Measured on 29 December 2026 on an i5-12600K with 64 GB, Node 24.16, on fast cor
 
 Run them again with `npm run bench` (about 11 minutes), or `npm run bench -- --only 200x1000` for one world.
 
+## Version 0.6 against 0.3
+
+Both were run again, one after the other. The server code in 0.8 is the same as in 0.6.
+
+| Towns and trains | Flat-out speed | Slowest 1% of steps | Main thread used at normal speed |
+| --- | --- | --- | --- |
+| 24 and 120 | 1,166x → 1,118x | 0.16 → 0.18 ms | 0.4% → 0.4% |
+| 100 and 500 | 328x → 302x | 0.37 → 0.40 ms | 0.9% → 1.0% |
+| 200 and 1,000 | 173x → 165x | 0.54 → 0.56 ms | 1.4% → 1.6% |
+| 200 and 1,000, choosing routes | 111x → 100x | 0.92 → 1.07 ms | 2.2% → 2.3% |
+| 200 and 2,500 (jammed) | 450x → 376x | 0.23 → 0.35 ms | 0.8% → 1.0% |
+| 400 and 2,000 | 81x → 62x | 0.95 → 1.35 ms | 2.7% → 3.0% |
+| 800 and 4,000 | 39x → 27x | 1.9 → 2.9 ms | 4.7% → 6.6% |
+| 1,600 and 8,000 | 15x → 9.8x | 5.3 → 7.5 ms | 10% → 13% |
+
+- **Large maps got about a third slower.** Since places can share a name, a train setting off for a town looks at every other train to see which places are taken (`Sim.taken`). It does this even for towns, where nothing can be taken.
+- **A fix tried on a separate copy** only looks when a siding, yard or fuel stop is among the choices. The 800-town game alone went from 28x to 52x, and trains earned exactly the same.
+- **Players are sent the same amount.** A routine left open on every screen added under 0.05 KB a second for each player. The time of day and weather add nothing from the server.
+- **Unchanged:** money earned, trains moving, rerouting, the 0.2 seconds for a route, memory, autosave and joining.
+- **Not covered:** these worlds have no sidings, yards, fuel stops or places sharing a name.
+
+### Worth fixing next
+
+1. **`Sim.taken`**, as above.
+2. **Autosave.** 300 ms at 1,600 towns.
+3. **Route threads.** They still take no load off the main thread.
+
+---
+
 ## Version 0.3 against the version before it
 
 Both versions were run again, one after the other, with the same benchmark.
@@ -39,7 +68,7 @@ Four trains on a line with a second way round one part of it. The main way is bl
 
 Routines 19%, signals and blocks 16%, planning motion 14%, updates for players 19% (with JSON), finding routes 11%, event queue 11%, the rest 11%.
 
-### Worth fixing next
+### Worth fixing after 0.3
 
 1. **Finding a town by name.** `placeNamed` looks through every town each time a train sets off. It is the dearest single line at 1,600 towns, about 10%.
 2. **Autosave.** Still 250 ms at 1,600 towns.

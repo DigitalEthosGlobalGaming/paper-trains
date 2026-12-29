@@ -1,4 +1,5 @@
-import { MILESTONES, goodsFor, WAGON_IDS, type GoodId, type WagonId } from '../src/sim/data.ts';
+import { EVERYTHING, MILESTONES } from '../src/sim/progress.ts';
+import { goodsFor, WAGON_IDS, type GoodId, type WagonId } from '../src/sim/data.ts';
 import { back, dist, going, nx, ny, nz, step } from '../src/sim/grid.ts';
 import { findWay, planStop } from '../src/sim/rules.ts';
 import { Sim, type Planner, type Town } from '../src/sim/sim.ts';
@@ -9,7 +10,7 @@ export function stress(towns: number, trains: number, planner?: Planner): Sim {
   const s = Sim.fresh(7, planner);
   const p = s.join('Stress');
   p.money = 1e9;
-  for (const m of MILESTONES) { p.done.push(m.id); p.has.push(...m.unlocks); }
+  p.done.push(...MILESTONES.map(m => m.id)); p.has.push(...EVERYTHING);
   s.cheats = true;
   while (s.towns.size < towns) {
     const f = [...s.sheets.values()].filter(x => !x.open).sort((a, b) => Math.hypot(a.sx, a.sy) - Math.hypot(b.sx, b.sy))[0];

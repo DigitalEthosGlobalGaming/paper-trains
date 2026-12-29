@@ -1,5 +1,5 @@
 /** Everything a player can change about their own screen. Add one here and it shows on its page of the settings card. */
-export type Setting = { id: string; page: 'Sound' | 'Picture' | 'Comfort' | 'Playing'; label: string; note?: string } & (
+export type Setting = { id: string; page: 'Sound' | 'Picture' | 'Graphics' | 'Comfort' | 'Playing'; label: string; note?: string } & (
   | { kind: 'toggle'; usual: boolean }
   | { kind: 'range'; usual: number; min: number; max: number; step: number; unit?: string }
   | { kind: 'choice'; usual: string; options: [string, string][] }
@@ -10,19 +10,27 @@ export const SETTINGS: Setting[] = [
   { id: 'music', page: 'Sound', label: 'Music', kind: 'range', usual: 45, min: 0, max: 100, step: 5, unit: '%' },
   { id: 'effects', page: 'Sound', label: 'Trains and building', kind: 'range', usual: 75, min: 0, max: 100, step: 5, unit: '%' },
   { id: 'mute', page: 'Sound', label: 'Mute everything', kind: 'toggle', usual: false },
-  { id: 'graphics', page: 'Picture', label: 'Picture quality', kind: 'choice', usual: 'auto', options: [['auto', 'Automatic'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']] },
-  { id: 'blur', page: 'Picture', label: 'Soft edges, like a photo of a model', kind: 'toggle', usual: true },
-  { id: 'smoke', page: 'Picture', label: 'Steam', kind: 'toggle', usual: true },
+  { id: 'graphics', page: 'Graphics', label: 'Overall quality', kind: 'choice', usual: 'auto', options: [['auto', 'Automatic'], ['ultra', 'Ultra'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low'], ['custom', 'Your own']] },
+  { id: 'res', page: 'Graphics', label: 'Sharpness', kind: 'choice', usual: 'high', options: [['best', 'Full'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']] },
+  { id: 'shadows', page: 'Graphics', label: 'Shadows', kind: 'choice', usual: 'high', options: [['ultra', 'Ultra'], ['high', 'High'], ['low', 'Low'], ['off', 'Off']] },
+  { id: 'lights', page: 'Graphics', label: 'Lamps and headlights', note: 'At night', kind: 'choice', usual: 'high', options: [['ultra', 'Ultra'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']] },
+  { id: 'ao', page: 'Graphics', label: 'Ambient occlusion', note: 'Soft shade where things meet', kind: 'choice', usual: 'high', options: [['ultra', 'Ultra'], ['high', 'High'], ['low', 'Low'], ['off', 'Off']] },
+  { id: 'wfx', page: 'Graphics', label: 'Weather effects', kind: 'choice', usual: 'high', options: [['high', 'High'], ['low', 'Low'], ['off', 'Off']] },
+  { id: 'detail', page: 'Graphics', label: 'Detail far away', kind: 'choice', usual: 'medium', options: [['ultra', 'Ultra'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']] },
+  { id: 'plants', page: 'Graphics', label: 'Flowers and grass', kind: 'choice', usual: 'high', options: [['high', 'Lots'], ['low', 'A few'], ['off', 'None']] },
+  { id: 'glow', page: 'Graphics', label: 'Glow and darker corners', kind: 'toggle', usual: true },
+  { id: 'blur', page: 'Graphics', label: 'Soft edges, like a photo of a model', kind: 'toggle', usual: true },
+  { id: 'clouds', page: 'Graphics', label: 'Cloud shadows', kind: 'toggle', usual: true },
+  { id: 'smoke', page: 'Graphics', label: 'Steam', kind: 'toggle', usual: true },
+  { id: 'wind', page: 'Graphics', label: 'Trees, grass and steam move in the wind', kind: 'toggle', usual: !still },
+  { id: 'fps', page: 'Graphics', label: 'Show frame rate', kind: 'toggle', usual: false },
   { id: 'daynight', page: 'Picture', label: 'Day and night', kind: 'toggle', usual: true },
-  { id: 'weather', page: 'Picture', label: 'Weather', kind: 'toggle', usual: true },
-  { id: 'clouds', page: 'Picture', label: 'Cloud shadows', kind: 'toggle', usual: true },
-  { id: 'wind', page: 'Picture', label: 'Trees, grass and steam move in the wind', kind: 'toggle', usual: !still },
   { id: 'uiScale', page: 'Picture', label: 'Size of cards and words', kind: 'range', usual: 100, min: 80, max: 140, step: 5, unit: '%' },
-  { id: 'fps', page: 'Picture', label: 'Show frame rate and connection', kind: 'toggle', usual: false },
   { id: 'shake', page: 'Comfort', label: 'Camera shake', kind: 'range', usual: still ? 0 : 60, min: 0, max: 100, step: 10, unit: '%' },
   { id: 'calm', page: 'Comfort', label: 'Less camera movement', note: 'The camera won’t pull back by itself or drift', kind: 'toggle', usual: still },
   { id: 'flashes', page: 'Comfort', label: 'Fewer bright flashes', kind: 'toggle', usual: still },
   { id: 'tags', page: 'Playing', label: 'Show order tags over towns', kind: 'choice', usual: 'near', options: [['near', 'When close'], ['always', 'Always'], ['never', 'Only names']] },
+  { id: 'units', page: 'Playing', label: 'Distances', kind: 'choice', usual: 'km', options: [['km', 'Kilometres'], ['miles', 'Miles']] },
   { id: 'coins', page: 'Playing', label: 'Show pay tags on every train', note: 'Off shows them for your own trains only', kind: 'toggle', usual: false },
   { id: 'hz', page: 'Playing', label: 'Steps a second in your own worlds', note: 'How often the world on this computer listens. Trains go just as fast at any setting', kind: 'choice', usual: '30', options: [['10', '10'], ['20', '20'], ['30', '30'], ['60', '60'], ['120', '120']] },
   { id: 'taught', page: 'Playing', label: 'I know how routines work', note: 'Untick it to get the lesson again next time you open one', kind: 'toggle', usual: false },
@@ -43,11 +51,35 @@ export function change(id: string, v: unknown) {
 }
 export const onSetting = (f: () => void) => { ears.add(f); f(); return () => ears.delete(f); };
 
+// ---- Graphics
+/** What the overall quality decides. Changing any one of them makes the whole lot your own. */
+export const GRAPHICS = ['res', 'shadows', 'lights', 'ao', 'wfx', 'detail', 'plants', 'glow'] as const;
+export type Graphics = { res: string; shadows: string; lights: string; ao: string; wfx: string; detail: string; plants: string; glow: boolean };
+const PRESETS: Graphics[] = [
+  { res: 'best', shadows: 'high', lights: 'high', ao: 'high', wfx: 'high', detail: 'medium', plants: 'high', glow: true },
+  { res: 'medium', shadows: 'high', lights: 'medium', ao: 'off', wfx: 'high', detail: 'medium', plants: 'high', glow: true },
+  { res: 'low', shadows: 'low', lights: 'low', ao: 'off', wfx: 'low', detail: 'low', plants: 'low', glow: false },
+];
+/** Where automatic quality has got to on this computer: 0 is high, 2 is low. */
+export const auto = { level: 0 };
+export function graphics(): Graphics {
+  const p = setting<string>('graphics');
+  // Only ever chosen by hand, so it isn't one of the steps that automatic moves between.
+  if (p === 'ultra') return { ...PRESETS[0], detail: 'ultra', shadows: 'ultra', lights: 'ultra', ao: 'ultra' };
+  if (p !== 'custom') return PRESETS[p === 'high' ? 0 : p === 'medium' ? 1 : p === 'low' ? 2 : auto.level];
+  return Object.fromEntries(GRAPHICS.map(k => [k, setting(k)])) as unknown as Graphics;
+}
+/** Sets one of them, keeping the others as they look just now. */
+export function tune(id: (typeof GRAPHICS)[number], v: unknown) {
+  values = { ...values, ...graphics(), [id]: v };
+  change('graphics', 'custom');
+}
+
 // ---- Keys
 export const ACTIONS: [id: string, label: string, usual: string][] = [
   ['left', 'Camera left', 'KeyA'], ['right', 'Camera right', 'KeyD'], ['up', 'Camera away', 'KeyW'], ['down', 'Camera closer', 'KeyS'],
   ['turnLeft', 'Turn camera left', 'KeyQ'], ['turnRight', 'Turn camera right', 'KeyE'],
-  ['track', 'Lay track', 'Digit1'], ['signals', 'Signals', 'Digit2'], ['structures', 'Structures', 'Digit3'], ['wires', 'Wires', 'Digit4'], ['copy', 'Copy a layout', 'Digit5'], ['remove', 'Remove', 'KeyX'],
+  ['track', 'Lay track', 'Digit1'], ['signals', 'Signals', 'Digit2'], ['structures', 'Structures', 'Digit3'], ['wires', 'Wires', 'Digit4'], ['copy', 'Copy a layout', 'Digit5'], ['decor', 'Decorations', 'Digit6'], ['remove', 'Remove', 'KeyX'],
   // R turns whatever is being placed, and Shift turns it back. Plain track has nothing to turn, so there it goes up a step.
   ['raise', 'Turn what you’re placing (Shift turns it back), or raise track', 'KeyR'], ['lower', 'Lower track', 'KeyF'], ['kind', 'Next kind of structure or signal', 'KeyT'],
   ['trains', 'Train list', 'KeyL'], ['charts', 'Charts', 'KeyC'], ['book', 'Sticker book', 'KeyB'], ['research', 'Research', 'KeyN'], ['busy', 'Busy track view', 'KeyV'], ['home', 'See the whole table', 'KeyH'], ['ping', 'Point something out', 'KeyG'], ['chat', 'Chat', 'Enter'],

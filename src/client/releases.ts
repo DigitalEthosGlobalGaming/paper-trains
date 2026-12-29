@@ -5,10 +5,102 @@
 export interface Release { version: string; date: string; name: string; notes: string[] }
 export const RELEASES: Release[] = [
   {
+    version: '0.14', date: '29 December 2026', name: 'After dark',
+    notes: [
+      'Lamps light up walls, roofs and hills, and bright windows have a soft halo.',
+      'Headlights tip up and down with the hills, and the nearest trains throw long shadows off trees, posts and each other.',
+      'Settings, then Graphics, has a new choice for lamps and headlights, and shadows and shading go up to Ultra.',
+      'Richer evenings, and a little more shape in daylight.',
+    ],
+  },
+  {
+    version: '0.13', date: '29 December 2026', name: 'Stickers and stations',
+    notes: [
+      'A sticker book of milestones: goods delivered, trains owned, takings, decorations and distance.',
+      'Milestones give research points, and some unlock things too. A second train brings signals.',
+      'Research is now a railway map. Spend points to run a line on to new engines, routine cards and upgrades.',
+      'Upgrade the top speed, pull and loads of every train you own.',
+      'Decorate with flowers, ferns, reeds, benches and lamps.',
+      'Choose kilometres or miles in Settings.',
+    ],
+  },
+  {
+    version: '0.12', date: '29 December 2026', name: 'Up hill and down',
+    notes: [
+      'Hills slow trains down and burn more fuel. Going down is quicker and cheaper.',
+      'Click a train to see where it is heading, laid along the track.',
+      'Little worlds now play behind the main menu.',
+      'Your coal stop’s stock shows while you hold Ctrl.',
+      'Smaller train arrows when zoomed out, and the sides of the track have their texture.',
+      'Saved worlds just say how long ago you played them.',
+    ],
+  },
+  {
+    version: '0.11', date: '29 December 2026', name: 'Come on in',
+    notes: [
+      'Invite friends from the menu of any world you’re playing. They join with its code or link, from their own browser.',
+      'Join a friend takes a code or an address.',
+      'The server is now a single file you can run, with the game inside it.',
+    ],
+  },
+  {
+    version: '0.10', date: '29 December 2026', name: 'Once each',
+    notes: [
+      'A new routine piece, For each, goes through a list of places, or every place that shares a name. It comes with A small fleet, in Research.',
+      'Choose a card in the routine editor, or a line number, and run the routine from there.',
+      'A train that has been unable to move for a minute puts up a flag.',
+      'Ultra graphics, which keeps fine detail much further away. Trains turn into slightly smaller arrows when zoomed well out.',
+      'Hold Ctrl to see what’s waiting in the towns.',
+      'Removing things shows the coins you get back.',
+      'Coming back to the game after looking elsewhere goes straight to how things are now.',
+      'Fixed train headlights pointing the wrong way after zooming. The card a train is on is now shaded green.',
+    ],
+  },
+  {
+    version: '0.9.1', date: '29 December 2026', name: 'Busy tables',
+    notes: ['Big maps with lots of towns and trains run faster.'],
+  },
+  {
+    version: '0.9', date: '29 December 2026', name: 'Meadows',
+    notes: [
+      'Grass, flowers, ferns, reeds and clover cover the open ground and sway in the wind. Fallen leaves and pebbles lie about.',
+      'The ground is made of many papers: patches of different greens, forest floors, sandy shores, stony ground and worn earth round towns.',
+      'New steam clouds, splashes on water when it rains, and leaves blowing off the trees.',
+      'Settings, then Graphics, has a choice for how many flowers and grass to draw.',
+    ],
+  },
+  {
+    version: '0.8', date: '29 December 2026', name: 'Your settings',
+    notes: [
+      'A new Graphics page in Settings: overall quality, shadows, ambient occlusion, weather effects, detail far away and more.',
+      'Show the frame rate in the bottom left corner.',
+      'Mist has depth: trees and roofs stand out of it, and there is a bit less of it.',
+      'Towns are picked by their buildings, not the ground between them. Gates light up when you point at them.',
+      'Fixed a pale square around headlights and lamps.',
+      'A tidier routine editor.',
+    ],
+  },
+  {
+    version: '0.7', date: '29 December 2026', name: 'Banks of mist',
+    notes: [
+      'Rain stays put when you zoom or move the camera, and shows up better from far off.',
+      'Mist drifts over the table in banks you can see.',
+    ],
+  },
+  {
+    version: '0.6', date: '29 December 2026', name: 'Puddle weather',
+    notes: [
+      'Rain is lighter, stays over the map at any zoom, splashes where it lands and leaves the paper damp for a while.',
+      'No snow for now.',
+      'Press ` for the cheat card: money, unlocks, the time of day and the weather.',
+      'Fixed grass that looked stretched into streaks.',
+    ],
+  },
+  {
     version: '0.5', date: '29 December 2026', name: 'A living table',
     notes: [
       'Days turn into nights. Windows and station lamps light up, and trains have headlights.',
-      'The weather changes: clouds, rain, mist and sometimes snow.',
+      'The weather changes: clouds, rain and mist.',
       'Trees and grass stir in the wind, steam bends with it, and cloud shadows drift over the table.',
       'Five new pieces of music, two of them for the night.',
       'Day and night, weather, cloud shadows and wind can each be turned off under Picture in the settings.',

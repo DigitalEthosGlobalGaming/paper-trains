@@ -47,6 +47,7 @@ export type ToServer =
   | { k: 'rate'; hz: number }
   | { k: 'save' }
   | { k: 'pause'; on: boolean }
+  | { k: 'guests'; cheats: boolean }
   /** Which train's routine is being looked at, or 0 for none. */
   | { k: 'watch'; train: number };
 export type ToClient =
@@ -58,6 +59,8 @@ export type ToClient =
   | { k: 'chat'; who: number; text: string }
   | { k: 'rate'; hz: number }
   | { k: 'saved'; data: unknown }
+  /** The host let you use cheats, or stopped. */
+  | { k: 'cheats'; on: boolean }
   /** How far through its step the watched train is, and which of its questions are true. */
   | { k: 'watched'; train: number; line: number; part?: number; truths: [line: number, yes: boolean][] };
 
@@ -100,7 +103,7 @@ export function goodCommand(c: any): c is Command {
         && (c.signals === undefined || (Array.isArray(c.signals) && c.signals.length <= 600 && c.signals.every((s: any) => Array.isArray(s) && int(s[0]) && KINDS.includes(s[1]))));
     case 'remove': return ints(c.edges, 4000) && ints(c.signals, 4000) && ints(c.stops, 400);
     case 'signal': return int(c.at) && KINDS.includes(c.kind);
-    case 'stop': return ['depot', 'fuel', 'siding', 'yard', 'waypoint', 'substation'].includes(c.kind) && int(c.node, 0, 2 ** 33) && int(c.dir, 0, 7) && (c.fuel === undefined || c.fuel === 'coal' || c.fuel === 'diesel');
+    case 'stop': return ['depot', 'fuel', 'siding', 'yard', 'waypoint', 'substation', 'decor'].includes(c.kind) && int(c.node, 0, 2 ** 33) && int(c.dir, 0, 7) && (c.fuel === undefined || c.fuel === 'coal' || c.fuel === 'diesel') && (c.look === undefined || str(c.look, 12));
     case 'rename': return (c.what === 'stop' || c.what === 'train') && int(c.id) && str(c.name, 60);
     case 'undo': return true;
     case 'buy': return int(c.depot) && str(c.engine, 12) && strs(c.cars, 20) && (c.name === undefined || str(c.name, 60)) && (c.routine === undefined || str(c.routine, 8000)) && (c.count === undefined || int(c.count, 1, 10));
@@ -111,7 +114,7 @@ export function goodCommand(c: any): c is Command {
     case 'give': return int(c.sx, -200, 200) && int(c.sy, -200, 200) && num(c.money, 0, 1e12);
     case 'guide': return int(c.step, 0, 100);
     case 'research': return str(c.what, 20);
-    case 'cheat': return c.money === undefined || num(c.money, 0, 1e9);
+    case 'cheat': return (c.money === undefined || num(c.money, 0, 1e9)) && (c.points === undefined || num(c.points, 0, 1e6));
   }
   return false;
 }

@@ -2,11 +2,12 @@
  * What this screen knows of the world. It mirrors the server's track, towns and trains, shows the player's own building
  * before the server has heard of it, and takes it back if the server says no.
  */
+import { effort } from '../../sim/hills.ts';
 import { COSTS, SHEET, type EngineId, type GoodId, type SignalKind, type StopKind, type WagonId, ENGINES } from '../../sim/data.ts';
 import { back, cell, cellOf, cx, cy, going, nx, ny, step } from '../../sim/grid.ts';
 import { endOf, still, type Motion } from '../../sim/motion.ts';
 import { planSignal, planStop, planTrack, standsOn, stopCost, type Plan } from '../../sim/rules.ts';
-import { flowAt, type Command, type GameEvent, type Path, type Player, type Town, type Train } from '../../sim/sim.ts';
+import { flowAt, holds, type Command, type GameEvent, type Path, type Player, type Town, type Train } from '../../sim/sim.ts';
 import { Ground, makeLand } from '../../sim/terrain.ts';
 import { isPlatform, Track, type Edge, type Signal, type Stop } from '../../sim/track.ts';
 import { unpackEdge, unpackMotion, unpackPath, type Delta, type ToClient, type ToServer, type WireSheet, type WireTrain } from '../../net/protocol.ts';
@@ -33,6 +34,8 @@ export interface Happenings {
   gone: Seen;
   players: undefined;
   event: GameEvent;
+  /** The picture stopped for a while, and has skipped to the present. */
+  resumed: undefined;
   power: undefined;
   /** Something the player did was refused, or done. */
   undone: { c: Command; why: string };
@@ -82,6 +85,7 @@ export class World {
   private seq = 1;
   private pending = new Map<number, Pending>();
   private coming: GameEvent[] = [];
+  private drawnAt = 0;
   private ears = new Map<string, ((x: any) => void)[]>();
 
   constructor(link: Link) { this.link = link; }
@@ -94,6 +98,8 @@ export class World {
   get board() { return { track: this.track, ground: this.ground }; }
   has(what: string) { return this.me?.has.includes(what) ?? false; }
   mine(t: { owner: number }) { return t.owner === this.you; }
+  /** How much one of a player's wagons holds. */
+  holds(owner: number, kind: WagonId) { return holds(this.players.get(owner)?.has ?? [], kind); }
   sheet(sx: number, sy: number) { return this.sheets.get(`${sx},${sy}`); }
   livery(owner: number) { return this.players.get(owner)?.livery ?? 0; }
   say(m: ToServer) { this.link.send(m); }
@@ -120,6 +126,7 @@ export class World {
       case 'chat': return this.tell('chat', m);
       case 'rate': this.hz = m.hz; this.clock.reset(); return this.tell('rate', m.hz);
       case 'saved': return this.tell('saved', m.data);
+      case 'cheats': this.cheats = m.on; return;
       case 'watched': this.watched = m; return this.tell('watched', undefined);
     }
   }
@@ -204,7 +211,14 @@ export class World {
   /** Moves the drawn moment on, and lets out whatever has come due. */
   advance() {
     if (!this.ready) return;
-    this.now = this.clock.advance(performance.now() / 1000);
+    const at = performance.now() / 1000, away = this.drawnAt > 0 && at - this.drawnAt > 1;
+    this.drawnAt = at;
+    this.now = this.clock.advance(at);
+    if (away) {
+      // What happened meanwhile isn't acted out. Only the news worth reading is kept.
+      this.coming = this.coming.filter(e => e.t > this.now || e.k === 'milestone' || e.k === 'jam');
+      this.tell('resumed', undefined);
+    }
     if (this.coming.length) {
       const due = this.coming.filter(e => e.t <= this.now + 0.02);
       if (due.length) { this.coming = this.coming.filter(e => e.t > this.now + 0.02); for (const e of due) this.tell('event', e); }
@@ -214,7 +228,7 @@ export class World {
   catchUp(t: Seen) {
     while (t.next.length && t.next[0].t <= this.now + 1e-4) { const n = t.next.shift()!; Object.assign(t, n); t.jumps++; }
   }
-  fuelOf(t: Seen, s: number) { const e = ENGINES[t.engine]; return e.fuel === 'wire' ? 1 : Math.max(0, t.fuel - (s - t.fs) / e.range); }
+  fuelOf(t: Seen, s: number) { const e = ENGINES[t.engine]; return e.fuel === 'wire' ? 1 : Math.max(0, t.fuel - effort(t.path, t.fs, s) / e.range); }
   flow(town: Town, what: 'shelf' | 'wait', g: GoodId) { const f = town[what][g]; return f ? { n: flowAt(f, this.now), cap: f.cap } : { n: 0, cap: 0 }; }
   moving(t: Seen) { return !t.stored && this.now < endOf(t.motion); }
 
@@ -254,9 +268,9 @@ export class World {
     } else if (c.k === 'stop') {
       const why = planStop(this.board, c.kind, c.node, c.dir);
       if (why) return why;
-      p.cost = stopCost(c.kind);
+      p.cost = stopCost(c.kind, c.look);
       if (p.cost > this.money) return poor;
-      const s: Stop = { id: TEMP + seq, kind: c.kind, name: '', owner: this.you, node: c.node, dir: c.dir, length: 0, cost: p.cost, fuel: c.fuel, held: 0 };
+      const s: Stop = { id: TEMP + seq, kind: c.kind, name: '', owner: this.you, node: c.node, dir: c.dir, length: 0, cost: p.cost, fuel: c.fuel, look: c.look, held: 0 };
       this.putStop(s);
       p.stops.push(s);
       if (c.kind === 'depot') {

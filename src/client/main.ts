@@ -4,15 +4,19 @@ import '@fontsource/nunito/latin-900.css';
 import './ui/css/base.css';
 import './ui/css/skins.css';
 import './ui/css/game.css';
+import { Backdrop } from './demo.ts';
+import { codeIn, newCode } from '../net/code.ts';
 import { PROTOCOL, type ToClient } from '../net/protocol.ts';
 import type { SaveFile } from '../server/room.ts';
 import { Sound } from './audio/sound.ts';
 import { Game, type Host } from './game.ts';
-import { addressOf, slowed, socketLink, workerLink, type Link } from './net/link.ts';
+import { addressOf, slowed, socketLink, workerLink, type Link, type WorkerLink } from './net/link.ts';
+import { canShare, hostTable, peerLink, type Hosting } from './net/peer.ts';
 import { download, keep, newId, tokenFor, type Kept } from './saves.ts';
 import { onSetting, setting } from './settings.ts';
 import { World } from './state/world.ts';
 import { button, div } from './ui/dom.ts';
+import type { Share } from './ui/invite.ts';
 import { takePictures } from './ui/icons.ts';
 import { Menu, player } from './ui/menu.ts';
 
@@ -35,14 +39,14 @@ function run() {
   cancelAnimationFrame(frame);
   frame = requestAnimationFrame(f);
 }
-function stop() { cancelAnimationFrame(frame); clearInterval(saver); game?.dispose(); game = undefined; link?.close(); link = undefined; stage.replaceChildren(); }
+function stop() { closeTable(); cancelAnimationFrame(frame); clearInterval(saver); game?.dispose(); game = undefined; link?.close(); link = undefined; stage.replaceChildren(); }
 
 /** Joins a world over a link. Rejects with why if it's turned away before it starts. */
 function join(l: Link, host: Host, hello: { token: string; password?: string }): Promise<void> {
   return new Promise((res, rej) => {
     const world = new World(l), me = player();
     let begun = false, over = false;
-    const patience = host.local ? 0 : window.setTimeout(() => fail('Nobody answered'), 12000);
+    const patience = host.local ? 0 : window.setTimeout(() => fail('Nobody answered'), l.patience ?? 12000);
     const fail = (why: string) => { if (over) return; over = true; clearTimeout(patience); if (!begun) { l.close(); rej(new Error(why)); } else if (link !== l) return; else if (host.local) game?.hud.cover(why, button('Reload', () => location.reload(), 'btn main')); else lost(why); };
     l.lost = fail;
     l.hear = (m: ToClient) => {
@@ -54,6 +58,7 @@ function join(l: Link, host: Host, hello: { token: string; password?: string }):
       // Coming back after a lost connection carries on looking at the same place.
       const v = game && !host.local && game.host.address === host.address ? game.scene.view : undefined, spot = v && [v.x, v.z, v.far, v.yaw, v.tip];
       stop(); link = l;
+      backdrop.stop();
       menu.hide();
       game = new Game(world, canvas(), host);
       ui.replaceChildren(game.root);
@@ -74,12 +79,41 @@ async function save(): Promise<boolean> {
   const g = game, k = mine;
   try { const s = await snapshot(), w = g.world; Object.assign(k, { save: s, at: Date.now(), trains: w.trains.size, sheets: w.opened + 1, money: Math.round(w.me.money) }); return await keep({ ...k }); } catch (e) { console.error(e); return false; }
 }
+// ---- Letting friends in
+let table: Hosting | undefined, own: WorkerLink | undefined, code: string | undefined, friendsCheat = false, awake: (() => void) | undefined;
+function closeTable() { table?.close(); table = undefined; code = undefined; awake?.(); awake = undefined; }
+const share: Share = {
+  get code() { return code; },
+  // A page on this computer only has an address that means something here.
+  get link() { return code && !/^(localhost|127\.|\[::1\])/.test(location.host) ? `${location.origin}${location.pathname}?join=${code}` : undefined; },
+  get cheats() { return friendsCheat; },
+  async open() {
+    const w = own, kept = mine;
+    if (!w || !kept || table) return;
+    // Each world keeps its code, so friends come back to their own railway with the same one.
+    const c = (kept.code ??= newCode());
+    const t = await hostTable(c, { hear: (g, m) => w.guest(g, m), gone: g => w.guest(g) });
+    if (own !== w || table) return t.close();
+    table = t; code = c;
+    w.toGuest = (g, text) => t.send(g, text);
+    // Asks the browser not to put the tab to sleep while others are playing in it.
+    void navigator.locks?.request('paper-trains.hosting', () => new Promise<void>(res => { awake = res; }));
+    void save();
+  },
+  close: closeTable,
+  allowCheats(on) { friendsCheat = on; own?.send({ k: 'guests', cheats: on }); },
+};
+addEventListener('beforeunload', e => { if (code && [...game?.world.players.values() ?? []].filter(p => p.online).length > 1) e.preventDefault(); });
+addEventListener('pagehide', () => table?.close());
+
 async function alone(k: Partial<Kept> & { name: string; seed?: number; cheats?: boolean }) {
-  mine = { id: k.id ?? newId(), name: k.name, at: Date.now(), hz: Number(setting<string>('hz')), trains: 0, sheets: 1, money: 0, save: k.save! };
+  mine = { id: k.id ?? newId(), code: k.code, name: k.name, at: Date.now(), hz: Number(setting<string>('hz')), trains: 0, sheets: 1, money: 0, save: k.save! };
   await pictures;
   const cores = navigator.hardwareConcurrency || 4;
-  const l = workerLink({ options: { hz: mine.hz, world: k.name, seed: k.seed, cheats: k.cheats ?? query.has('cheats') }, save: k.save, threads: Math.max(1, Math.min(3, cores - 2)) });
-  await join(lag ? slowed(l, lag) : l, { local: true, sound, leave, save, export: async () => download(k.name, await snapshot()) }, { token: tokenFor('local') });
+  friendsCheat = false;
+  const l = workerLink({ options: { hz: mine.hz, world: k.name, seed: k.seed, cheats: k.cheats ?? true, guestCheats: false }, save: k.save, threads: Math.max(1, Math.min(3, cores - 2)) });
+  await join(lag ? slowed(l, lag) : l, { local: true, sound, leave, save, export: async () => download(k.name, await snapshot()), share: canShare() ? share : undefined }, { token: tokenFor('local') });
+  own = l;
   game!.world.on('saved', s => { answer?.(s as SaveFile); answer = undefined; });
   saver = window.setInterval(() => void save(), 30000);
   void save();
@@ -87,12 +121,15 @@ async function alone(k: Partial<Kept> & { name: string; seed?: number; cheats?: 
 onSetting(() => { const hz = Number(setting<string>('hz')); if (mine && game?.host.local && game.world.hz !== hz) game.world.say({ k: 'rate', hz }); });
 
 // ---- Worlds on other computers
+/** To a friend's browser, if what was typed is a code, or else to a server at an address. */
 async function away(typed: string, password?: string) {
-  const address = addressOf(typed);
-  mine = undefined;
+  const world = codeIn(typed);
+  if (world && !canShare()) throw new Error('Codes only work from the game’s https page, or on localhost');
+  const address = world ?? addressOf(typed), name = world ?? new URL(address).host;
+  mine = undefined; own = undefined;
   await pictures;
-  const l = socketLink(address);
-  await join(lag ? slowed(l, lag) : l, { local: false, address: new URL(address).host, sound, leave, save: async () => false, export: () => {} }, { token: tokenFor(new URL(address).host), password });
+  const l = world ? peerLink(world) : socketLink(address);
+  await join(lag ? slowed(l, lag) : l, { local: false, address: name, sound, leave, save: async () => false, export: () => {} }, { token: tokenFor(name), password });
   wanted = { address: typed, password }; tries = 0;
 }
 /** Keeps trying to get back in, waiting a little longer each time. */
@@ -102,9 +139,10 @@ function lost(why: string) {
   game?.hud.cover(`${why}. Trying again…`, button('Back to the menu', () => void leave(), 'btn'));
   setTimeout(async () => { if (wanted !== w) return; try { await away(w.address, w.password); } catch (e) { if (wanted === w) lost((e as Error).message); } }, wait * 1000);
 }
-async function leave() { wanted = undefined; cancelAnimationFrame(frame); if (mine) await save(); mine = undefined; stop(); ui.replaceChildren(menu.root); await menu.show(); }
+async function leave() { wanted = undefined; cancelAnimationFrame(frame); if (mine) await save(); mine = undefined; own = undefined; stop(); ui.replaceChildren(menu.root); await menu.show(); backdrop.start(); }
 
 const menu = new Menu({ alone, away });
+const backdrop = new Backdrop(stage, live => menu.root.classList.toggle('live', live));
 addEventListener('visibilitychange', () => { if (document.hidden) void save(); });
 addEventListener('pagehide', () => void save());
 ui.append(menu.root);
@@ -114,6 +152,8 @@ const pictures = query.has('plain') ? Promise.resolve() : takePictures();
 await Promise.race([pictures, new Promise(r => setTimeout(r, 1500))]);
 await menu.show();
 void pictures.then(() => menu.pictured());
+// After the little pictures, which want the graphics card to themselves. ?still leaves the picture as it was.
+if (!query.has('still')) void pictures.then(() => { if (!game) backdrop.start(); });
 const to = query.get('join');
 if (to) void menu.try(() => away(to));
 // Opened from someone's server, the way in is right here.

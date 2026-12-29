@@ -1,4 +1,4 @@
-import type { SignalKind, StopKind } from './data.ts';
+import type { SignalKind, StopKind, DecorId } from './data.ts';
 import { back, cell, cellOf, going, goingDir, goingNode, Heap, len, node, nx, ny, nz, step, turn } from './grid.ts';
 
 /** Track belonging to a town, which nobody can change. */
@@ -35,6 +35,8 @@ export interface Stop {
   /** The town or the sheet it belongs to. */
   of?: number;
   cost: number;
+  /** For a decoration: which one. */
+  look?: DecorId;
   /** For a fuel stop: what it holds, and how much. */
   fuel?: 'coal' | 'diesel';
   held?: number;
@@ -165,7 +167,7 @@ export class Track {
       this.touched.add(n);
     }
   }
-  nodesOf(s: Stop) { return s.kind === 'substation' ? [] : isPlatform(s) ? [s.node, platformEnd(s)] : [s.node]; }
+  nodesOf(s: Stop) { return s.kind === 'substation' || s.kind === 'decor' ? [] : isPlatform(s) ? [s.node, platformEnd(s)] : [s.node]; }
   /** The platform whose track runs through a place, not counting its ends. */
   insidePlatform(n: number) {
     const o = this.cells.get(cellOf(n));

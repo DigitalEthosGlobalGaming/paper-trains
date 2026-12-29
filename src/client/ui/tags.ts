@@ -14,6 +14,7 @@ export class Tags {
   private cursors = new Map<number, { e: HTMLElement; x: number; z: number; tx: number; tz: number; at: number }>();
   private hint = div('hint');
   private turn = 0;
+  private stock = false;
   private game: Game;
   constructor(game: Game) { this.game = game; this.root.append(this.hint); }
 
@@ -40,6 +41,8 @@ export class Tags {
     p.e.textContent = `+${money(p.sum)}`;
     p.e.animate([{ scale: '1.28' }, { scale: '1' }], { duration: 160, easing: 'ease-out' });
   }
+  /** Forgets money still floating, after time away. */
+  settle() { for (const p of this.pays.values()) p.e.remove(); this.pays.clear(); }
   cursor(who: number, x: number, z: number) {
     let c = this.cursors.get(who);
     if (!c) { const p = this.game.world.players.get(who); const e = div('cursor', span('dot'), span('who', p?.name ?? 'Player')); e.style.setProperty('--livery', LIVERIES[p?.livery ?? 0]); this.cursors.set(who, (c = { e, x, z, tx: x, tz: z, at: 0 })); this.root.append(e); }
@@ -56,9 +59,10 @@ export class Tags {
   }
 
   update(dt: number) {
-    const { world: w, scene: s, tools } = this.game, v = s.view, now = performance.now(), slow = this.turn++ % 10 === 0, show = setting<string>('tags');
+    const { world: w, scene: s, tools } = this.game, v = s.view, now = performance.now(), stock = this.game.ctrl, turned = stock !== this.stock, slow = this.turn++ % 10 === 0, show = setting<string>('tags');
     this.root.dataset.zoom = v.cfar < 95 ? 'near' : v.cfar < 210 ? 'middle' : 'far';
     this.root.style.setProperty('--tag', String(Math.max(0.62, Math.min(1, 1.15 - v.cfar / 420)) * (setting('uiScale') / 100)));
+    this.stock = stock;
     const reach = v.cfar * 1.3 + 30, taken = new Set<string>();
     for (const t of w.towns.values()) {
       if (Math.abs(t.x - v.cx) > reach || Math.abs(t.y - v.cz) > reach || s.flipping(t.sx, t.sy)) continue;
@@ -68,23 +72,23 @@ export class Tags {
       tag.e.classList.toggle('aim', aim);
       if (!at) continue;
       if (v.cfar > 210 && !aim) { const c = `${Math.round(at[0] / 90)},${Math.round(at[1] / 34)}`; if (taken.has(c)) { tag.e.style.visibility = 'hidden'; continue; } taken.add(c); }
-      if (slow || fresh) {
+      if (slow || fresh || turned) {
         const wants = (Object.keys(t.shelf) as GoodId[]).map(g => { const f = w.flow(t, 'shelf', g); return { g, part: f.cap ? f.n / f.cap : 1 }; }), has = (Object.keys(t.wait) as GoodId[]).map(g => ({ g, n: Math.floor(w.flow(t, 'wait', g).n) }));
         const all = show === 'always' || (show === 'near' && v.cfar < 95), few = show !== 'never' && v.cfar < 330;
         const l = all ? wants : few ? wants.filter(x => x.part < 0.12).slice(0, v.cfar > 210 ? 2 : 4) : [];
-        fill(tag.e, `${t.name}${all}${l.map(x => x.g + Math.round(x.part * 12))}${all ? has.map(x => x.g + x.n) : ''}`, () => [
+        fill(tag.e, `${t.name}${all}${l.map(x => x.g + Math.round(x.part * 12))}${stock ? has.map(x => x.g + x.n) : ''}`, () => [
           span('name', t.name),
           l.length > 0 && div('orders', ...l.map(x => { const b = el('i'); b.style.height = `${Math.round(Math.min(1, x.part) * 100)}%`; return div(`order${x.part < 0.12 ? ' droop' : x.part > 0.85 ? ' full' : ''}`, b, pic(picture(x.g), GOODS[x.g].name)); })),
-          all && has.length > 0 && div('has', ...has.map(x => span('n', pic(picture(x.g), GOODS[x.g].name), String(x.n)))),
+          stock && has.length > 0 && div('has', ...has.map(x => span('n', pic(picture(x.g), GOODS[x.g].name), String(x.n)))),
         ]);
       }
     }
     // Gates always wear their names. Everything else does while a place is being chosen, or under the pointer.
-    // A fuel stop of yours also shows what it has left, when you're close enough to care.
+    // Holding Ctrl also shows what your fuel stops have left.
     const picking = this.game.picking;
     for (const q of w.track.stops.values()) {
       if (q.kind === 'platform') continue;
-      const hover = !picking && (tools.over.stop === q.id || (q.kind === 'gate' && tools.over.place === q.name)), named = q.kind === 'gate' || hover || (picking && q.owner === w.you && !!q.name), stock = q.kind === 'fuel' && q.owner === w.you && v.cfar < 95;
+      const hover = !picking && (tools.over.stop === q.id || (q.kind === 'gate' && tools.over.place === q.name)), named = q.kind === 'gate' || hover || (picking && q.owner === w.you && !!q.name), stock = this.game.ctrl && q.kind === 'fuel' && q.owner === w.you && v.cfar < 210;
       if (!named && !stock) continue;
       const half = q.kind === 'gate' ? q.length / 2 : 0, x = nx(q.node) + (q.dir ? 0 : half), z = ny(q.node) + (q.dir ? half : 0);
       if ((v.cfar > 210 && !picking && !hover) || Math.abs(x - v.cx) > reach || Math.abs(z - v.cz) > reach || s.flipping(Math.floor(x / SHEET.size), Math.floor(z / SHEET.size))) continue;
@@ -103,12 +107,14 @@ export class Tags {
       if (slow || fresh) fill(t.e, `${q.paid}/${q.price}${q.order.map(([g, n]) => g + (q.got[g] ?? 0) + n)}`, () => [span('n', pic(picture('coin')), q.paid ? `${money(q.paid)} / ${money(q.price)}` : money(q.price)), ...q.order.map(([g, n]) => span('n', pic(picture(g), GOODS[g].name), `${Math.min(n, q.got[g] ?? 0)} / ${n}`))]);
     }
     for (const t of w.trains.values()) {
-      if (!t.flag || !w.mine(t)) continue;
+      const stuck = s.trains.stuck.has(t.id);
+      if ((!t.flag && !stuck) || !w.mine(t)) continue;
       const m = s.trains.drawn.get(t.id);
       if (!m || m.hidden) continue;
       const g = this.tag(`f${t.id}`, 'flagged', m.x, m.y + 2, m.z);
       this.put(g.e, g.x, g.y, g.z);
-      fill(g.e, String(t.flag.line), () => [t.flag!.jam ? 'Stuck' : t.flag!.line ? `Line ${t.flag!.line}` : '!']);
+      const says = !t.flag || t.flag.jam ? 'Stuck' : t.flag.line ? `Line ${t.flag.line}` : '!';
+      fill(g.e, says, () => [says]);
     }
     for (const [k, t] of this.tags) { if (t.seen === 1e9) this.put(t.e, t.x, t.y, t.z); else if (t.seen !== this.turn && t.seen !== this.turn - 1) { t.e.remove(); this.tags.delete(k); } }
     for (const [id, p] of this.pays) {
@@ -124,10 +130,11 @@ export class Tags {
       if (!w.players.get(who)?.online || now - c.at > 30000) { c.e.remove(); this.cursors.delete(who); }
     }
     const h = tools.hint;
-    this.hint.hidden = !h || (!h.text && !h.cost);
+    this.hint.hidden = !h || (!h.text && !h.cost && h.gain === undefined);
     if (h && !this.hint.hidden) {
       this.hint.classList.toggle('bad', !!h.bad);
-      fill(this.hint, `${h.cost}${h.text}`, () => [h.cost !== undefined && span('n', pic(picture('coin')), money(h.cost)), h.text]);
+      this.hint.classList.toggle('gain', h.gain !== undefined);
+      fill(this.hint, `${h.cost}${h.gain}${h.text}`, () => [h.cost !== undefined && span('n', pic(picture('coin')), money(h.cost)), h.gain !== undefined && span('n', `+${money(h.gain)}`, pic(picture('coin'))), h.text]);
       this.put(this.hint, h.at.x, h.at.y, h.at.z);
     }
   }

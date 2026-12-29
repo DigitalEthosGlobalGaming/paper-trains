@@ -234,7 +234,7 @@ function sway(m: T.Material, bend: number) {
 #ifdef USE_INSTANCING
   {
     vec2 at = instanceMatrix[3].xz;
-    float push = .6 + .4 * sin(uBreeze.z * 1.7 - dot(at, uBreeze.xy) * .9 + at.x * .31) + .15 * sin(uBreeze.z * 4.3 + at.x * 1.9 + at.y * 2.3);
+    float push = .6 + .4 * sin(uBreeze.z * 1.7 - dot(at, vec2(.55, .4)) + at.x * .31) + .15 * sin(uBreeze.z * 4.3 + at.x * 1.9 + at.y * 2.3);
     // Into the plant's own directions, so every one leans the same way however it was turned.
     vec3 w = transpose(mat3(instanceMatrix)) * vec3(uBreeze.x, 0., uBreeze.y) / dot(instanceMatrix[0].xyz, instanceMatrix[0].xyz);
     transformed += w * (push * position.y * position.y * ${bend.toFixed(3)});

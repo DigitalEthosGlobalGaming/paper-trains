@@ -41,3 +41,24 @@ describe('room', () => {
     for (const c of [{ k: 'research', what: 'if' }, { k: 'guide', step: 2 }, { k: 'undo' }]) expect(goodCommand(c)).toBe(true);
   });
 });
+
+it('keeps cheats from guests until the host allows them, and doesn’t pause on them', () => {
+  const room = new Room({ hz: 30, world: 'w', cheats: true, guestCheats: false });
+  const host = seat(true), guest = seat();
+  room.receive(host, hello('host'));
+  room.receive(guest, hello('guest'));
+  const welcome = (c: typeof guest) => c.got.find(m => m.k === 'welcome') as ToClient & { k: 'welcome' };
+  expect([welcome(host).cheats, welcome(guest).cheats]).toEqual([true, false]);
+  const refused = () => guest.got.flatMap(m => (m.k === 'tick' ? m.done ?? [] : [])).map(d => d[1]);
+  room.receive(guest, { k: 'do', seq: 1, c: { k: 'cheat', money: 100 } });
+  room.receive(host, { k: 'pause', on: true });
+  room.advance(0); room.advance(100);
+  expect(refused()).toEqual(['Cheats are off on this server']);
+  room.receive(guest, { k: 'guests', cheats: true });
+  expect(guest.got.some(m => m.k === 'cheats')).toBe(false);
+  room.receive(host, { k: 'guests', cheats: true });
+  expect(guest.got.filter(m => m.k === 'cheats')).toEqual([{ k: 'cheats', on: true }]);
+  room.receive(guest, { k: 'do', seq: 2, c: { k: 'cheat', money: 100 } });
+  room.advance(200);
+  expect(refused().at(-1)).toBe(0);
+});

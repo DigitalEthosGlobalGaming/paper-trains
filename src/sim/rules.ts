@@ -1,5 +1,6 @@
 /** What may be built, and what it costs. The server decides with these, and each screen uses the same ones to show the answer early. */
-import { COSTS, LOCKS, needText, TRACK, type SignalKind, type StopKind } from './data.ts';
+import { COSTS, DECOR, TRACK, type DecorId, type SignalKind, type StopKind } from './data.ts';
+import { LOCKS } from './progress.ts';
 import { back, cell, cellOf, going, goingDir, goingNode, hash, Heap, len, node, nx, ny, nz, step, turn } from './grid.ts';
 import { FOREST, ROCK, WATER, type Ground } from './terrain.ts';
 import { isPlatform, platformEnd, type Edge, type Signal, type Stop, type Track } from './track.ts';
@@ -107,7 +108,8 @@ export function planSignal(b: Board, owner: number, at: number, kind: SignalKind
   return { cost: COSTS.signal[kind] - (was ? COSTS.signal[was.kind] : 0) };
 }
 
-export function stopCost(kind: StopKind): number {
+export function stopCost(kind: StopKind, look?: DecorId): number {
+  if (kind === 'decor') return DECOR[look ?? 'flowers'].cost;
   return (COSTS as unknown as Record<string, number>)[kind] ?? 0;
 }
 const flatAndFree = (b: Board, x: number, y: number): string | undefined => {
@@ -121,7 +123,7 @@ const flatAndFree = (b: Board, x: number, y: number): string | undefined => {
 export function planStop(b: Board, kind: StopKind, n: number, dir: number): string | undefined {
   const x = nx(n), y = ny(n);
   if (kind === 'platform' || kind === 'gate') return 'Towns build those';
-  if (kind === 'substation') return flatAndFree(b, x, y);
+  if (kind === 'substation' || kind === 'decor') return flatAndFree(b, x, y);
   if (kind === 'depot') {
     if (nz(n) || dir & 1) return 'It needs flat ground';
     const bad = flatAndFree(b, x, y);
@@ -145,13 +147,9 @@ export function planStop(b: Board, kind: StopKind, n: number, dir: number): stri
 /** The square a stop's building stands on, if it has one. */
 export const standsOn = (s: { kind: StopKind; node: number; dir: number }) =>
   s.kind === 'waypoint' || s.kind === 'platform' || s.kind === 'gate' ? undefined
-    : s.kind === 'depot' || s.kind === 'substation' ? cellOf(s.node) : cellOf(step(s.node, s.dir));
+    : s.kind === 'depot' || s.kind === 'substation' || s.kind === 'decor' ? cellOf(s.node) : cellOf(step(s.node, s.dir));
 
-export const locked = (has: ReadonlySet<string> | string[], what: string) => {
-  const m = LOCKS[what];
-  return m && !(Array.isArray(has) ? has.includes(what) : has.has(what)) ? m : undefined;
-};
-export const lockText = (what: string) => (LOCKS[what] ? needText(LOCKS[what]) : '');
+export const lockText = (what: string) => LOCKS[what] ?? '';
 
 /**
  * Finds a good way to lay track between two places: cheap, smooth, and going under hills and over water by itself.

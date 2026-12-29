@@ -2,7 +2,7 @@
 import type { SaveFile } from '../server/room.ts';
 import { sha256 } from '../server/sha.ts';
 
-export interface Kept { id: string; name: string; at: number; hz: number; trains: number; sheets: number; money: number; save: SaveFile }
+export interface Kept { id: string; name: string; at: number; hz: number; trains: number; sheets: number; money: number; save: SaveFile; /** What friends type to join it. */ code?: string }
 let db: Promise<IDBDatabase> | undefined;
 const spare = new Map<string, Kept>();
 const open = () => (db ??= new Promise((res, rej) => {

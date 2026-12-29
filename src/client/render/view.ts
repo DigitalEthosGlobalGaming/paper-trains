@@ -6,7 +6,7 @@ import { setting } from '../settings.ts';
 import { STEP } from './ground.ts';
 
 export const NEAR = 7, FAR = 420;
-const ray = new T.Raycaster(), hit = new T.Vector3(), flat = new T.Plane(new T.Vector3(0, 1, 0), 0);
+const ray = new T.Raycaster(), hit = new T.Vector3(), crate = new T.Box3(), flat = new T.Plane(new T.Vector3(0, 1, 0), 0);
 const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
 
 export class View {
@@ -122,6 +122,12 @@ export class View {
   }
   /** Where the pointer's line of sight crosses a height. */
   level(px: number, py: number, y: number): [number, number] | undefined { return this.aim(px, py).intersectPlane(new T.Plane(new T.Vector3(0, 1, 0), -y), hit) ? [hit.x, hit.z] : undefined; }
+  /** How far along the line of sight under the pointer a box is, if it's on it at all. */
+  hits(px: number, py: number, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number | undefined {
+    const r = this.aim(px, py);
+    crate.min.set(x0, y0, z0); crate.max.set(x1, y1, z1);
+    return r.intersectBox(crate, hit) ? hit.distanceTo(r.origin) : undefined;
+  }
   /** Screen position of a place on the board, and whether it's in front of the camera. */
   project(x: number, y: number, z: number): [number, number, boolean] {
     const r = this.box, p = hit.set(x, y, z).project(this.camera);

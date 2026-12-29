@@ -1,4 +1,4 @@
-/** How a screen reaches its server: a worker in this page, or a socket to someone else's machine. */
+/** How a screen reaches its server: a worker in this page, a socket to someone's machine, or (peer.ts) a friend's browser. */
 import type { ToClient, ToServer } from '../../net/protocol.ts';
 import type { Boot } from '../../server/worker.ts';
 
@@ -7,13 +7,23 @@ export interface Link {
   close(): void;
   hear(m: ToClient): void;
   lost(why: string): void;
+  /** How long to wait to be welcomed, in milliseconds. */
+  patience?: number;
 }
 const nothing = () => {};
 
-export function workerLink(boot: Boot): Link {
+export interface WorkerLink extends Link {
+  /** For people joining through this page: what they say goes to the world, and what it says to them comes back. */
+  guest(peer: string, m?: ToServer): void;
+  toGuest(peer: string, text: string): void;
+}
+export function workerLink(boot: Boot): WorkerLink {
   const w = new Worker(new URL('../../server/worker.ts', import.meta.url), { type: 'module' });
-  const link: Link = { send: m => w.postMessage(m), close: () => w.terminate(), hear: nothing, lost: nothing };
-  w.onmessage = e => link.hear(e.data);
+  const link: WorkerLink = {
+    send: m => w.postMessage(m), close: () => w.terminate(), hear: nothing, lost: nothing,
+    guest: (peer, m) => w.postMessage(m ? { peer, m } : { peer, gone: true }), toGuest: nothing,
+  };
+  w.onmessage = e => ('peer' in e.data ? link.toGuest(e.data.peer, e.data.text) : link.hear(e.data));
   w.onerror = e => { e.preventDefault(); console.error(e.message); link.lost('The world stopped working'); };
   w.postMessage(boot);
   return link;
@@ -51,7 +61,7 @@ export function slowed(inner: Link, lag: number): Link {
       setTimeout(() => f(m), at - performance.now());
     };
   };
-  const link: Link = { send: queue(m => inner.send(m)), close: () => inner.close(), hear: nothing, lost: nothing };
+  const link: Link = { patience: inner.patience, send: queue(m => inner.send(m)), close: () => inner.close(), hear: nothing, lost: nothing };
   inner.hear = queue(m => link.hear(m));
   inner.lost = w => link.lost(w);
   return link;

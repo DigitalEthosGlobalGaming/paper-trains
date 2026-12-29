@@ -1,19 +1,22 @@
 /** Everything around the edge of the screen: money and warnings, the building tray, lists, books and settings. */
-import { BUILDINGS, ENGINE_IDS, ENGINES, GOOD_IDS, GOODS, LIVERIES, LOCKS, MILESTONES, needText, isPiece, PIECES, WAGON_IDS, WAGONS, type BuildingId, type Milestone } from '../../sim/data.ts';
+import { BUILDINGS, DECOR, DECOR_IDS, ENGINE_IDS, ENGINES, GOOD_IDS, GOODS, LIVERIES, WAGON_IDS, WAGONS, type BuildingId } from '../../sim/data.ts';
+import { open, owns, rewardText, STATIONS, type Milestone } from '../../sim/progress.ts';
+import { bookPage, sticker, title } from './book.ts';
+import { Research } from './research.ts';
 import type { Game } from '../game.ts';
-import { ACTIONS, bind, change, keyName, keyOf, onSetting, setting, SETTINGS, unbindAll, type Setting } from '../settings.ts';
+import { ACTIONS, bind, change, keyName, keyOf, onSetting, setting, SETTINGS, unbindAll, type Setting, GRAPHICS, graphics, tune } from '../settings.ts';
 import type { Seen } from '../state/world.ts';
 import { RELEASES, VERSION } from '../releases.ts';
 import { bar, button, div, el, fill, icon, money, pic, span } from './dom.ts';
 import { picture } from './icons.ts';
 import { BUILT, KINDS, type Tool } from './tools.ts';
-import { wordsFor } from './editor.ts';
+import { codeIn } from '../../net/code.ts';
 import { doing, inTrouble } from './cards.ts';
+import { invitePage } from './invite.ts';
 
-export const STICKER: Record<string, string> = { first: 'coalstop', pass100: 'block', coal100: 'coal', trains3: 'siding', logs200: 'steam2', planks200: 'waypoint', trains10: 'chain', grain500: 'yard', bread500: 'bread', steel1000: 'diesel', trains30: 'priority', diesel1000: 'diesel2', parts1000: 'electric' };
 type Filter = 'all' | 'waiting' | 'flagged' | 'fuel' | 'losing';
 const FILTERS: [Filter, string][] = [['all', 'All'], ['waiting', 'Waiting'], ['flagged', 'Flagged'], ['fuel', 'Low fuel'], ['losing', 'Losing money']];
-const TRAY: [Tool, string, string][] = [['track', 'Track', 'track'], ['signals', 'Signals', 'signals'], ['structures', 'Structures', 'structure'], ['wires', 'Wires', 'wire'], ['copy', 'Copy', 'copy'], ['remove', 'Remove', '']];
+const TRAY: [Tool, string, string][] = [['track', 'Track', 'track'], ['signals', 'Signals', 'signals'], ['structures', 'Structures', 'structure'], ['wires', 'Wires', 'wire'], ['copy', 'Copy', 'copy'], ['decor', 'Decorate', 'flowers'], ['remove', 'Remove', '']];
 
 /** The version in the bottom left corner. Clicking it opens what's new. */
 export const versionTag = (act: () => void) => button(`Version ${VERSION}`, act, 'version', { title: 'What’s new' });
@@ -22,7 +25,7 @@ export const newsPage = () => div('news', ...RELEASES.map(r => el('section', {},
 export class Hud {
   readonly root = div('hud');
   readonly left = div('top-left');
-  private purse = span('sum'); private rate = span('rate'); private warnings = div('warnings');
+  private purse = span('sum'); private points = span('points'); private rate = span('rate'); private warnings = div('warnings');
   private tray = div('tray'); private options = div('options');
   private toasts = div('toasts'); private saying = div('saying'); private log = div('log'); private big = div('big');
   private speed = div('speed');
@@ -44,8 +47,8 @@ export class Hud {
     this.saying.hidden = this.stage.hidden = true;
     const top = (name: string, label: string, act: () => void, image: Node) => { const b = button('', act, 'btn light top', { title: label, 'aria-label': label }); b.append(image, span('', name)); return b; };
     const right = div('top-right',
-      top('Trains', 'Train list', () => game.act('trains'), pic(picture('steam1'))), top('Charts', 'Charts', () => game.act('charts'), bars()), (this.find = top('Research', 'New cards for routines', () => game.act('research'), pic(picture('routine')))), top('Stickers', 'Sticker book', () => game.act('book'), svg('M12 3l2.7 5.9 6.3.7-4.7 4.3 1.3 6.3L12 17l-5.6 3.2 1.3-6.3L3 9.600l6.300-.7z')), top('Menu', 'Menu', () => this.menu(), svg('M4 6h16M4 12h16M4 18h16')));
-    this.left.append(div('purse', pic(picture('coin')), this.purse, this.rate), this.warnings);
+      top('Trains', 'Train list', () => game.act('trains'), pic(picture('steam1'))), top('Charts', 'Charts', () => game.act('charts'), bars()), (this.find = top('Research', 'Research map', () => game.act('research'), svg('M4 6h6l5 6h5M4 18h6l5-6M4 6v.1M4 18v.1M20 12v.1'))), top('Stickers', 'Sticker book', () => game.act('book'), svg('M12 3l2.7 5.9 6.3.7-4.7 4.3 1.3 6.3L12 17l-5.6 3.2 1.3-6.3L3 9.600l6.300-.7z')), top('Menu', 'Menu', () => this.menu(), svg('M4 6h16M4 12h16M4 18h16')));
+    this.left.append(div('purse', pic(picture('coin')), this.purse, this.rate, this.points), this.warnings);
     for (const [t, name, image] of TRAY) {
       const b = button('', () => game.act(t), `slot-btn${t === 'remove' ? ' brick' : ''}`, { 'data-tool': t, title: name });
       b.append(image ? pic(picture(image)) : el('i', { className: icon('close') }), span('name', name), span('key', ''));
@@ -56,7 +59,7 @@ export class Hud {
     this.tray.append(undo);
     const form = el('form', { className: 'say', onsubmit: (e: Event) => { e.preventDefault(); const t = this.input.value.trim(); if (t) game.world.say({ k: 'chat', text: t }); this.input.value = ''; this.input.blur(); } }, this.input);
     this.input.onkeydown = e => { e.stopPropagation(); if (e.key === 'Escape') this.input.blur(); };
-    const talk = div('talk', this.log, form);
+    const talk = this.talk = div('talk', this.log, form);
     talk.hidden = !game.mates;
     this.root.append(this.left, right, talk, div('bottom', this.options, this.tray), versionTag(() => this.news()), this.saying, this.toasts, this.speed, this.big, this.stage);
     onSetting(() => { this.root.style.setProperty('zoom', String(setting('uiScale') / 100)); for (const b of this.tray.querySelectorAll<HTMLElement>('[data-tool]')) b.querySelector('.key')!.textContent = keyName(keyOf(b.dataset.tool!)); });
@@ -89,11 +92,22 @@ export class Hud {
     this.big.append(e);
     setTimeout(() => e.classList.add('gone'), 3600); setTimeout(() => e.remove(), 4200);
   }
-  /** A sticker is unwrapped, and then goes into the book. */
+  /** A sticker is unwrapped, and then goes into the book. One at a time, when several are earned together. */
   sticker(m: Milestone) {
-    const e = div('unwrap', div('sticker', pic(picture(STICKER[m.id])), div('wrapper')), div('what', span('title', m.name), span('', `${m.unlocks.every(u => isPiece(u)) ? 'Ready to research' : 'Unlocked'}: ${m.gives}`)));
+    this.waitingStickers.push(m);
+    if (this.waitingStickers.length === 1) this.unwrap();
+  }
+  private waitingStickers: Milestone[] = [];
+  private unwrap() {
+    const m = this.waitingStickers[0];
+    if (!m) return;
+    const e = div('unwrap', div('wrapped', sticker(m.family, m.level), div('wrapper')), div('what', span('title', title(m)), span('', `+ ${rewardText(m)}`)));
     this.big.append(e);
-    setTimeout(() => e.classList.add('gone'), 4300); setTimeout(() => e.remove(), 5000);
+    this.game.feel.play('sticker', 'large', undefined, { sound: 'sticker', mine: true });
+    // With more behind it, each is shown for less long.
+    const stay = this.waitingStickers.length > 1 ? 2400 : 4300;
+    setTimeout(() => e.classList.add('gone'), stay);
+    setTimeout(() => { e.remove(); this.waitingStickers.shift(); this.unwrap(); }, stay + 700);
   }
   earned(sum: number) { this.bump = Math.min(1, this.bump + 0.25 + sum / 400); }
   roll(dt: number) {
@@ -110,6 +124,7 @@ export class Hud {
   refresh() {
     const { world: w, tools: t } = this.game, me = w.me;
     if (!me) return;
+    this.talk.hidden = !this.game.mates;
     const income = me.income.slice(-4, -1), mean = income.length ? income.reduce((a, b) => a + b, 0) / income.length : 0;
     this.rate.textContent = income.length ? `${mean >= 0 ? '+' : ''}${money(mean)} a minute` : '';
     let low = 0, flagged = 0;
@@ -120,11 +135,13 @@ export class Hud {
       b.setAttribute('aria-pressed', String(on)); b.classList.toggle('locked', !!lock);
       b.title = lock ? this.game.lockText(lock) : b.querySelector('.name')!.textContent!;
     }
-    const ready = PIECES.filter(p => this.game.canResearch(p.id)).length;
+    const ready = STATIONS.filter(s => !owns(me.has, s) && open(me.has, s) && s.cost <= me.points).length;
     this.find.classList.toggle('ready', ready > 0); this.find.dataset.n = String(ready || '');
+    fill(this.points, String(me.points), () => [el('i', { className: 'point' }), String(me.points)]);
+    this.points.title = 'Research points';
     this.choices();
     this.speed.hidden = !setting<boolean>('fps');
-    if (!this.speed.hidden) this.speed.textContent = `${Math.round(1000 / this.game.scene.ms)} frames, ${w.hz} steps a second${w.trip ? `, ${Math.round(w.trip)} ms to hear back` : ''}, ${w.trains.size} trains`;
+    if (!this.speed.hidden) this.speed.textContent = `${Math.round(1000 / this.game.scene.ms)} fps${w.trip && !this.game.host.local ? `, ${Math.round(w.trip)} ms ping` : ''}`;
     if (this.frame++ % 3 === 0) this.sheet?.live?.();
   }
   private frame = 0;
@@ -132,12 +149,13 @@ export class Hud {
   /** The small tray over the big one: which signal, which building, how high. */
   private choices() {
     const { tools: t, world: w } = this.game, k = (id: string) => keyName(keyOf(id));
-    const key = `${t.tool},${t.kind},${t.built},${t.up},${w.me.has.length},${k('raise')},${k('lower')},`;
+    const key = `${t.tool},${t.kind},${t.built},${t.decor},${t.up},${w.me.has.length},${k('raise')},${k('lower')},`;
     this.options.hidden = t.tool === 'look';
     const slot = (image: string, name: string, cost: string, on: boolean, lock: string, act: () => void) => { const b = button('', () => { if (lock) this.game.no(lock); else { act(); this.refresh(); } }, `slot-btn${lock ? ' locked' : ''}`, { 'aria-pressed': String(on), title: lock || name }); b.append(pic(picture(image)), span('name', name), lock ? el('i', { className: `lock ${icon('lock')}` }) : span('cost', cost)); return b; };
     fill(this.options, key, () => {
       if (t.tool === 'signals') return [...KINDS.map(([id, name]) => slot(id, name.replace(' signal', ''), String({ block: 15, chain: 25, priority: 35 }[id]), t.kind === id, w.has(id) ? '' : this.game.lockText(id), () => { t.kind = id; t.stale_(); })), span('tip', TIPS[t.kind])];
       if (t.tool === 'structures') return [...BUILT.map(([, , name, image, lock], i) => slot(image, name, String([100, 120, 120, 20, 150, 10, 500][i]), t.built === i, this.game.unlocked(lock) ? '' : this.game.lockText(lock), () => { t.next(i - t.built); })), span('tip', WHAT[t.built])];
+      if (t.tool === 'decor') return DECOR_IDS.map((id, i) => slot(id, DECOR[id].name, String(DECOR[id].cost), t.decor === i, '', () => { t.next(i - t.decor); }));
       if (t.tool === 'track' || t.tool === 'wires') return [button('−', () => { t.raise(-1); this.refresh(); }, 'btn small light', { title: `Lower (${k('lower')})` }), span('high', t.up ? `${t.up} up` : 'On the ground'), button('+', () => { t.raise(1); this.refresh(); }, 'btn small light', { title: `Higher (${k('raise')})` }), span('tip', t.tool === 'wires' ? 'Drag along track to wire it. A substation must be near.' : 'Drag to lay. Raise it 3 to pass over other track.')];
       if (t.tool === 'copy') return [span('tip', 'Drag over track to copy it with its signals.')];
       if (t.tool === 'paste') return [span('tip', 'Click to lay it down.')];
@@ -148,6 +166,7 @@ export class Hud {
 
   // ---- Cards in the middle
   close() { if (this.blocked) return true; if (!this.sheet) return false; this.sheet.e.remove(); this.sheet = undefined; this.giving = undefined; this.stage.hidden = true; if (this.game.host.local) this.game.world.say({ k: 'pause', on: false }); return true; }
+  private talk!: HTMLElement;
   private put(name: string, title: string, body: Node[], live?: () => void, cls = '') {
     const again = this.sheet?.name === name;
     this.close();
@@ -243,29 +262,12 @@ export class Hud {
     });
   }
   book() {
-    const grid = div('stickers');
-    this.put('book', 'Sticker book', [grid], () => {
-      const w = this.game.world, me = w.me, running = [...w.trains.values()].filter(t => w.mine(t) && t.on).length;
-      fill(grid, `${me.done}${JSON.stringify(me.got)}${running}`, () => MILESTONES.map(m => {
-        const got = me.done.includes(m.id), n = m.need.first ? 0 : m.need.trains ? running : me.got[m.need.good!] ?? 0, b = el('b');
-        b.style.width = `${Math.min(100, (n / m.need.n) * 100)}%`;
-        return div(`place${got ? ' got' : ''}`, div('sticker', pic(picture(STICKER[m.id]))), span('title', m.name), span('need', got ? m.gives : needText(m)), !got && !m.need.first && div('meter', b), !got && span('gives', `Gives: ${m.gives}`));
-      }));
-    }, 'wide');
+    const page = bookPage(this.game.world);
+    this.put('book', 'Sticker book', [page.body], page.live, 'broad');
   }
-
-  /** New pieces for routines. Each is earned by delivering or running trains, and then picked up here. */
   research() {
-    const grid = div('research');
-    this.put('research', 'Research', [div('note', 'New cards for your routines. Earn one, then pick it up here and it joins the routine editor.'), grid], () => {
-      const w = this.game.world, me = w.me, running = [...w.trains.values()].filter(t => w.mine(t) && t.on).length;
-      fill(grid, `${me.done}${me.has}${JSON.stringify(me.got)}${running}`, () => PIECES.map(p => {
-        const m = LOCKS[p.id], got = w.has(p.id), ready = this.game.canResearch(p.id), n = m.need.trains ? running : me.got[m.need.good!] ?? 0, look = p.looks ? wordsFor(p.looks) : undefined, b = el('b');
-        b.style.width = `${Math.min(100, (n / m.need.n) * 100)}%`;
-        return div(`piece${got ? ' got' : ready ? ' ready' : ''}`, span('title', p.name), look && div(`looks ${look.family}`, look.text), span('does', p.does),
-          got ? span('need', 'In your editor') : ready ? button('Pick it up', async () => { const r = await w.order({ k: 'research', what: p.id }); if (r.why) return this.game.no(r.why); this.game.feel.play('sticker', 'small', undefined, { sound: 'sticker', mine: true }); this.toast(`${p.name} is in your routine editor`); this.sheet?.live?.(); this.game.desk.refresh(); }, 'btn main small') : div('getting', span('need', `${needText(m)} (${money(Math.min(n, m.need.n))} so far)`), div('meter', b)));
-      }));
-    }, 'wide');
+    const map = new Research(this.game);
+    this.put('research', 'Research', [map.body], () => map.live(), 'broad');
   }
 
   // ---- Menu and settings
@@ -273,16 +275,23 @@ export class Hud {
     const { game } = this, h = game.host, w = game.world;
     const people = div('people', ...[...w.players.values()].map(p => { const e = span(`person${p.online ? '' : ' away'}`, p.name + (p.online ? '' : ' (away)')); e.style.setProperty('--livery', LIVERIES[p.livery]); return e; }));
     this.put('menu', w.name, [
-      h.local ? undefined : el('h3', {}, 'On this table'), h.local ? undefined : people, h.address ? div('note', `Friends can join at ${h.address}`) : undefined,
+      h.local ? undefined : el('h3', {}, 'On this table'), h.local ? undefined : people, h.address ? div('note', `Friends can join ${codeIn(h.address) ? 'with the code' : 'at'} ${h.address}`) : undefined,
       div('stack-buttons', button('Carry on', () => this.close(), 'btn main'),
         h.local ? button('Save now', async () => { this.toast((await h.save()) ? 'Saved' : 'This browser won’t keep saves. Use Save to a file'); }, 'btn') : undefined,
         h.local ? button('Save to a file', () => h.export(), 'btn') : undefined,
+        h.share ? button('Invite friends', () => this.invite(), 'btn') : undefined,
         button('Settings', () => { this.settings(); }, 'btn'),
-        w.cheats ? button('Cheat: money and everything unlocked', () => void w.order({ k: 'cheat', money: 100000, unlock: true }), 'btn') : undefined,
         button(h.local ? 'Save and leave' : 'Leave', () => h.leave(), 'btn warn')),
-      div('note', h.local ? 'The world stands still while this card is open.' : 'The world carries on without you.'),
+      div('note', h.local && [...w.players.values()].filter(p => p.online).length < 2 ? 'The world stands still while this card is open.' : 'The world carries on without you.'),
     ].filter(x => x !== undefined) as Node[], undefined, 'narrow');
+    // With friends in the world it carries on, whatever the host has open.
     if (this.sheet && h.local) w.say({ k: 'pause', on: true });
+  }
+  invite() {
+    if (!this.game.host.share) return;
+    this.close();
+    const page = invitePage(this.game, this.game.host.share);
+    this.put('invite', 'Invite friends', page.body, page.live, 'narrow');
   }
   news() { this.close(); this.put('news', 'What’s new', [newsPage()]); }
   settings() { this.close(); this.put('settings', 'Settings', [settingsPage(this)], undefined, 'wide'); }
@@ -319,13 +328,16 @@ export function settingsPage(hud?: { binding: boolean }): HTMLElement {
   let page: string = 'Sound';
   const field = (s: Setting) => {
     const id = `set-${s.id}`, out = el('output', {}, s.kind === 'range' ? `${setting(s.id)}${s.unit ?? ''}` : '');
-    const input = s.kind === 'toggle' ? el('input', { id, type: 'checkbox', checked: setting<boolean>(s.id), onchange: (e: Event) => change(s.id, (e.target as HTMLInputElement).checked) })
+    // Some follow the overall quality until one of them is changed.
+    const tuned = GRAPHICS.find(k => k === s.id), now = <V>(): V => (tuned ? (graphics()[tuned] as V) : setting<V>(s.id));
+    const set = (v: unknown) => { if (tuned) tune(tuned, v); else change(s.id, v); if (tuned || s.id === 'graphics') { const top = body.scrollTop; draw(); body.scrollTop = top; } };
+    const input = s.kind === 'toggle' ? el('input', { id, type: 'checkbox', checked: now<boolean>(), onchange: (e: Event) => set((e.target as HTMLInputElement).checked) })
       : s.kind === 'range' ? el('input', { id, type: 'range', min: String(s.min), max: String(s.max), step: String(s.step), value: String(setting(s.id)), oninput: (e: Event) => { const v = Number((e.target as HTMLInputElement).value); change(s.id, v); out.textContent = `${v}${s.unit ?? ''}`; } })
-      : el('select', { id, onchange: (e: Event) => change(s.id, (e.target as HTMLSelectElement).value) }, ...s.options.map(([v, t]) => el('option', { value: v, selected: v === setting<string>(s.id) }, t)));
+      : el('select', { id, onchange: (e: Event) => set((e.target as HTMLSelectElement).value) }, ...s.options.map(([v, t]) => el('option', { value: v, selected: v === now<string>() }, t)));
     return div(`field ${s.kind}`, el('label', { htmlFor: id }, s.label, s.note && el('small', {}, s.note)), input, s.kind === 'range' && out);
   };
   const draw = () => {
-    tabs.replaceChildren(...['Sound', 'Picture', 'Comfort', 'Playing', 'Keys'].map(p => button(p, () => { page = p; draw(); }, 'chip', { 'aria-pressed': String(page === p) })));
+    tabs.replaceChildren(...['Sound', 'Picture', 'Graphics', 'Comfort', 'Playing', 'Keys'].map(p => button(p, () => { page = p; draw(); }, 'chip', { 'aria-pressed': String(page === p) })));
     if (page !== 'Keys') return body.replaceChildren(...SETTINGS.filter(s => s.page === page).map(field));
     body.replaceChildren(...ACTIONS.map(([id, label]) => {
       const b = button(keyName(keyOf(id)), () => {
