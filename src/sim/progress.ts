@@ -1,8 +1,7 @@
 /**
  * Everything a player earns: milestones, Prestige and the research map. All the numbers to tune are here.
  *
- * A milestone that's been reached waits to be claimed. Claiming it hands over the pieces that keep a railway moving, and
- * Prestige. Prestige is spent on research: engines, cards for routines, and upgrades that every train of the player's gets.
+ * Reaching a milestone hands over its rewards at once: the pieces that keep a railway moving, and Prestige. Prestige is spent on research: engines, cards for routines, and upgrades that every train of the player's gets.
  * Research takes a while. In the code, Prestige is `points`.
  */
 import { GOOD_IDS, GOODS, type GoodId } from './data.ts';
@@ -144,6 +143,8 @@ export const open = (has: readonly string[], s: Station) => s.needs.every(n => o
 /** How to get each thing that isn't there from the start. */
 export const LOCKS: Record<string, string> = Object.fromEntries([
   ...MILESTONES.flatMap(m => m.unlocks.map(u => [u, needText(m)])),
+  // Said in full, since a new player has no way to guess which two they can get.
+  ['fuel', 'Deliver 2 kinds of goods, such as passengers and mail,'],
   ...STATIONS.flatMap(s => s.gives.map(g => [g, `Research ${s.name}`])),
 ]);
 /** Every lock there is, for cheats, tests and tools. Upgrades aren't among them. */

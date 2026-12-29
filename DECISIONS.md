@@ -79,10 +79,10 @@ These weren't settled in the design, or differ from it. Most are quick to change
 
 ## Claiming, Prestige and research time
 
-- A reached milestone waits until it's claimed, and its unlocks arrive with the claim. The popup has a Claim button, the Milestones button counts what's waiting, and "Claim all" takes the lot.
+- Milestones give their rewards as soon as they're reached (claiming was tried in 0.15 and dropped in 0.26). Rewards left unclaimed in a save arrive when it's opened.
 - Research points are called Prestige on screen. The code still calls them `points`.
 - One research at a time, at 15 seconds of game time per Prestige (`SECONDS_PER_PRESTIGE`): half a minute for the first upgrades, seven and a half minutes for electric. It can't be cancelled. It carries on while its owner is away, and stops while the world is paused.
-- Saves from before keep everything. What they had already reached is handed over without claiming.
+- Saves from before keep everything.
 - Art is picked up by file name from `src/client/stickers`, `src/client/art/research` and `src/client/art/celebrate`.
 
 ## Menu, camera, outlines and options (0.16)
@@ -138,3 +138,14 @@ These weren't settled in the design, or differ from it. Most are quick to change
 
 - The models from before 0.20 to 0.24 and their three Old choices were removed once the new ones had been seen in game. A saved Old setting is ignored. Git history has them.
 - The path string is a round cord lying on the sleepers. Its twist, hairs and nicked outline are drawn by its own shader (render/string.ts), so it needs no picture and stays sharp close up. Ten sides and a piece every 0.14 squares keep long routes cheap.
+
+## The guide and the signal lesson (0.26)
+
+- The guide's first train is a coach and a mail van, so both goods for the coal stop arrive without a detour. The coal stop step is a checklist.
+- Holding Shift while dragging keeps new track off what's there. The guide's loop uses it, because a loop that shares its middle stretch can't take two trains with block signals alone.
+- The signal lesson comes up when block signals unlock, ahead of whatever else the guide was saying, and can be skipped. It asks for three signals on a loop (one stretch more than there are trains) and a route for the second train. `test/lesson.test.ts` checks that this advice works.
+
+## Train panel and live routine edits (0.26)
+- A running train takes a changed routine at once and keeps its place: if the step it is on still exists it carries on, and if that step changed it starts again from that line. A half-made routine (no place chosen, unknown name, empty) is held back and the train keeps its old one; a stopped train takes anything.
+- "Go to" has no load or unload of its own, so its place list is narrowed by the Load and Unload cards that follow it, before the next "Go to".
+- Storage yards count as places to refuel: the sim takes coal or diesel from the yard's stock.

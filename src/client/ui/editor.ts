@@ -9,19 +9,24 @@ export function dress(root: Element, seen?: { line: number; part?: number; truth
     if (doing) e.style.setProperty('--part', `${seen!.part! * 100}%`);
   }
 }
+const unfit = (name: string, n: Need) => (n.refuel ? `${name} has no fuel for this train` : n.load !== undefined && n.unload !== undefined ? `This train can’t both unload and load at ${name}` : `This train can’t ${n.load !== undefined ? 'load' : 'unload'} that at ${name}`);
 /** The routine editor: one routine seen as cards or as text. The text is the truth, and cards are a way of writing it. */
 import { GOOD_IDS, GOODS, type GoodId } from '../../sim/data.ts';
 import { compile, FUNCTIONS, goodNamed, hasBody, LOCKED_WORDS, readLine, show, writeLine, type Expr, type Line, type LineKind } from '../../sim/routine.ts';
 import { button, div, el, fill, pic, span } from './dom.ts';
 import { picture } from './icons.ts';
 
+/** What a place has to be able to do to be worth offering. A good of '' means any. */
+export interface Need { load?: GoodId | ''; unload?: GoodId | ''; refuel?: boolean }
 export interface Hosts {
   has(what: string): boolean;
   /** Everywhere a train could be sent. */
-  places(): { name: string; kind: string }[];
+  places(need?: Need): { name: string; kind: string }[];
   /** Waits for a click on something with a name. */
   choose(done: (name: string) => void): void;
-  changed(text: string): void;
+  /** `typed` is set while it's being written by hand, a letter at a time. */
+  changed(text: string, typed?: boolean): void;
+  no(why: string): void;
   /** Sets the train off from a line, counting from 1. */
   runFrom(line: number): void;
 }
@@ -32,7 +37,7 @@ const NEW: [LineKind, string, string][] = [
 ];
 const GROUPS: [string, LineKind[]][] = [['Going places', ['go', 'through', 'refuel']], ['Cargo', ['load', 'unload']], ['Waiting', ['wait', 'stop']], ['Deciding', ['loop', 'if', 'else', 'when', 'while', 'foreach', 'let']], ['Other', ['comment']]];
 const HINTS: Partial<Record<LineKind, string>> = {
-  go: 'Drive to a station, or anywhere with a name', through: 'Pass a waypoint on the way', refuel: 'Fill up at a fuel stop', load: 'Take on what fits its wagons', unload: 'Hand over what this place wants', wait: 'Stay put for a while', stop: 'Halt until you press Go',
+  go: 'Drive to a station, or anywhere with a name', through: 'Pass a waypoint on the way', refuel: 'Fill up at a fuel stop or storage yard', load: 'Take on what fits its wagons', unload: 'Hand over what this place wants', wait: 'Stay put for a while', stop: 'Halt until you press Go',
   loop: 'Go round the cards inside forever', if: 'Only when something is true', else: 'When the If above isn’t', when: 'Interrupt everything for this', while: 'Go round for as long as it’s true', foreach: 'Once for each place in a list', let: 'Give a place a name for later', comment: 'A reminder for yourself',
 };
 const WORDS: Partial<Record<LineKind, string>> = { go: 'Go to', through: 'Go through', refuel: 'Refuel at', load: 'Load', unload: 'Unload', wait: 'Wait', stop: 'Stop here', loop: 'Repeat forever', if: 'If', else: 'Otherwise', while: 'While', when: 'Whenever', let: 'Remember', foreach: 'For each' };
@@ -98,19 +103,23 @@ export class Editor {
   show(v: 'cards' | 'text') { this.view = v; this.root.dataset.view = v; for (const b of this.tabs.querySelectorAll<HTMLElement>('[data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === v)); this.draw(); }
   /** Shows a routine from outside, such as when another train is chosen. */
   set(text: string) { this.text = text; this.past = []; this.chosen = -1; this.area.value = text; this.draw(); }
-  private put(text: string, card = true) { if (text === this.text) return; this.past.push(this.text); if (this.past.length > 100) this.past.shift(); this.text = text; if (card || this.area.value !== text) this.area.value = text; this.draw(); this.host.changed(text); }
+  private put(text: string, card = true) { if (text === this.text) return; this.past.push(this.text); if (this.past.length > 100) this.past.shift(); this.text = text; if (card || this.area.value !== text) this.area.value = text; this.draw(); this.host.changed(text, !card); }
   /** Swaps the whole routine for another, in a way that can be undone. */
   replace(text: string) { this.chosen = -1; this.put(text); }
   /** What each line does. */
   get kinds() { return this.lines.flatMap(s => { const l = readLine(s); return typeof l === 'string' ? [] : [l.kind]; }); }
   undo() { const t = this.past.pop(); if (t === undefined) return; this.text = t; this.area.value = t; this.draw(); this.host.changed(t); }
   get faults() { return this.text.trim() ? compile(this.text, { has: k => this.host.has(k) }).faults : []; }
+  private held?: string;
+  /** Says that what's written isn't what the train is doing yet, and why. */
+  hold(why?: string) { if (why === this.held) return; this.held = why; this.draw(); }
   mark(line: number, fault?: { line: number; msg: string }) { if (line === this.line && fault?.msg === this.fault?.msg && fault?.line === this.fault?.line) return; this.line = line; this.fault = fault; this.draw(); }
 
   private get lines() { return this.text.split('\n'); }
   private draw() {
     const faults = this.faults, bad = this.fault ?? faults[0];
-    fill(this.why, bad ? `${bad.line}${bad.msg}` : '', () => (bad ? [span('bad', `Line ${bad.line}: ${bad.msg}`)] : []));
+    const says = this.held ?? (bad && `Line ${bad.line}: ${bad.msg}`);
+    fill(this.why, says ?? '', () => (says ? [span('bad', says)] : []));
     {
       const wrong = new Set(faults.map(f => f.line));
       if (this.fault) wrong.add(this.fault.line);
@@ -179,13 +188,25 @@ export class Editor {
       if (l.kind === 'let') { const f = el('input', { value: l.what, className: 'raw name', 'aria-label': 'Name to remember it by' }); f.onkeydown = e => e.stopPropagation(); f.onchange = () => this.line_(i, writeLine({ ...l, what: f.value.replace(/\W/g, '') || 'place' })); c.append(f, span('word', 'as')); }
       if (l.kind === 'load' || l.kind === 'unload') { c.append(this.good(l.what as GoodId | undefined, 'anything', g => this.line_(i, writeLine({ ...l, what: g }))), span('word', 'until')); }
       if (l.kind === 'wait' && l.until) c.append(span('word', 'until'));
-      if (l.e) c.append(['go', 'through', 'refuel', 'let'].includes(l.kind) ? this.place(l.e, set) : l.kind === 'wait' && !l.until ? this.number(l.e as Expr & { t: 'num' }, 's', set) : this.condition(l.e, set));
+      const need: Need | undefined = l.kind === 'refuel' ? { refuel: true } : l.kind === 'go' ? this.after(i) : l.kind === 'load' ? { load: (l.what ?? '') as GoodId | '' } : l.kind === 'unload' ? { unload: (l.what ?? '') as GoodId | '' } : undefined;
+      if (l.e) c.append(['go', 'through', 'refuel', 'let'].includes(l.kind) ? this.place(l.e, set, need) : l.kind === 'wait' && !l.until ? this.number(l.e as Expr & { t: 'num' }, 's', set) : this.condition(l.e, set, need));
       if (l.note) c.append(span('sticky', l.note));
     }
     if (this.chosen === i && typeof l !== 'string' && l.kind !== 'comment') c.append(button('▶ Run from here', () => this.host.runFrom(i + 1), 'btn small main from'));
     c.append(button('×', () => this.cut(i), 'bin', { title: 'Take this card out' }));
     this.dragging(c, () => this.lines.slice(i, this.endOf(i)), i);
     return c;
+  }
+  /** What a train will do where the "go to" on a line takes it: the loading and unloading before it goes anywhere else. */
+  private after(i: number): Need | undefined {
+    const at = this.lines[i].match(/^ */)![0].length, need: Need = {};
+    for (const s of this.lines.slice(i + 1)) {
+      const l = readLine(s);
+      if (typeof l === 'string' || l.kind === 'blank' || l.kind === 'comment') continue;
+      if (l.kind === 'go' || l.indent < at) break;
+      if (l.kind === 'load' || l.kind === 'unload') need[l.kind] ??= (l.what ?? '') as GoodId | '';
+    }
+    return need.load !== undefined || need.unload !== undefined ? need : undefined;
   }
   /** The places a "for each" card goes through, and what it calls the one it's on. */
   private list(c: HTMLElement, l: Line, i: number) {
@@ -284,15 +305,16 @@ export class Editor {
   private good(g: GoodId | undefined, none: string, set: (g?: GoodId) => void) {
     return this.slot(g ? GOODS[g].name.toLowerCase() : none, b => this.pick(b, [...(none ? [{ label: none, do: () => set(undefined) }] : []), ...GOOD_IDS.map(x => ({ label: GOODS[x].name, pic: picture(x), do: () => set(x) }))]), g ? picture(g) : '');
   }
-  private place(e: Expr, set: (e: Expr) => void): HTMLElement {
+  private place(e: Expr, set: (e: Expr) => void, need?: Need): HTMLElement {
     const label = e.t === 'str' ? e.v || 'choose a place' : e.t === 'call' ? `${{ closest: 'the closest', most_waiting: 'most waiting:', most_wanted: 'most wanted:' }[e.f] ?? e.f}` : show(e);
     const b = this.slot(label, at => {
       const best = ([['closest', 'the closest…', 'coal'], ['most_waiting', 'most waiting of…', 'passengers'], ['most_wanted', 'most wanted of…', 'passengers']] as const).filter(([f]) => this.host.has(LOCKED_WORDS[f]));
       const fn = (f: string, arg: string): Expr => ({ t: 'call', f, args: [{ t: 'str', v: arg }] });
       this.pick(at, [
         ...(this.named.length ? [{ label: 'Remembered', head: true }, ...this.named.map(v => ({ label: v, do: () => set({ t: 'name', v }) }))] : []),
-        { label: 'Point at it on the table', do: () => this.host.choose(n => set({ t: 'str', v: n })) },
-        { label: 'By name', head: true }, ...this.host.places().map(p => ({ label: p.name, pic: picture(p.kind), do: () => set({ t: 'str', v: p.name }) })),
+        { label: 'Point at it on the table', do: () => this.host.choose(n => { if (need && !this.host.places(need).some(p => p.name === n)) return this.host.no(unfit(n, need)); set({ t: 'str', v: n }); }) },
+        { label: 'By name', head: true }, ...this.host.places(need).map(p => ({ label: p.name, pic: picture(p.kind), do: () => set({ t: 'str', v: p.name }) })),
+        ...(need && !this.host.places(need).length ? [{ label: need.refuel ? 'Nowhere yet. Build a fuel stop first.' : 'Nowhere can do that yet', head: true }] : []),
         ...(best.length ? [{ label: 'Wherever is best', head: true }] : []), ...best.map(([f, label, g]) => ({ label, do: () => set(fn(f, g)) })),
       ]);
     }, '', e.t === 'str' && !e.v);
@@ -308,11 +330,11 @@ export class Editor {
     return span('pair', f, u === 's' ? 'seconds' : u);
   }
   /** A condition as a row of small pieces joined by "and" or "or". Anything trickier is left as text. */
-  private condition(e: Expr, set: (e: Expr) => void): HTMLElement {
+  private condition(e: Expr, set: (e: Expr) => void, need?: Need): HTMLElement {
     const out = span('condition');
     if (e.t === 'bin' && (e.op === 'or' || e.op === 'and')) {
       const op = e.op;
-      out.append(this.condition(e.a, a => set({ ...e, a })), this.slot(op, () => set({ ...e, op: op === 'or' ? 'and' : 'or' })), this.condition(e.b, b => set({ ...e, b })), button('×', () => set(e.a), 'bin small', { title: 'Take the last part out' }));
+      out.append(this.condition(e.a, a => set({ ...e, a }), need), this.slot(op, () => set({ ...e, op: op === 'or' ? 'and' : 'or' })), this.condition(e.b, b => set({ ...e, b }), need), button('×', () => set(e.a), 'bin small', { title: 'Take the last part out' }));
       return out;
     }
     const not = e.t === 'not' ? e : undefined, x = not ? not.a : e, wrap = (y: Expr) => set(not ? { ...not, a: y } : y);
@@ -324,7 +346,7 @@ export class Editor {
     else if (x.t === 'bin' && ['<', '>', '<=', '>=', '==', '!='].includes(x.op) && x.b.t === 'num' && (x.a.t === 'name' || x.a.t === 'call')) {
       const a = x.a, words: Record<string, string> = { fuel: 'fuel', cargo: a.t === 'call' ? 'its' : 'how full', waiting: 'stock at', wanted: 'room at' }, k = a.t === 'call' ? a.f : a.v;
       out.append(this.slot(words[k] ?? k, menu));
-      if (a.t === 'call') a.args.forEach((arg, i) => { const swap = (y: Expr) => wrap({ ...x, a: { ...a, args: a.args.map((z, j) => (j === i ? y : z)) } }); if (FUNCTIONS[a.f].args[i] === 'place') out.append(this.place(arg, swap)); else out.append(this.good(arg.t === 'str' ? goodNamed(arg.v) : undefined, '', g => swap({ t: 'str', v: g ?? 'coal' }))); });
+      if (a.t === 'call') a.args.forEach((arg, i) => { const swap = (y: Expr) => wrap({ ...x, a: { ...a, args: a.args.map((z, j) => (j === i ? y : z)) } }); if (FUNCTIONS[a.f].args[i] === 'place') out.append(this.place(arg, swap, need)); else out.append(this.good(arg.t === 'str' ? goodNamed(arg.v) : undefined, '', g => swap({ t: 'str', v: g ?? 'coal' }))); });
       const signs: Record<string, string> = { '<': 'below', '>': 'above', '<=': 'at most', '>=': 'at least', '==': 'exactly', '!=': 'not' }, order = ['<', '>', '==', '<=', '>='];
       out.append(this.slot(signs[x.op], b => this.pick(b, order.map(o => ({ label: signs[o], do: () => wrap({ ...x, op: o }) })))), this.number(x.b, (x.b.u || (k === 'fuel' || (k === 'cargo' && a.t === 'name') ? '%' : '')) as '', y => wrap({ ...x, b: y })));
     } else {
@@ -351,7 +373,7 @@ Actions
   load until CONDITION      take on cargo that fits the wagons. load 'coal' until ... takes only coal
   unload until CONDITION    deliver. Ends by itself if the town wants no more
   wait(30s)                 stay put. Also: wait until CONDITION
-  refuel(place)             go to a fuel stop and fill the tank${only('waypoint', `  through(waypoint)         go by way of a waypoint without stopping`)}
+  refuel(place)             go to a fuel stop, or a storage yard holding your fuel, and fill the tank${only('waypoint', `  through(waypoint)         go by way of a waypoint without stopping`)}
   stop()                    halt until the player starts it again
 
 Places

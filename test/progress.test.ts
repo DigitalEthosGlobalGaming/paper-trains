@@ -19,23 +19,16 @@ describe('milestones', () => {
     expect(earning([9000, 0, 0, 0])).toBe(0);
     expect(earning([9000, 100, 200, 300, 400, 500, 9000])).toBe(300);
   });
-  it('wait to be claimed, and only then give Prestige and things', () => {
+  it('give Prestige and things as soon as they’re reached', () => {
     const { s, p, depot } = running();
     s.advance(180);
-    expect(p.waiting).toContain('first:1');
-    expect(p.points).toBe(0);
-    must(s, p, { k: 'claim', id: 'first:1' });
-    must(s, p, { k: 'claim', id: 'first:1' });
-    expect(p.points).toBe(1);
     expect(p.done).toContain('first:1');
+    expect(p.points).toBeGreaterThan(0);
     expect(p.far).toBeGreaterThan(0);
     expect(p.has).not.toContain('block');
     p.money = 10000;
     must(s, p, { k: 'buy', depot, engine: 'steam1', cars: ['coach'] });
-    expect(p.has).not.toContain('block');
-    must(s, p, { k: 'claim' });
     expect(p.has).toContain('block');
-    expect(p.waiting).toEqual([]);
   });
   it('count the decorations that are standing', () => {
     const { s, p } = firstLine();
@@ -44,7 +37,7 @@ describe('milestones', () => {
     for (let x = 2; placed < 5 && x < 60; x++) if (typeof s.command(p.id, { k: 'stop', kind: 'decor', node: node(x, 6), dir: 0, look: 'flowers' }) !== 'string') placed++;
     expect(placed).toBe(5);
     expect(s.tally(p).decor).toBe(5);
-    expect(p.waiting).toContain('decor:1');
+    expect(p.done).toContain('decor:1');
   });
 });
 
@@ -79,6 +72,23 @@ describe('research', () => {
     expect(run(60, true)).toEqual(run(7, true));
     expect(run(60, true).far).toBeGreaterThan(run(60, false).far);
   });
+  it('gets an unclaimed milestone from an older save, once', () => {
+    const { s, p } = firstLine();
+    const d = JSON.parse(JSON.stringify(s.save()));
+    for (const q of d.players) q.waiting = ['trains:1'];
+    const back = Sim.load(d), q = back.players.get(p.id)!;
+    expect(q.has).toContain('block');
+    expect(q.points).toBe(1);
+    expect(Sim.load(JSON.parse(JSON.stringify(back.save()))).players.get(p.id)!.points).toBe(1);
+  });
+  it('gives a first train with a coach and a mail van both goods for the coal stop', () => {
+    const { s, p, depot } = firstLine();
+    must(s, p, { k: 'buy', depot, engine: 'steam1', cars: ['coach', 'mailvan'], routine: TWO, on: true });
+    s.advance(240);
+    expect(p.got.passengers).toBeGreaterThan(0);
+    expect(p.got.mail).toBeGreaterThan(0);
+    expect(p.has).toContain('fuel');
+  });
   it('carries on after a save', () => {
     const { s, p } = firstLine();
     p.points = 10;
@@ -93,12 +103,11 @@ describe('research', () => {
     const { s, p } = running();
     s.advance(120);
     const d = JSON.parse(JSON.stringify(s.save()));
-    for (const q of d.players) { delete q.points; delete q.far; delete q.waiting; q.has = []; q.done = ['first', 'pass100', 'steel1000']; q.got.passengers = 150; }
+    for (const q of d.players) { delete q.points; delete q.far; q.has = []; q.done = ['first', 'pass100', 'steel1000']; q.got.passengers = 150; }
     const back = Sim.load(d).players.get(p.id)!;
     for (const k of ['fuel', 'block', 'diesel', 'let', 'while', 'if']) expect(back.has).toContain(k);
     expect(back.done).toContain('first:1');
     expect(back.done).not.toContain('pass100');
     expect(back.points).toBeGreaterThan(0);
-    expect(back.waiting).toEqual([]);
   });
 });

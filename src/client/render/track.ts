@@ -138,7 +138,8 @@ export class TrackView {
     const reach = Math.max(70, distance * 1.7);
     for (const p of this.patches.values()) {
       const off = Math.hypot(p.cx - cx, p.cz - cz) - PATCH * 0.7;
-      const close = distance < 75 * this.detail && off < 80 * this.detail;
+      // The full track is kept well past the other small things, since it's what the eye follows. Low keeps it short.
+      const far = this.detail < 1 ? 1 : 2, close = distance < 75 * far * this.detail && off < 80 * far * this.detail;
       if (p.near) p.near.visible = close && off < reach;
       if (p.far) p.far.visible = !close && off < reach * 1.6;
     }

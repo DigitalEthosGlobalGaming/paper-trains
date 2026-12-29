@@ -113,9 +113,8 @@ export function goodCommand(c: any): c is Command {
     case 'routine': return ints(c.trains, 3000) && str(c.text, 8001);
     case 'run': return ints(c.trains, 3000) && typeof c.on === 'boolean';
     case 'give': return int(c.sx, -200, 200) && int(c.sy, -200, 200) && num(c.money, 0, 1e12);
-    case 'guide': return int(c.step, 0, 100);
+    case 'guide': return int(c.step, 0, 100) && (c.signals === undefined || typeof c.signals === 'boolean');
     case 'research': return str(c.what, 20);
-    case 'claim': return c.id === undefined || str(c.id, 40);
     case 'cheat': return (c.money === undefined || num(c.money, 0, 1e9)) && (c.points === undefined || num(c.points, 0, 1e6)) && (c.hurry === undefined || typeof c.hurry === 'boolean');
   }
   return false;

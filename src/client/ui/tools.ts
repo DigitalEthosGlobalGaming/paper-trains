@@ -260,12 +260,12 @@ export class Tools {
     const fx = nx(this.from), fz = ny(this.from);
     if (fx === x && fz === z) { this.shape(); return; }
     this.dragged = true;
-    const key = `${this.from},${x},${z},${this.up},${w.track.version}`;
+    const apart = this.game.shift, key = `${this.from},${x},${z},${this.up},${apart},${w.track.version}`;
     if (key !== this.seen) {
       this.seen = key;
       // The way may start in a new direction if the old one leads nowhere good.
-      this.found = findWay(w.board, this.from, [x, z], up, wire, this.heading) ?? (this.heading >= 0 ? findWay(w.board, this.from, [x, z], up, wire) : undefined);
-      if (this.found && this.heading >= 0 && this.found.length / 4 > Math.max(Math.abs(fx - x), Math.abs(fz - z)) * 1.6 + 4) this.found = findWay(w.board, this.from, [x, z], up, wire) ?? this.found;
+      this.found = findWay(w.board, this.from, [x, z], up, wire, this.heading, apart) ?? (this.heading >= 0 ? findWay(w.board, this.from, [x, z], up, wire, -1, apart) : undefined);
+      if (this.found && this.heading >= 0 && this.found.length / 4 > Math.max(Math.abs(fx - x), Math.abs(fz - z)) * 1.6 + 4) this.found = findWay(w.board, this.from, [x, z], up, wire, -1, apart) ?? this.found;
     }
     const list = this.found;
     if (!list) { this.shape(); this.hint = { text: 'There’s no way to lay track there', bad: true, at: { x, y: y + 0.6, z } }; return; }

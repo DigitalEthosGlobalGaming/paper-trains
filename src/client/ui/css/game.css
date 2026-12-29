@@ -89,14 +89,9 @@ img { pointer-events: none; }
 .meter b { display: block; height: 100%; background: repeating-linear-gradient(90deg, #c98f2e 0 7px, #dba541 7px 14px); transition: width .3s; }
 .meter.low b { background: repeating-linear-gradient(-45deg, #a34d2a 0 5px, #7c2e13 5px 10px); }
 .meter.full b { background: repeating-linear-gradient(90deg, #54793d 0 7px, #6a944f 7px 14px); }
-.sums { display: flex; gap: 14px; font-size: 13px; }
-.sums b { font-size: 14px; }
 .pair { display: flex; align-items: center; gap: 12px; }
-.pair .fuel { flex: 1; min-width: 0; gap: 6px; } .pair .fuel .n { font-size: 12px; } .pair .sums { gap: 8px; font-size: 12px; white-space: nowrap; }
-.side-card:has(.strip) > .state { margin: -14px 0 0 54px; font-size: 13px; }
 .shelf .slot-btn[aria-pressed='true'], .options .slot-btn[aria-pressed='true'] { transform: none; }
 .game:has(.side-card) .bottom { left: calc(50% - 190px); }
-.side-card > .row .btn { min-height: 40px; padding: 0 11px 3px; font-size: 14px; }
 .btn.icon-pause::before { filter: brightness(0) invert(.93); }
 .btn.main.icon::before { filter: brightness(0) opacity(.8); }
 .shelf { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -113,6 +108,41 @@ select { border: 1px solid #0000; border-image: var(--button-cream); background:
 .work.still .pic { filter: grayscale(.8); }
 .work.still span:last-child { color: var(--brick); }
 
+/* ---- A train's panel: who it is and how it's getting on, what you can do, then each thing about it under its own heading. */
+.ident { flex: 1; display: grid; justify-items: start; min-width: 0; }
+.ident h2, .ident .title-input { width: 100%; }
+.part.editing > .body { display: none; }
+.status { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 900; line-height: 1.2; }
+.status::before { content: ''; flex: none; width: 10px; height: 10px; border-radius: 50%; background: #2f7d5c; box-shadow: 0 1px 1px #0006; }
+.status[data-kind='held']::before { background: #d29a36; }
+.status[data-kind='off']::before { background: #8a8578; }
+.status[data-kind='bad'] { color: var(--brick); } .status[data-kind='bad']::before { background: #c9401a; }
+.acts { display: flex; gap: 6px; }
+.acts .btn { min-height: 42px; padding: 0 11px 3px; font-size: 14px; white-space: nowrap; }
+.acts .btn.wide { flex: 1; font-size: 16px; }
+.part { display: grid; gap: 5px; border-top: 2px solid #1e24321f; padding-top: 7px; }
+.part-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.part-head h3 { margin: 0; }
+.part-head .aside { font-size: 13px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.part.tank.low .aside { color: var(--brick); }
+.part > .body:empty { display: none; }
+.part .strip { padding-top: 10px; }
+.takings .body { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.sum { display: grid; justify-items: center; background: #1e243212; padding: 3px 4px 5px; line-height: 1.15; }
+.sum span { font-size: 12px; color: var(--soft); font-weight: 700; }
+.sum b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.takings .sum:first-child { background: #d29a3633; }
+.sum.bad b { color: var(--brick); }
+/* The same parts laid side by side, above the train's routine. */
+.desk-train { display: flex; flex-wrap: wrap; gap: 8px 26px; align-items: flex-start; background: #fff7; padding: 7px 12px 8px; box-shadow: 0 1px 2px #0004; }
+.desk-train .part { border: 0; padding: 0; align-content: start; }
+.desk-train .wagons { flex: 0 1 auto; min-width: 190px; }
+.desk-train .tank { flex: 1 1 170px; max-width: 320px; }
+.desk-train .takings { flex: 0 0 250px; margin-left: auto; }
+.desk-train .strip { min-height: 0; padding-top: 8px; }
+.desk-train .sum b { font-size: 15px; }
+@media (max-height: 640px) { .desk-train { gap: 4px 18px; padding-block: 4px; } .desk-train .part-head h3 { font-size: 12px; } }
+
 /* ---- Lists */
 .chips { display: flex; flex-wrap: wrap; gap: 5px; }
 .chip { border: 1px solid #0000; border-image: var(--button-cream); padding: 5px 12px 7px; font-size: 14px; }
@@ -125,7 +155,7 @@ select { border: 1px solid #0000; border-image: var(--button-cream); background:
 .row .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 900; }
 .row .state { font-weight: 700; font-size: 13px; color: var(--soft); }
 .row .state.bad { color: var(--brick); }
-.row .sum { min-width: 62px; text-align: right; font-size: 14px; font-variant-numeric: tabular-nums; }
+.row .sum { display: block; background: none; padding: 0; min-width: 62px; text-align: right; font-size: 14px; font-variant-numeric: tabular-nums; }
 input[type='checkbox'] { appearance: none; width: 24px; height: 24px; border: 2px solid var(--ink); background: #fffa; cursor: pointer; }
 input[type='checkbox']:checked { background: var(--mustard) var(--image-tick) center / 18px no-repeat; }
 .stage-cards .paper-card.broad { width: min(1080px, 100%); }
@@ -261,7 +291,8 @@ input[type='checkbox']:checked { background: var(--mustard) var(--image-tick) ce
 .desk { position: fixed; inset: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; background: #1a120c80; pointer-events: auto; padding: 18px; }
 .desk-card { width: min(1500px, 100%); height: min(960px, 100%); animation: unfold .24s cubic-bezier(.2, 1.4, .4, 1); }
 .desk-face { display: flex; align-items: center; gap: 10px; }
-.desk-card > .head > .state { flex: 1; font-size: 14px; color: var(--soft); padding-left: 4px; }
+.desk-face { flex: 1; min-width: 0; }
+.desk-face h2 { line-height: 1.05; }
 .at-desk :is(.hud > :not(.stage-cards, .toasts, .big), .side, .board-tags, .guide) { visibility: hidden; }
 .at-desk .toasts { top: auto; bottom: 34px; }
 .editor { flex: 1; min-height: 0; display: grid; grid-template-columns: 262px minmax(0, 1fr) minmax(250px, 330px); gap: 16px; }
@@ -462,17 +493,20 @@ i.point { width: 11px; height: 11px; background: #3f6f80; border: 2px solid var(
 .settings[data-page='Graphics'] .field input[type='range'] { width: 120px; }
 .menu-fps { position: absolute; right: 10px; bottom: 10px; background: #1e2432cc; color: var(--cream); padding: 2px 10px; font-size: 12px; border-radius: 3px; }
 
-/* ---- Claiming, and Prestige */
+/* ---- Prestige */
 .prestige { width: 18px; height: 18px; flex: none; vertical-align: -3px; margin: 0 3px; object-fit: contain; }
 i.prestige.drawn { display: inline-block; border-radius: 50%; border: 2px solid var(--ink); background: radial-gradient(#fff1c2 0 22%, #e0b34e 26% 58%, #54793d 62%); }
 .purse .points .prestige { margin-left: 0; }
-.place.waiting { border-style: solid; border-color: #c98f2e; background: #f6dfa899; animation: waiting 1.2s ease-in-out infinite alternate; }
-@keyframes waiting { from { box-shadow: 0 0 0 0 #d29a3600; } to { box-shadow: 0 0 10px 3px #d29a36aa; } }
-.place.waiting:not(.got) .sticker img { filter: none; }
-.claim-all { grid-column: 1 / -1; justify-self: center; }
-.unwrap .what .btn { pointer-events: auto; margin-top: 6px; }
 .metro .station .rim { fill: none; stroke-width: 2.5; }
 .metro .station .ring { fill: none; stroke-width: 2; }
 .metro .station .glass { fill: #c98f2e; stroke: var(--ink); stroke-width: 1.5; }
 .station-about .note { font-size: 12px; color: var(--soft); }
 .station-about .building { display: grid; gap: 4px; width: 160px; font-weight: 900; text-align: center; }
+
+/* ---- Milestone rewards, and the guide's checklists */
+.place .received { font-size: 12px; border-top: 1px dashed var(--line); padding-top: 4px; width: 100%; color: #1f6b4a; font-weight: 700; }
+.guide .todo { list-style: none; margin: 2px 0; padding: 0; display: grid; gap: 4px; }
+.guide .todo li { display: flex; gap: 6px; align-items: baseline; }
+.guide .todo li::before { content: ''; flex: none; width: 11px; height: 11px; border: 2px solid var(--ink); background: #fffdf4; translate: 0 1px; }
+.guide .todo li.done { color: var(--soft); text-decoration: line-through; }
+.guide .todo li.done::before { content: '✓'; background: #54793d; color: #fff; font: 900 10px/11px sans-serif; text-align: center; }

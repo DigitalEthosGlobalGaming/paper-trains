@@ -152,7 +152,7 @@ Going past "pulls well" is allowed, and slows the train.
 
 Each player earns their own. All the numbers are in `src/sim/progress.ts`.
 
-**Milestones** have a page of their own. A reached one waits, marked on the Milestones button, until the player claims it. Claiming gives Prestige, and some unlock something too.
+**Milestones** have a page of their own. Reaching one gives its rewards at once: Prestige, and sometimes something unlocked. The page shows what each has given so far.
 
 | Milestone | Levels | Unlocks |
 | --- | --- | --- |

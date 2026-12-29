@@ -65,11 +65,12 @@ export interface Train {
   behind?: number;
   /** A name it wants to go to, when every place by that name is taken. */
   full?: string;
-  vm: { pc: number; ret: number; vars: Record<string, Value>; was: boolean[]; todo: number[]; t0: number; wake: number; /** How much was aboard when it began unloading. */ from?: number };
+  vm: Vm;
   since: number;
   /** Where the front was when the distance it had carried goods was last added up. */
   odo?: number;
 }
+export interface Vm { pc: number; ret: number; vars: Record<string, Value>; was: boolean[]; todo: number[]; t0: number; wake: number; /** How much was aboard when it began unloading. */ from?: number }
 interface Live {
   prog?: Program;
   held: { block: Block; exit: number }[];
@@ -97,8 +98,6 @@ export interface Player {
   has: string[]; done: string[]; got: Partial<Record<GoodId, number>>;
   /** Prestige to spend on research. */
   points: number;
-  /** Milestones reached and not yet claimed. Claimed ones are in `done`. */
-  waiting: string[];
   research?: Researching;
   /** Squares their trains have carried goods. */
   far: number;
@@ -106,6 +105,8 @@ export interface Player {
   income: number[]; moved: number[];
   /** Whether they've seen the guide through. */
   guided: number;
+  /** Has had, or waved away, the lesson on signals. */
+  signalled?: boolean;
   /** They've had a train before, so there are no more free ones. */
   begun?: boolean;
 }
@@ -122,13 +123,12 @@ export type Command =
   | { k: 'buy'; depot: number; engine: EngineId; cars: WagonId[]; name?: string; routine?: string; on?: boolean; count?: number }
   | { k: 'edit'; train: number; cars: WagonId[] }
   | { k: 'sell'; train: number }
-  | { k: 'routine'; trains: number[]; text: string }
+  | { k: 'routine'; trains: number[]; text: string; /** Changed while it runs: carry on from where it was. */ keep?: boolean }
   | { k: 'run'; trains: number[]; on: boolean; restart?: boolean; /** A line of the routine to start at, counting from 1. */ from?: number }
   | { k: 'lift'; train: number }
   | { k: 'give'; sx: number; sy: number; money: number }
-  | { k: 'guide'; step: number }
+  | { k: 'guide'; step: number; signals?: boolean }
   | { k: 'research'; what: string }
-  | { k: 'claim'; id?: string }
   | { k: 'cheat'; money?: number; unlock?: boolean; points?: number; hurry?: boolean };
 
 export type GameEvent =
@@ -442,7 +442,7 @@ export class Sim {
 
   join(name: string, livery?: number): Player {
     const worn = LIVERIES.map((_, l) => [...this.players.values()].filter(p => p.livery === l).length);
-    const p: Player = { id: this.id(), name, livery: livery ?? worn.indexOf(Math.min(...worn)), money: START_MONEY, online: true, has: [], done: [], waiting: [], got: {}, points: 0, far: 0, income: [0], moved: [0], guided: 0 };
+    const p: Player = { id: this.id(), name, livery: livery ?? worn.indexOf(Math.min(...worn)), money: START_MONEY, online: true, has: [], done: [], got: {}, points: 0, far: 0, income: [0], moved: [0], guided: 0 };
     this.players.set(p.id, p);
     this.news.players.add(p.id);
     return p;
@@ -456,20 +456,17 @@ export class Sim {
     for (const s of this.track.stops.values()) if (s.owner === p.id && s.kind === 'decor') decor++;
     return { got: p.got, trains, earning: earning(p.income), decor, far: p.far };
   }
-  /** Notes the milestones a player has newly reached. `claimed` hands them over at once, for saves from before claiming. */
-  private check(p: Player, quiet = false, claimed = false) {
+  /** Hands over whatever each newly reached milestone gives. */
+  private check(p: Player, quiet = false) {
     const t = this.tally(p);
     for (const m of MILESTONES) {
-      if (p.done.includes(m.id) || p.waiting.includes(m.id) || reached(m, t) < m.need) continue;
-      if (claimed) { this.claim(p, m.id); continue; }
-      p.waiting.push(m.id);
-      this.news.players.add(p.id);
+      if (p.done.includes(m.id) || reached(m, t) < m.need) continue;
+      this.award(p, m.id);
       if (!quiet) this.news.events.push({ k: 'milestone', t: this.now, player: p.id, id: m.id });
     }
   }
-  private claim(p: Player, id: string) {
+  private award(p: Player, id: string) {
     const m = MILESTONE[id];
-    p.waiting = p.waiting.filter(x => x !== id);
     p.done.push(id);
     p.points += m.points;
     this.give(p, m.unlocks);
@@ -938,12 +935,13 @@ export class Sim {
             const e = ENGINES[t.engine];
             if (e.fuel === 'wire') { next(); break; }
             const named = this.stopsOf(p, t).map(id => this.track.stops.get(id)!), stop = named[0];
-            const right = named.filter(x => x.kind === 'fuel' && x.fuel === e.fuel);
+            // A storage yard will do too, out of whatever fuel has been left there.
+            const right = named.filter(x => (x.kind === 'fuel' && x.fuel === e.fuel) || (x.kind === 'yard' && x.owner === t.owner));
             if (!right.length) {
               if (stop.kind !== 'fuel') throw new Fail(`${stop.name} isn't a fuel stop.`);
               throw new Fail(`${stop.name} holds ${stop.fuel}, and this engine burns ${e.fuel}.`);
             }
-            const stocked = right.filter(x => (x.held ?? 0) > 0);
+            const stocked = right.filter(x => this.fuelIn(x, e.fuel) > 0);
             if (!this.depart(t, l, p, s.line, (stocked.length ? stocked : right).map(x => x.id))) return;
             this.setState(t, 'refuelling');
             return this.rest(t, l, LOAD.refuel);
@@ -1446,12 +1444,22 @@ export class Sim {
     const fresh = 1 + (PAY.fresh - 1) * Math.max(0, Math.min(1, 1 - took / GOODS[g].keeps));
     return (n * GOODS[g].value * far * fresh) / 10;
   }
+  /** How much of a fuel there is to be had at a place. */
+  private fuelIn(s: Stop, fuel: string) {
+    if (s.kind === 'fuel') return s.fuel === fuel ? (s.held ?? 0) : 0;
+    return (s.lots ?? []).reduce((a, x) => a + (x.good === fuel ? x.n : 0), 0);
+  }
   private fill(t: Train, l: Live) {
     const s = this.track.stops.get(t.here), e = ENGINES[t.engine];
-    if (s?.kind === 'fuel') {
+    if (s && e.fuel !== 'wire' && (s.kind === 'fuel' || s.kind === 'yard')) {
       const has = this.fuelAt(t, this.head(t));
-      const want = Math.min(s.held ?? 0, (1 - has) * e.tank);
-      s.held = Math.max(0, (s.held ?? 0) - want);
+      const want = Math.min(this.fuelIn(s, e.fuel), (1 - has) * e.tank);
+      if (s.kind === 'fuel') s.held = Math.max(0, (s.held ?? 0) - want);
+      else {
+        let left = want;
+        for (const lot of s.lots!) if (lot.good === e.fuel) { const n = Math.min(lot.n, left); lot.n -= n; left -= n; }
+        s.lots = s.lots!.filter(x => x.n > 0.001);
+      }
       t.fuel = Math.min(1, has + want / e.tank);
       t.fs = this.head(t);
       this.news.stops.add(s.id);
@@ -1624,6 +1632,7 @@ export class Sim {
         if (list.length > 1 && !p.has.includes('copy')) return `${lockText('copy')} to share a routine between trains`;
         for (const t of list) {
           const l = this.live.get(t.id)!;
+          if (c.keep && t.on && !t.flag && l.prog && this.carryOn(t, l, c.text)) { this.tell(t, NEW.info); continue; }
           t.routine = c.text;
           this.restart(t, l);
           this.recompile(t);
@@ -1692,7 +1701,7 @@ export class Sim {
         this.maybeOpen(s);
         return;
       }
-      case 'guide': p.guided = c.step; this.news.players.add(who); return;
+      case 'guide': if (c.signals) p.signalled = true; else p.guided = c.step; this.news.players.add(who); return;
       case 'research': {
         const s = Object.hasOwn(STATION, c.what) ? STATION[c.what] : undefined;
         if (!s) return 'There’s nothing like that to research';
@@ -1704,11 +1713,6 @@ export class Sim {
         p.research = { what: s.id, from: this.now, till: this.now + researchSeconds(s) };
         this.queue.push(p.research.till, { k: 'research', id: who, v: 0 });
         this.news.players.add(who);
-        return;
-      }
-      case 'claim': {
-        if (c.id !== undefined && !p.waiting.includes(c.id)) return;
-        for (const id of c.id === undefined ? [...p.waiting] : [c.id]) this.claim(p, id);
         return;
       }
       case 'cheat':
@@ -1846,6 +1850,44 @@ export class Sim {
     if (t.on && t.state !== 'flagged' && !t.stored) { this.setState(t, 'thinking'); this.rest(t, l, THINK); } else if (t.on && t.state !== 'flagged') this.rest(t, l, THINK);
   }
 
+  /** Swaps in a changed routine without losing the train's place. If the step it's on is still there it carries on with it, and if that step was changed it starts again from that line. */
+  private carryOn(t: Train, l: Live, text: string): boolean {
+    const old = l.prog!, program = compile(text, new Set(this.players.get(t.owner)!.has)).program;
+    if (!program) return false;
+    const was = t.routine.split('\n'), now = text.split('\n');
+    let head = 0, tail = 0;
+    while (head < was.length && head < now.length && was[head] === now[head]) head++;
+    while (tail < was.length - head && tail < now.length - head && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
+    /** Where a line of the old routine is in the new one, counting from 0. */
+    const moved = (i: number) => {
+      if (i < head) return i;
+      if (i >= was.length - tail) return i - was.length + now.length;
+      const same = now.map((s, j) => [s, j] as const).filter(([s, j]) => j >= head && j < now.length - tail && s.trim() === was[i].trim()).map(x => x[1]);
+      return same.length ? same.reduce((a, b) => (Math.abs(b - i) < Math.abs(a - i) ? b : a)) : undefined;
+    };
+    const what = (s: object) => JSON.stringify(s, (k, v) => (k === 'line' || k === 'to' ? undefined : v));
+    const find = (pc: number) => { const s = old.steps[pc], at = s && moved(s.line - 1); return at === undefined ? -1 : program.steps.findIndex(x => x.line === at + 1 && what(x) === what(s)); };
+    const vm = t.vm, pc = find(vm.pc), from = old.steps[vm.pc]?.line ?? 1;
+    t.routine = text;
+    l.prog = program;
+    l.memo.clear();
+    if (pc < 0) {
+      const at = moved(from - 1) ?? (was.length === now.length ? from - 1 : head);
+      this.restart(t, l);
+      this.startAt(t, l, at + 1);
+      return true;
+    }
+    const vars: Vm['vars'] = {};
+    for (const [k, v] of Object.entries(vm.vars)) if (k.startsWith('#')) { const j = find(Number(k.slice(1))); if (j >= 0) vars[`#${j}`] = v; } else vars[k] = v;
+    vm.was = program.whens.map(w => { const i = old.whens.findIndex(o => what(o.e) === what(w.e)); return i >= 0 && !!vm.was[i]; });
+    vm.ret = vm.ret < 0 ? -1 : Math.max(0, find(vm.ret));
+    vm.todo = [];
+    vm.vars = vars;
+    vm.pc = pc;
+    t.line = program.steps[pc].line;
+    this.tell(t, NEW.state);
+    return true;
+  }
   /** Sends a freshly restarted routine to a line, with what the lines around it would have set up. */
   private startAt(t: Train, l: Live, line: number) {
     const steps = l.prog!.steps, at = steps.findIndex(s => s.line >= line && s.op !== 'jump' && s.op !== 'back');
@@ -1931,15 +1973,16 @@ export class Sim {
       g.name = gateName(s.seed + cellOf(g.node), n => !!s.placeNamed(n) || d.towns.some(t => t.name === n));
       for (const t of d.trains) t.routine = t.routine.replace(new RegExp(`(['"])${was}\\1`, 'gi'), (_, q) => q + g.name + q);
     }
-    const unclaimed = new Set<number>();
+    const unclaimed = new Map<number, string[]>();
     for (const p of d.players) {
       p.online = false;
       p.begun ??= p.done.length > 0 || d.trains.some(t => t.owner === p.id);
       p.points ??= 0;
       p.far ??= 0;
-      // Saves from before claiming have had everything they reached handed to them already.
-      if (!p.waiting) { unclaimed.add(p.id); p.waiting = []; }
-      p.waiting = p.waiting.filter(id => Object.hasOwn(MILESTONE, id));
+      // Saves from when milestones had to be claimed may have some still waiting. They're handed over below.
+      const old = p as Player & { waiting?: string[] };
+      if (old.waiting) unclaimed.set(p.id, old.waiting);
+      delete old.waiting;
       // Older saves counted milestones differently. What they unlocked stays, and the new ones are counted afresh below.
       for (const id of p.done) for (const u of OLD_UNLOCKS[id] ?? []) if (!p.has.includes(u)) p.has.push(u);
       p.done = p.done.filter(id => Object.hasOwn(MILESTONE, id));
@@ -1972,7 +2015,8 @@ export class Sim {
     s.queue.push((Math.floor(s.now / 10) + 1) * 10, { k: 'upkeep', id: 0, v: 0 });
     s.queue.push((Math.floor(s.now / 60) + 1) * 60, { k: 'minute', id: 0, v: 0 });
     for (const p of s.players.values()) {
-      s.check(p, true, unclaimed.has(p.id));
+      for (const id of unclaimed.get(p.id) ?? []) if (Object.hasOwn(MILESTONE, id) && !p.done.includes(id)) s.award(p, id);
+      s.check(p, true);
       if (p.research) s.queue.push(Math.max(s.now, p.research.till), { k: 'research', id: p.id, v: 0 });
     }
     s.news = new News();

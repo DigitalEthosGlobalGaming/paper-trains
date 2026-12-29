@@ -43,7 +43,14 @@ export class PlaceView {
   /** How much of the small stuff to draw, from none to all of it. */
   set cover(v: number) { if (v !== this.share) { this.share = v; this.rough = true; } }
   private share = 1;
-  private grown = { x: 1e9, z: 0, far: 0 };
+  private grown = { x: 1e9, z: 0, far: 0, step: '' };
+  /**
+   * Which side of each zoom limit the camera is. Growing things are stood about again as soon as this changes, so that
+   * they come and go at the same zoom going in as going out.
+   */
+  private zoomStep(distance: number) { const d = distance / this.fine; return `${d > 52}${d > 190}${this.smallFade(distance)}`; }
+  /** How much of the grass, flowers and fallen things is left this far off. They thin out in quarters, not all at once. */
+  private smallFade(distance: number) { return Math.ceil(Math.min(1, Math.max(0, (100 - distance / this.fine) / 30)) * 4) / 4; }
   private rough = true;
   /** Signals that have just changed, for the sound of it. */
   flicked: [number, number][] = [];
@@ -134,6 +141,7 @@ export class PlaceView {
   }
   private regrow(cx: number, cz: number, distance: number) {
     const w = this.world, reach = Math.max(40, distance * 1.35) + 14, n = new Map<T.InstancedMesh, number>(), m = new T.Matrix4(), q = new T.Quaternion(), up = new T.Vector3(0, 1, 0), p = new T.Vector3(), z = new T.Vector3();
+    const fade = this.smallFade(distance);
     for (const l of Object.values(this.growers)) for (const x of l) { n.set(x, 0); x.geometry = distance / this.fine > 52 ? x.userData.far : x.userData.near; }
     const near = (x: number, y: number) => { for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) if (w.track.levels.has((x + i) * 16384 + y + j) || w.track.cells.has((x + i) * 16384 + y + j)) return Math.abs(i) + Math.abs(j) < 1 ? 2 : 1; return 0; };
     for (const [k, l] of this.grows) {
@@ -144,8 +152,7 @@ export class PlaceView {
         if (Math.abs(g.x - cx) > reach || Math.abs(g.z - cz) > reach) continue;
         if ((g.kind === 'rock' || g.kind === 'bush') && distance > 190 * this.fine) continue;
         const small = g.kind === 'plant' || g.kind === 'litter';
-        // Grass, reeds and ferns are seen from further than flowers and what has fallen.
-        if (small && (g.rank! > this.share || distance > (g.kind === 'plant' && g.look < PIC.clover && (g.look < PIC.flower || g.look >= PIC.fern) ? 90 : 62) * this.fine)) continue;
+        if (small && (!fade || g.rank! > this.share * fade)) continue;
         const beside = near(Math.floor(g.at / 16384), g.at % 16384);
         // Track clears its own square, and trees beside it are pruned.
         if (beside === 2 || w.track.levels.has(g.at) || w.track.cells.has(g.at)) continue;
@@ -173,7 +180,8 @@ export class PlaceView {
     const lod = distance / this.fine;
     const g = this.grown;
     for (const [k, at] of this.sprouting) { this.rough = true; if (this.clock - at > 1.3) this.sprouting.delete(k); }
-    if (this.rough || Math.hypot(cx - g.x, cz - g.z) > 9 || distance > g.far * 1.12 || distance < g.far * 0.6) { this.rough = false; this.grown = { x: cx, z: cz, far: distance }; this.regrow(cx, cz, distance); }
+    const step = this.zoomStep(distance);
+    if (this.rough || step !== g.step || Math.hypot(cx - g.x, cz - g.z) > 9 || distance > g.far * 1.12 || distance < g.far * 0.6) { this.rough = false; this.grown = { x: cx, z: cz, far: distance, step }; this.regrow(cx, cz, distance); }
     const { world: w } = this, reach = Math.max(40, distance * 1.4) + 8, seen = (x: number, z: number, r = 0) => Math.abs(x - cx) < reach + r && Math.abs(z - cz) < reach + r;
     for (const b of this.batches.values()) b.clear();
     for (const m of this.planted.values()) m.count = 0;

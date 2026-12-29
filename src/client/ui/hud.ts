@@ -41,14 +41,13 @@ export class Hud {
   /** Something is covering the game. */
   blocked = false;
   binding = false;
-  private find!: HTMLElement;
 
   constructor(game: Game) {
     this.game = game;
     this.saying.hidden = this.stage.hidden = true;
     const top = (name: string, label: string, act: () => void, image: Node) => { const b = button('', act, 'btn light top', { title: label, 'aria-label': label }); b.append(image, span('', name)); return b; };
     const right = div('top-right',
-      top('Trains', 'Train list', () => game.act('trains'), pic(picture('steam1'))), top('Charts', 'Charts', () => game.act('charts'), bars()), top('Research', 'Research map', () => game.act('research'), svg('M4 6h6l5 6h5M4 18h6l5-6M4 6v.1M4 18v.1M20 12v.1')), (this.find = top('Milestones', 'Milestones', () => game.act('book'), svg('M12 3l2.7 5.9 6.3.7-4.7 4.3 1.3 6.3L12 17l-5.6 3.2 1.3-6.3L3 9.600l6.300-.7z'))), top('Menu', 'Menu', () => this.menu(), svg('M4 6h16M4 12h16M4 18h16')));
+      top('Trains', 'Train list', () => game.act('trains'), pic(picture('steam1'))), top('Charts', 'Charts', () => game.act('charts'), bars()), top('Research', 'Research map', () => game.act('research'), svg('M4 6h6l5 6h5M4 18h6l5-6M4 6v.1M4 18v.1M20 12v.1')), top('Milestones', 'Milestones', () => game.act('book'), svg('M12 3l2.7 5.9 6.3.7-4.7 4.3 1.3 6.3L12 17l-5.6 3.2 1.3-6.3L3 9.600l6.300-.7z')), top('Menu', 'Menu', () => this.menu(), svg('M4 6h16M4 12h16M4 18h16')));
     this.left.append(div('purse', pic(picture('coin')), this.purse, this.rate, this.points), this.warnings);
     for (const [t, name, image] of TRAY) {
       const b = button('', () => game.act(t), `slot-btn${t === 'remove' ? ' brick' : ''}`, { 'data-tool': t, title: name });
@@ -93,7 +92,7 @@ export class Hud {
     this.big.append(e);
     setTimeout(() => e.classList.add('gone'), 3600); setTimeout(() => e.remove(), 4200);
   }
-  /** A milestone has been reached: its sticker is unwrapped, with a button to claim it. One at a time. */
+  /** A milestone has been reached: its sticker is unwrapped, with what it gave. One at a time. */
   sticker(m: Milestone) {
     this.waitingStickers.push(m);
     if (this.waitingStickers.length === 1) this.unwrap();
@@ -102,31 +101,15 @@ export class Hud {
   private unwrap() {
     const m = this.waitingStickers[0];
     if (!m) return;
-    const next = () => { this.waitingStickers.shift(); this.unwrap(); };
-    // It may have been claimed from the list while others were being shown.
-    if (!this.game.world.me.waiting.includes(m.id)) return next();
-    let gone = false;
-    const leave = () => {
-      if (gone) return;
-      gone = true;
-      e.classList.add('gone');
-      setTimeout(() => { e.remove(); next(); }, 700);
-    };
-    const e = div('unwrap', div('wrapped', sticker(m.family, m.level), div('wrapper')), div('what', span('title', title(m)), reward(m), button('Claim', () => { this.claim(m.id, e.querySelector('.btn')); leave(); }, 'btn main')));
+    const e = div('unwrap', div('wrapped', sticker(m.family, m.level), div('wrapper')), div('what', span('title', title(m)), reward(m)));
     this.big.append(e);
     this.game.feel.play('sticker', 'large', undefined, { sound: 'sticker', mine: true });
-    // With more behind it, each is shown for less long. Unclaimed ones stay on the Milestones button.
-    setTimeout(leave, this.waitingStickers.length > 1 ? 3600 : 7000);
-  }
-  private claim(id?: string, from?: Element | null) {
-    // Taken before anything is redrawn, so the confetti comes from the button that was pressed.
-    const r = from?.getBoundingClientRect(), burst = { x: r ? r.x + r.width / 2 : innerWidth / 2, y: r ? r.y + r.height / 2 : innerHeight / 3 };
-    void this.game.world.order({ k: 'claim', id }).then(r => {
-      if (r.why) return this.game.no(r.why);
-      this.game.feel.play('claim', 'medium', undefined, { sound: 'done', mine: false, burst });
-      this.game.desk.refresh();
-      this.sheet?.live?.();
-    });
+    this.game.feel.play('reward', 'medium', undefined, { mine: false, burst: { x: innerWidth / 2, y: innerHeight * 0.28 } });
+    this.sheet?.live?.();
+    // With more behind it, each is shown for less long.
+    const stay = this.waitingStickers.length > 1 ? 2400 : 4300;
+    setTimeout(() => e.classList.add('gone'), stay);
+    setTimeout(() => { e.remove(); this.waitingStickers.shift(); this.unwrap(); }, stay + 700);
   }
   earned(sum: number) { this.bump = Math.min(1, this.bump + 0.25 + sum / 400); }
   roll(dt: number) {
@@ -154,8 +137,6 @@ export class Hud {
       b.setAttribute('aria-pressed', String(on)); b.classList.toggle('locked', !!lock);
       b.title = lock ? this.game.lockText(lock) : b.querySelector('.name')!.textContent!;
     }
-    const ready = me.waiting.length;
-    this.find.classList.toggle('ready', ready > 0); this.find.dataset.n = String(ready || '');
     fill(this.points, String(me.points), () => [prestigeIcon(), String(me.points)]);
     this.points.title = 'Prestige';
     this.choices();
@@ -175,7 +156,7 @@ export class Hud {
       if (t.tool === 'signals') return [...KINDS.map(([id, name]) => slot(id, name.replace(' signal', ''), String({ block: 15, chain: 25, priority: 35 }[id]), t.kind === id, w.has(id) ? '' : this.game.lockText(id), () => { t.kind = id; t.stale_(); })), span('tip', TIPS[t.kind])];
       if (t.tool === 'structures') return [...BUILT.map(([, , name, image, lock], i) => slot(image, name, String([100, 120, 120, 20, 150, 10, 500][i]), t.built === i, this.game.unlocked(lock) ? '' : this.game.lockText(lock), () => { t.next(i - t.built); })), span('tip', WHAT[t.built])];
       if (t.tool === 'decor') return DECOR_IDS.map((id, i) => slot(id, DECOR[id].name, String(DECOR[id].cost), t.decor === i, '', () => { t.next(i - t.decor); }));
-      if (t.tool === 'track' || t.tool === 'wires') return [button('−', () => { t.raise(-1); this.refresh(); }, 'btn small light', { title: `Lower (${k('lower')})` }), span('high', t.up ? `${t.up} up` : 'On the ground'), button('+', () => { t.raise(1); this.refresh(); }, 'btn small light', { title: `Higher (${k('raise')})` }), span('tip', t.tool === 'wires' ? 'Drag along track to wire it. A substation must be near.' : 'Drag to lay. Raise it 3 to pass over other track.')];
+      if (t.tool === 'track' || t.tool === 'wires') return [button('−', () => { t.raise(-1); this.refresh(); }, 'btn small light', { title: `Lower (${k('lower')})` }), span('high', t.up ? `${t.up} up` : 'On the ground'), button('+', () => { t.raise(1); this.refresh(); }, 'btn small light', { title: `Higher (${k('raise')})` }), span('tip', t.tool === 'wires' ? 'Drag along track to wire it. A substation must be near.' : 'Drag to lay. Hold Shift to keep it off other track. Raise it 3 to pass over.')];
       if (t.tool === 'land') return [...SHAPES.map(([how, name, image]) => slot(image, name, String(TERRAIN.step), t.how === how, w.has('terraform') ? '' : this.game.lockText('terraform'), () => { t.how = how; t.stale_(); })), span('tip', t.how === 'level' ? 'Drag from the height you want.' : 'Click or drag. Each square costs this much a step.')];
       if (t.tool === 'copy') return [span('tip', 'Drag over track to copy it with its signals.')];
       if (t.tool === 'paste') return [span('tip', 'Click to lay it down.')];
@@ -282,7 +263,7 @@ export class Hud {
     });
   }
   book() {
-    const page = bookPage(this.game.world, (id, from) => this.claim(id, from));
+    const page = bookPage(this.game.world);
     this.put('book', 'Milestones', [page.body], page.live, 'broad');
   }
   research() {

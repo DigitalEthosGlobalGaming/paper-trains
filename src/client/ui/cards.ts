@@ -26,6 +26,33 @@ export function doing(w: World, t: Seen): string {
   if (ahead) { const home = t.path.n.length && t.motion.x < 1 ? w.track.stopAt.get(t.path.n[0])?.find(s => s.kind === 'depot') : undefined; return `${home ? `In ${home.name}, waiting` : 'Waiting'} for ${ahead} to clear the track`; }
   return { moving: 'On its way', signal: 'Waiting at a signal', loading: `Loading at ${at || 'a stop'}`, unloading: `Unloading at ${at || 'a stop'}`, waiting: at ? `Waiting at ${at}` : 'Waiting', refuelling: 'Filling up', thinking: 'Thinking', stopped: 'Stopped', stored: 'In a depot', flagged: 'Needs a look' }[t.state];
 }
+/** The one line that says how a train is getting on, with a spot of colour for going, waiting or wrong. */
+export function status(w: World, t: Seen, at: HTMLElement) {
+  const text = t.flag ? t.flag.msg.replace(/^./, c => c.toUpperCase()) : doing(w, t);
+  at.dataset.kind = t.flag ? 'bad' : !t.on ? 'off' : t.state === 'signal' || t.state === 'waiting' || t.state === 'thinking' ? 'held' : 'going';
+  fill(at, text, () => [text]);
+}
+/** A part of a panel: what it is on the left, how much on the right, and the thing itself underneath. */
+const part = (name: string, kind: string) => { const aside = span('aside'), body = div('body'); return { root: div(`part ${kind}`, div('part-head', el('h3', {}, name), aside), body), aside, body }; };
+/** What's in a train, what's in its tank and what it has earned. The same in its panel and above its routine. */
+export function details(game: Game) {
+  const w = game.world, wagons = part('Wagons', 'wagons'), fuel = part('Fuel', 'tank'), sums = part('Money', 'takings');
+  const update = (t: Seen) => {
+    const e = ENGINES[t.engine], s = game.scene.trains.drawn.get(t.id)?.s ?? t.motion.s, f = w.fuelOf(t, s);
+    const room = t.cars.reduce((a, c) => a + w.holds(t.owner, c.kind), 0), aboard = t.cars.reduce((a, c) => a + c.n, 0);
+    fill(wagons.aside, `${aboard}/${room}`, () => [room ? `${aboard} of ${room} aboard` : 'None yet']);
+    fill(wagons.body, t.cars.map(c => `${c.kind}${c.good}${c.n}`).join(), () => [div('strip', pic(picture(t.engine), e.name, 'pic engine'), ...t.cars.map(c => { const b = div('car', pic(picture(c.kind), WAGONS[c.kind].name), c.good && c.n > 0 ? pic(picture(c.good), GOODS[c.good].name, 'pic load') : undefined, span('n', `${c.n}/${w.holds(t.owner, c.kind)}`)); b.title = `${WAGONS[c.kind].name}: ${c.n ? `${c.n} ${GOODS[c.good!].name.toLowerCase()}` : `empty, takes ${carries(c.kind)}`}`; return b; }))]);
+    if (e.fuel === 'wire') { fill(fuel.aside, 'wire', () => ['Runs on wires']); fill(fuel.body, 'wire', () => []); }
+    else {
+      const lots = Math.round(f * 60), stop = e.fuel;
+      fill(fuel.aside, `${lots}${miles()}`, () => [f <= 0 ? 'Empty' : `${far(f * e.range)} left`]);
+      fill(fuel.body, `${lots}`, () => [div('fuel', pic(picture(`${stop}stop`)), bar(f, f < 0.15 ? 'low' : ''))]);
+      fuel.root.classList.toggle('low', f < 0.15);
+    }
+    fill(sums.body, `${t.made},${t.spent},${t.recent}`, () => [['Lately', `${t.recent >= 0 ? '+' : ''}${money(t.recent)}`, t.recent < 0 ? 'bad' : ''], ['Made', money(t.made), ''], ['Cost', money(t.spent), '']].map(([name, n, c]) => div(`sum ${c}`, span('', name), el('b', {}, n))));
+  };
+  return { wagons: wagons.root, fuel: fuel.root, money: sums.root, update };
+}
 const carries = (w: WagonId) => goodsFor(w).map(g => GOODS[g].name.toLowerCase()).join(', ');
 
 export class Cards {
@@ -62,44 +89,40 @@ export class Cards {
   private train(t?: Seen) {
     if (!t) return;
     const { game } = this, w = game.world, mine = w.mine(t), id = t.id;
-    const state = div('state'), strip = div('strip'), gauge = el('div', { className: 'fuel', title: 'How far it can go before it needs fuel' }), sums = div('sums'), acts = div('row'), home = div('home');
+    const state = div('status'), info = details(game), acts = div('acts'), home = div('home');
     const owner = w.players.get(t.owner);
+    const head = (name: string | HTMLElement) => div('ident', typeof name === 'string' ? el('h2', {}, name) : name, state);
     if (!mine) {
-      this.live = () => { const n = w.trains.get(id); if (n) this.vitals(n, state, strip, gauge, sums); };
-      return this.frame(t.name, picture(t.engine), div('note', `${owner?.name ?? 'Someone'}’s train`), state, strip, div('pair', gauge, sums));
+      this.live = () => { const n = w.trains.get(id); if (n) { status(w, n, state); info.update(n); } };
+      return this.frame(head(t.name), picture(t.engine), div('note', `${owner?.name ?? 'Someone'}’s train`), info.wagons, info.fuel, info.money);
     }
     const plan = el('button', { type: 'button', className: 'plan', title: 'Open its routine', onclick: () => game.desk.open(id) });
-    const change = (kind: 'edit' | 'none') => kind === 'edit' && home.toggleAttribute('hidden');
+    const change = () => { home.hidden = !home.hidden; this.live?.(); };
     home.hidden = true;
+    info.wagons.append(home);
     this.live = () => {
       const n = w.trains.get(id);
       if (!n) return;
-      this.vitals(n, state, strip, gauge, sums);
+      status(w, n, state);
+      info.update(n);
       const draft = game.desk.draft(id), text = draft ?? n.routine, here = n.on && draft === undefined ? n.line : 0, first = !text.trim();
       plan.classList.toggle('glow', first);
       fill(plan, `${text}|${here}|${n.flag?.line}`, () => [
-        div('plan-head', pic(picture('routine'), '', 'pic big'), div('words', span('title', first ? 'Give it a routine' : 'Routine'), span('note', first ? 'Click here to tell this train what to do' : draft !== undefined ? 'You have changes that aren’t in use yet' : 'Click to open and change it'))),
+        div('plan-head', pic(picture('routine'), '', 'pic big'), div('words', span('title', first ? 'Give it a routine' : 'Routine'), span('note', first ? 'Click here to tell this train what to do' : draft !== undefined ? 'Part of it isn’t finished yet' : 'Click to open and change it'))),
         !first && div('plan-lines', ...text.split('\n').map((s, i) => { const q = wordsFor(s); if (!q) return; const e = div(`line ${q.family}${here === i + 1 ? ' here' : ''}${n.flag?.line === i + 1 ? ' wrong' : ''}`, q.text); e.style.marginLeft = `${q.indent * 3}px`; e.dataset.line = String(i); return e; }).filter(e => !!e)),
       ]);
       dress(plan, draft === undefined && w.watched?.train === id ? w.watched : undefined);
-      const following = !!game.scene.view.follow;
-      fill(acts, `${n.on}${n.stored}${following}${!!n.flag}`, () => [
-        n.on && !n.flag ? button('Stop', () => void this.do({ k: 'run', trains: [id], on: false }), `btn ${icon('pause')}`) : button('Go', () => { if (!n.routine.trim() || game.desk.draft(id) !== undefined) return game.desk.open(id); void this.do({ k: 'run', trains: [id], on: true, restart: !!n.flag }); }, `btn main ${icon('play')}`),
-        button(following ? 'Let go' : 'Follow', () => { game.follow(id); this.live?.(); }, `btn light ${icon('camera')}`),
-        n.stored ? button('Wagons', () => change('edit'), 'btn light') : button('Lift out', () => void this.do({ k: 'lift', train: id }), 'btn light', { title: `Puts it back in the nearest depot, for ${PAY.rescue}` }),
+      const following = !!game.scene.view.follow, open = !home.hidden;
+      fill(acts, `${n.on}${n.stored}${following}${!!n.flag}${open}`, () => [
+        n.on && !n.flag ? button('Stop', () => void this.do({ k: 'run', trains: [id], on: false }), `btn wide ${icon('pause')}`) : button('Go', () => { if (!n.routine.trim() || game.desk.draft(id) !== undefined) return game.desk.open(id); void this.do({ k: 'run', trains: [id], on: true, restart: !!n.flag }); }, `btn main wide ${icon('play')}`),
+        (!n.stored || following) && button(following ? 'Let go' : 'Follow', () => { game.follow(id); this.live?.(); }, `btn light ${icon('camera')}`),
+        n.stored ? button(open ? 'Done' : 'Change wagons', change, 'btn light') : button('Lift out', () => void this.do({ k: 'lift', train: id }), 'btn light', { title: `Puts it back in the nearest depot, for ${PAY.rescue}` }),
         n.stored && this.sell(id, (ENGINES[n.engine].cost + n.cars.reduce((a, c) => a + WAGONS[c.kind].cost, 0)) * PAY.refund),
       ]);
-      if (n.stored && !home.hidden) this.wagons(home, n); else if (!n.stored) home.hidden = true;
+      if (!n.stored) home.hidden = true; else if (!home.hidden) this.wagons(home, n);
+      info.wagons.classList.toggle('editing', !home.hidden);
     };
-    return this.frame(this.title(t.name, name => w.order({ k: 'rename', what: 'train', id, name })), picture(t.engine), state, strip, div('pair', gauge, sums), acts, home, plan);
-  }
-  private vitals(t: Seen, state: HTMLElement, strip: HTMLElement, gauge: HTMLElement, sums: HTMLElement) {
-    const { game } = this, w = game.world, e = ENGINES[t.engine], s = game.scene.trains.drawn.get(t.id)?.s ?? t.motion.s, f = w.fuelOf(t, s);
-    fill(state, `${doing(w, t)}${t.flag?.msg}`, () => [span(t.flag ? 'bad' : '', t.flag ? t.flag.msg.replace(/^./, c => c.toUpperCase()) : doing(w, t))]);
-    fill(strip, t.cars.map(c => `${c.kind}${c.good}${c.n}`).join(), () => [pic(picture(t.engine), e.name, 'pic engine'), ...t.cars.map(c => { const b = div('car', pic(picture(c.kind), WAGONS[c.kind].name), c.good && c.n > 0 ? pic(picture(c.good), GOODS[c.good].name, 'pic load') : undefined, span('n', `${c.n}/${w.holds(t.owner, c.kind)}`)); b.title = `${WAGONS[c.kind].name}: ${c.n ? `${c.n} ${GOODS[c.good!].name.toLowerCase()}` : `empty, takes ${carries(c.kind)}`}`; return b; })]);
-    if (e.fuel === 'wire') fill(gauge, 'wire', () => [span('', 'Runs on wires')]);
-    else { const lots = Math.round(f * 60); fill(gauge, `${lots}${miles()}`, () => [pic(picture(`${e.fuel}stop`)), bar(f, f < 0.15 ? 'low' : ''), span('n', f <= 0 ? 'Empty' : far(f * e.range))]); }
-    fill(sums, `${t.made},${t.spent},${t.recent}`, () => [span('', 'Made ', el('b', {}, money(t.made))), span('', 'Cost ', el('b', {}, money(t.spent))), span(t.recent < 0 ? 'bad' : '', 'Lately ', el('b', {}, `${t.recent >= 0 ? '+' : ''}${money(t.recent)}`))]);
+    return this.frame(head(this.title(t.name, name => w.order({ k: 'rename', what: 'train', id, name }))), picture(t.engine), acts, info.wagons, info.fuel, info.money, plan);
   }
   /** Adding and taking off wagons in the depot. */
   /** Selling shows what comes back on the button itself. */
@@ -111,7 +134,7 @@ export class Cards {
   private wagons(root: HTMLElement, t: Seen) {
     const kinds = t.cars.map(c => c.kind);
     fill(root, kinds.join(), () => [
-      div('strip edit', ...kinds.map((k, i) => { const b = button('', () => void this.do({ k: 'edit', train: t.id, cars: kinds.filter((_, j) => j !== i) }), 'car', { title: `Take off the ${WAGONS[k].name.toLowerCase()}` }); b.append(pic(picture(k)), span('n', '×')); return b; })),
+      div('strip edit', pic(picture(t.engine), '', 'pic engine'), ...kinds.map((k, i) => { const b = button('', () => void this.do({ k: 'edit', train: t.id, cars: kinds.filter((_, j) => j !== i) }), 'car', { title: `Take off the ${WAGONS[k].name.toLowerCase()}` }); b.append(pic(picture(k)), span('n', '×')); return b; })),
       div('shelf', ...WAGON_IDS.map(k => { const b = button('', () => (kinds.length < MAX_WAGONS ? void this.do({ k: 'edit', train: t.id, cars: [...kinds, k] }) : this.game.no('That’s as long as trains get')), 'slot-btn', { title: `${WAGONS[k].name}: ${carries(k)}` }); b.append(pic(picture(k)), span('name', WAGONS[k].name), span('cost', String(WAGONS[k].cost))); return b; })),
     ]);
   }
@@ -141,7 +164,7 @@ export class Cards {
 
   // ---- Everything else
   private stop(s: Stop) {
-    const { game } = this, w = game.world, mine = s.owner === w.you, held = div('held'), names: Record<string, string> = { siding: 'Trains can wait here, out of the way. Send one with go.', waypoint: 'Send trains by way of here with through.', substation: 'Powers wires within 40 squares.', yard: 'Trains unload here, and others load it again later. Goods still count their whole trip. People won’t wait here.', fuel: `Fills up trains. Bring it ${s.fuel} to keep it stocked.` };
+    const { game } = this, w = game.world, mine = s.owner === w.you, held = div('held'), names: Record<string, string> = { siding: 'Trains can wait here, out of the way. Send one with go.', waypoint: 'Send trains by way of here with through.', substation: 'Powers wires within 40 squares.', yard: 'Trains unload here, and others load it again later. Goods still count their whole trip. Trains can refuel from coal or diesel left here. People won’t wait here.', fuel: `Fills up trains. Bring it ${s.fuel} to keep it stocked.` };
     this.live = () => {
       const n = w.track.stops.get(s.id);
       if (!n) return;

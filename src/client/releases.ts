@@ -5,6 +5,23 @@
 export interface Release { version: string; date: string; name: string; notes: string[] }
 export const RELEASES: Release[] = [
   {
+    version: '0.26', date: '29 December 2026', name: 'Easier going',
+    notes: [
+      'Milestones hand over their rewards as soon as you reach them, and show what you’ve had.',
+      'A clearer guide, with a checklist for getting coal and refuelling.',
+      'A short lesson on signals when you get your second train.',
+      'Hold Shift while laying track to keep it separate from what’s already there.',
+      'The follow camera stays closer to the train.',
+      'Detailed track is drawn from further out on Medium graphics and above.',
+      'Grass and flowers now thin out and come back at the same zoom.',
+      'A clearer train panel: what it’s doing and what you can do first, then its wagons, fuel and money.',
+      'You can see your train’s wagons, fuel and money while you change its routine.',
+      'Routine changes happen straight away, as soon as a card is finished. Undo still takes them back.',
+      'Routines only offer places that fit: somewhere with fuel to refuel, and somewhere that can load or unload.',
+      'Trains can refuel from coal or diesel left in a storage yard.',
+    ],
+  },
+  {
     version: '0.25', date: '29 December 2026', name: 'A fresh cut of card',
     notes: [
       'New looks for houses, shops, farms, mines, factories, platforms and everything beside the track, and no two streets need look alike.',

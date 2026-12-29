@@ -2,7 +2,8 @@
 import type { Game } from '../game.ts';
 import { change, setting } from '../settings.ts';
 import type { Seen } from '../state/world.ts';
-import { doing } from './cards.ts';
+import { details, doing, status } from './cards.ts';
+import { readLine } from '../../sim/routine.ts';
 import { button, div, el, fill, icon, pic, span } from './dom.ts';
 import { Editor, helpForAI, placesIn } from './editor.ts';
 import { picture } from './icons.ts';
@@ -15,11 +16,15 @@ export class Desk {
   private game: Game;
   private id = 0;
   private ed?: Editor;
-  /** Routines being written that haven't been sent. */
+  /** Routines that can't be used yet, because part of them isn't finished. The train carries on with what it had. */
   private drafts = new Map<number, string>();
   private was = '';
+  /** Versions sent that the world hasn't shown back yet. */
+  private sent: string[] = [];
+  private typing?: ReturnType<typeof setTimeout>;
+  private info?: ReturnType<typeof details>;
   private bar = div('row desk-acts');
-  private state = span('state');
+  private state = div('status');
   private face = div('desk-face');
   private lesson = div('lesson');
   private shelf?: Shelf;
@@ -37,10 +42,17 @@ export class Desk {
     this.close(true);
     const { game } = this, w = game.world, t = w.trains.get(id);
     if (!t) return;
-    this.id = id; this.was = t.routine;
+    this.id = id; this.was = t.routine; this.sent = [];
     const ed = (this.ed = new Editor({
-      has: k => w.has(k), places: () => game.places(), choose: f => this.point(f), runFrom: line => void this.go(line),
-      changed: s => { const now = this.train; if (now && s === now.routine) this.drafts.delete(id); else this.drafts.set(id, s); this.refresh(); },
+      has: k => w.has(k), no: s => game.no(s), places: need => game.places(need && { ...need, engine: this.train?.engine }), choose: f => this.point(f), runFrom: line => void this.go(line),
+      // Cards take over at once. Typing is given a moment, so that half a word doesn't send a train off.
+      changed: (s, typed) => {
+        const now = this.train;
+        clearTimeout(this.typing);
+        if (now && s === now.routine && !this.sent.length) this.drafts.delete(id); else this.drafts.set(id, s);
+        if (typed) this.typing = setTimeout(() => void this.give(), 700); else void this.give();
+        this.refresh();
+      },
     }));
     ed.set(this.drafts.get(id) ?? t.routine);
     ed.side.append(div('row', button('Help for an AI', async () => { try { await navigator.clipboard.writeText(helpForAI(game.places(), k => w.has(k))); game.toast('Copied. Paste it to an AI, then paste its answer over the text'); } catch { game.no('The browser wouldn’t let it be copied'); } }, 'link', { title: 'Copies everything an AI needs to write a routine for this world' }), button('Show me how this works', () => this.teach(), 'link')));
@@ -52,7 +64,8 @@ export class Desk {
     this.left = div('tabs', ...([['cards', 'Cards'], ['library', 'Library']] as const).map(([k, name]) => button(name, () => this.side(k), 'tab', { 'data-side': k })));
     ed.pieces.prepend(this.left); ed.pieces.append(shelf.root);
     this.side('cards');
-    this.root.replaceChildren(div('paper-card desk-card', div('head', this.face, this.state, this.bar, button('', () => this.close(), icon('close'), { title: 'Close', 'aria-label': 'Close' })), ed.root), this.lesson);
+    const info = (this.info = details(game));
+    this.root.replaceChildren(div('paper-card desk-card', div('head', this.face, this.bar, button('', () => this.close(), icon('close'), { title: 'Close', 'aria-label': 'Close' })), div('desk-train', info.wagons, info.fuel, info.money), ed.root), this.lesson);
     this.root.hidden = false;
     this.lesson.hidden = true; this.part = -1;
     game.root.classList.add('at-desk');
@@ -72,6 +85,7 @@ export class Desk {
   close(quiet = false) {
     if (!this.ed) return false;
     if (this.ed.close() && !quiet) return true;
+    if (this.typing) void this.give();
     this.ed = undefined;
     this.root.hidden = true;
     this.game.root.classList.remove('at-desk');
@@ -80,12 +94,26 @@ export class Desk {
   /** Steps aside so that something on the table can be clicked. */
   private point(f: (name: string) => void) { this.root.hidden = true; this.game.root.classList.remove('at-desk'); this.game.point(f, () => { if (this.ed) { this.root.hidden = false; this.game.root.classList.add('at-desk'); this.refresh(); } }); }
 
+  /** Why what's written can't be handed to the train yet. A stopped train can hold anything. */
+  private unfinished(t: Seen, text: string) {
+    if (!t.on) return;
+    if (!text.trim()) return 'Add a card';
+    const bad = this.ed!.faults[0];
+    if (bad) return `Line ${bad.line}: ${bad.msg}`;
+    const known = new Set(this.game.places().map(p => p.name.toLowerCase())), lost = namesIn(text).find(p => !known.has(p.name.trim().toLowerCase()));
+    if (lost) return lost.name ? `Line ${lost.line}: there’s no place called “${lost.name}”` : `Line ${lost.line} needs a place`;
+  }
   private async give() {
-    const ed = this.ed!, { game, id } = this, text = ed.text, bad = ed.faults[0];
-    if (bad) { game.no(`Line ${bad.line}: ${bad.msg}`); return false; }
-    const r = await game.world.order({ k: 'routine', trains: [id], text });
-    if (r.why) { game.no(r.why); return false; }
-    this.was = text; this.drafts.delete(id);
+    clearTimeout(this.typing); this.typing = undefined;
+    const ed = this.ed, t = this.train, { game, id } = this;
+    if (!ed || !t) return true;
+    const text = ed.text;
+    if (text === (this.sent.at(-1) ?? t.routine)) { if (!this.sent.length) this.drafts.delete(id); return true; }
+    if (this.unfinished(t, text)) { this.refresh(); return false; }
+    this.sent.push(text);
+    const r = await game.world.order({ k: 'routine', trains: [id], text, keep: true });
+    if (r.why) { game.no(r.why); this.sent = []; return false; }
+    if (this.drafts.get(id) === text) this.drafts.delete(id);
     this.refresh();
     return true;
   }
@@ -93,7 +121,8 @@ export class Desk {
     const { game, id } = this, t = this.train, ed = this.ed;
     if (!t || !ed) return;
     if (!ed.text.trim()) return game.no('Give it a routine first');
-    if (this.draft(id) !== undefined && !(await this.give())) return;
+    if (ed.faults[0]) return game.no(`Line ${ed.faults[0].line}: ${ed.faults[0].msg}`);
+    if (!(await this.give())) return;
     const r = await game.world.order({ k: 'run', trains: [id], on: true, restart: !!t.flag || !!from, from });
     if (r.why) game.no(r.why); else game.feel.play('done', 'tiny', undefined, { sound: 'done' });
     this.refresh();
@@ -113,19 +142,24 @@ export class Desk {
     const { ed, game } = this, t = this.train, w = game.world;
     if (!ed) return;
     if (!t) { this.close(true); return; }
-    if (t.routine !== this.was) { if (!this.drafts.has(t.id)) ed.set(t.routine); this.was = t.routine; }
-    const draft = this.draft(t.id) !== undefined, empty = !ed.text.trim(), says = t.flag ? t.flag.msg : doing(w, t);
+    if (t.routine !== this.was) {
+      // Our own changes coming back are left alone, so that Undo remembers. Anyone else's, such as a place being renamed, are shown.
+      const n = this.sent.indexOf(t.routine);
+      if (n >= 0) this.sent.splice(0, n + 1); else if (!this.drafts.has(t.id)) { this.sent = []; ed.set(t.routine); }
+      this.was = t.routine;
+    }
+    const draft = this.draft(t.id) !== undefined, empty = !ed.text.trim(), why = draft && !this.typing ? this.unfinished(t, ed.text) : undefined;
+    ed.hold(why && 'Not in use until this is finished. ' + why);
     ed.watch(!draft && w.watched?.train === t.id ? w.watched : undefined);
     ed.mark(t.on && !draft ? t.line : 0, t.flag && !draft && t.flag.line ? { line: t.flag.line, msg: t.flag.msg } : undefined);
-    fill(this.face, t.name + t.engine, () => [pic(picture(t.engine), '', 'pic big'), el('h2', {}, `${t.name}’s routine`)]);
-    fill(this.state, says + !!t.flag, () => [span(t.flag ? 'bad' : '', says.replace(/^./, c => c.toUpperCase()))]);
+    status(w, t, this.state);
+    fill(this.face, t.name + t.engine, () => [pic(picture(t.engine), '', 'pic big'), div('ident', el('h2', {}, `${t.name}’s routine`), this.state)]);
+    this.info!.update(t);
     const others = [...w.trains.values()].filter(o => w.mine(o) && o.id !== t.id && o.routine.trim()).sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
     fill(this.bar, `${draft}${empty}${t.on}${!!t.flag}${others.map(o => o.id + o.name)}`, () => [
       button('Undo', () => ed.undo(), 'link'),
-      draft && t.routine.trim() && button('Put it back', () => { this.drafts.delete(t.id); ed.set(t.routine); this.refresh(); }, 'link', { title: 'Go back to the routine it’s using now' }),
       empty && button('Fill it in for two stations', () => this.between(), 'btn light small'),
       others.length > 0 && button('Copy from…', e => this.copy(e.currentTarget as HTMLElement, others.map(o => w.trains.get(o.id)!).filter(o => o)), 'btn light small'),
-      draft && t.on && !t.flag && button('Use this routine', () => void this.give(), 'btn main small use'),
       t.on && !t.flag ? button('Stop', () => void game.world.order({ k: 'run', trains: [t.id], on: false }), `btn small ${icon('pause')}`) : button('Go', () => void this.go(), `btn main small go ${icon('play')}`),
     ]);
     this.follow();
@@ -141,7 +175,7 @@ export class Desk {
       { title: 'This is its routine', text: 'The train does each card from top to bottom, then starts again. The green one is what it’s doing now.', on: '.cards', next: 'Next' },
       { title: 'Cards to add', text: 'Click one to add it under the card you’ve chosen, or drag it to where you want it.', on: '.pieces', next: 'Next' },
       { title: 'The same thing, written down', text: 'This always matches the cards. Type here if you’d rather, or paste in a routine from somewhere else.', on: '.side-text', next: 'Next' },
-      { title: 'Nothing changes until you say so', text: 'The train keeps to its old routine while you work. Press “Use this routine” when you’re happy.', on: '.desk-acts', next: 'Next' },
+      { title: 'Changes happen straight away', text: 'The train follows your new cards as soon as they’re finished. Press “Undo” to take one back.', on: '.desk-acts', next: 'Next' },
       end,
     ] : [
       { title: 'Tell your train what to do', text: 'A routine is a stack of cards. The train does each one from top to bottom, then starts again. Let’s make one.', on: '.cards', next: 'Let’s go' },
@@ -173,4 +207,6 @@ export class Desk {
     fill(this.lesson, `${this.part}${p.title}`, () => [span('title', p.title), span('text', p.text), div('row', span('count', `${this.part + 1} of ${this.parts.length}`), this.part < this.parts.length - 1 && button('Skip the lesson', () => this.turn(this.parts.length), 'link'), p.help && button(p.help[0], p.help[1], 'btn main small'), p.next && button(p.next, () => this.turn(this.part + 1), `btn small ${p.help ? 'light' : 'main'}`))]);
   }
 }
+/** Every place named to go to in so many words, and the line it's on. */
+const namesIn = (text: string) => text.split('\n').flatMap((s, i) => { const l = readLine(s); return typeof l !== 'string' && ['go', 'through', 'refuel'].includes(l.kind) && l.e?.t === 'str' ? [{ line: i + 1, name: l.e.v }] : []; });
 const both = (a: string, b: string) => `loop:\n    go('${a}')\n    unload until empty\n    load until full or 30s\n    go('${b}')\n    unload until empty\n    load until full or 30s`;

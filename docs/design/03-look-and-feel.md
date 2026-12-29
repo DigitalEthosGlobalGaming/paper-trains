@@ -61,7 +61,7 @@ At full zoom-out, trains become flat card arrows in their livery, and town names
 - Trains lean very slightly into curves, wagons following like a paper chain. Steam is small crumpled paper balls.
 - Loading: cargo pieces hop between platform and wagon.
 - **Opening a sheet** is the big moment: the camera pulls back, the sheet flips, hills and towns unfold pop-up style, and a ribbon banner names the town.
-- Milestone: a sticker is unwrapped with a Claim button. Claiming it, or finishing research, throws a short burst of paper confetti.
+- Milestone: a sticker is unwrapped, showing what it gave, with a short burst of paper confetti. Finishing research gets a burst too.
 
 ## Interface
 

@@ -97,7 +97,7 @@ export class View {
     const s = this.weight;
     if (!s.on) Object.assign(s, { vx: 0, vz: 0, x: this.x, z: this.z, on: true, near: false });
     if (dt <= 0) return;
-    const w = setting<boolean>('calm') ? 7 : 2.6, decay = Math.exp(-w * dt);
+    const w = setting<boolean>('calm') ? 9 : 4.5, decay = Math.exp(-w * dt);
     const one = (c: number, v: number, was: number, now: number): [number, number] => {
       const u = (now - was) / dt;
       // How far it is from where it would sit, steadily behind something moving like this.
@@ -108,7 +108,7 @@ export class View {
     [this.cz, s.vz] = one(this.cz, s.vz, s.z, this.z);
     s.x = this.x; s.z = this.z;
     // However fast it goes, it stays well inside the picture, once the camera has first reached it.
-    const off = Math.hypot(this.cx - this.x, this.cz - this.z), most = this.cfar * 0.14;
+    const off = Math.hypot(this.cx - this.x, this.cz - this.z), most = this.cfar * 0.08;
     if (off <= most) s.near = true;
     else if (s.near) { this.cx = this.x + ((this.cx - this.x) * most) / off; this.cz = this.z + ((this.cz - this.z) * most) / off; }
   }

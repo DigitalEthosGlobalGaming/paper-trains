@@ -30,7 +30,7 @@ describe('a first line', () => {
     s.advance(180);
     const t = [...s.trains.values()][0];
     expect(t.flag).toBeUndefined();
-    expect(p.waiting).toContain('first:1');
+    expect(p.done).toContain('first:1');
     expect(t.made).toBeGreaterThan(100);
     expect(p.money).toBeGreaterThan(before);
   });
@@ -195,6 +195,48 @@ describe('routines', () => {
   });
 });
 
+describe('changing a routine while it runs', () => {
+  const start = () => {
+    const f = firstLine(), id = (must(f.s, f.p, { k: 'buy', depot: f.depot, engine: 'steam1', cars: ['coach'], routine: TWO, on: true }) as { id: number }).id;
+    f.s.advance(30);
+    return { ...f, id, t: f.s.trains.get(id)! };
+  };
+  const change = (f: ReturnType<typeof start>, text: string) => must(f.s, f.p, { k: 'routine', trains: [f.id], text, keep: true });
+  it('keeps its place when some other line changes', () => {
+    const f = start(), { pc } = f.t.vm, on = TWO.split('\n')[f.t.line - 1];
+    change(f, '# a note\n' + TWO);
+    expect(f.t.vm.pc).toBe(pc);
+    expect(f.t.routine.split('\n')[f.t.line - 1]).toBe(on);
+    f.s.advance(200);
+    expect(f.t.flag).toBeUndefined();
+    expect(f.t.made).toBeGreaterThan(0);
+  });
+  it('starts again from the line it was on when that one changes', () => {
+    const f = start(), lines = TWO.split('\n'), n = f.t.line - 1;
+    lines[n] = lines[n].replace(/\S.*/, 'wait(500s)');
+    change(f, lines.join('\n'));
+    f.s.advance(120);
+    expect(f.t.line).toBe(n + 1);
+    expect(f.t.state).toBe('waiting');
+  });
+});
+
+describe('refuelling from a storage yard', () => {
+  it('takes what it burns from what has been left there', () => {
+    const { s, p, depot } = firstLine();
+    p.has.push('yard', 'fuel');
+    const n = nodeOnLine(s, p, 6, true), id = (must(s, p, { k: 'stop', kind: 'yard', node: n.node, dir: n.side }) as { id: number }).id, yard = s.track.stops.get(id)!;
+    yard.lots = [{ good: 'coal', n: 8, from: 0, at: 0 } as never];
+    must(s, p, { k: 'buy', depot, engine: 'steam1', cars: ['coach'], routine: `loop:\n    refuel('${yard.name}')\n    wait(500s)`, on: true });
+    const t = [...s.trains.values()][0];
+    t.fuel = 0.2;
+    s.advance(200);
+    expect(t.flag).toBeUndefined();
+    expect(t.fuel).toBeGreaterThan(0.8);
+    expect(yard.lots?.[0]?.n ?? 0).toBeLessThan(8);
+  });
+});
+
 describe('sheets', () => {
   it('open once the price and the order are in', () => {
     const { s, p } = game();
@@ -271,7 +313,6 @@ describe('getting started', () => {
     expect(s.command(p.id, { k: 'research', what: 'waypoint' })).toBe('Not enough Prestige');
     p.got.passengers = 100;
     must(s, p, { k: 'buy', depot, engine: 'steam1', cars: ['coach'], routine: TWO, on: true });
-    must(s, p, { k: 'claim' });
     expect(p.has).toContain('if');
     expect(p.has).not.toContain('block');
   });

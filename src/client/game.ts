@@ -1,5 +1,5 @@
 /** One world being played: the table, what the pointer and keys do, and everything that happens on it. */
-import { BUILDINGS, GOODS, LIVERIES, SHEET, type GoodId } from '../sim/data.ts';
+import { BUILDINGS, ENGINES, GOODS, LIVERIES, SHEET, type EngineId, type GoodId } from '../sim/data.ts';
 import { LOCKS, MILESTONE, STATION } from '../sim/progress.ts';
 import { cell, nx, ny, nz } from '../sim/grid.ts';
 import type { Command, Town } from '../sim/sim.ts';
@@ -14,6 +14,7 @@ import { Debug } from './ui/debug.ts';
 import type { World } from './state/world.ts';
 import { Cards, type Chosen } from './ui/cards.ts';
 import { Desk } from './ui/desk.ts';
+import type { Need } from './ui/editor.ts';
 import { div } from './ui/dom.ts';
 import { Guide } from './ui/guide.ts';
 import { Hud } from './ui/hud.ts';
@@ -64,6 +65,8 @@ export class Game {
   private off = new AbortController();
   /** Held down to see what's waiting in each town. */
   ctrl = false;
+  /** Held while dragging track, to lay it on its own rather than along what's there. */
+  shift = false;
   private cursorAt = 0;
   private frame = 0;
 
@@ -95,7 +98,6 @@ export class Game {
   lockText(k: string) {
     const me = this.world.me, doing = me?.research && STATION[me.research.what];
     if (doing?.gives.includes(k)) return `${doing.name} is still being researched`;
-    if (me?.waiting.some(id => MILESTONE[id].unlocks.includes(k))) return 'Claim your milestone to unlock';
     return LOCKS[k] ? `${LOCKS[k]} to unlock` : '';
   }
   toast(text: string, bad = false) { this.hud.toast(text, bad); }
@@ -139,10 +141,22 @@ export class Game {
     this.scene.trains.selected = new Set(c?.k === 'train' ? [c.id as number] : []);
     this.cards.show(c);
   }
-  /** Everywhere a train could be sent by name. */
-  places() {
-    const w = this.world, out: { name: string; kind: string }[] = [...w.towns.values()].map(t => ({ name: t.name, kind: t.buildings.find(b => b.id !== 'houses' && b.id !== 'post')?.id ?? t.buildings[0]?.id ?? 'houses' }));
-    for (const s of w.track.stops.values()) if (s.name && !['platform', 'substation'].includes(s.kind) && (s.owner === w.you || s.kind === 'gate') && !out.some(o => o.name === s.name)) out.push({ name: s.name, kind: s.kind === 'gate' ? 'arrow' : s.kind === 'fuel' ? `${s.fuel}stop` : s.kind });
+  /** Everywhere a train could be sent by name. With something it has to do there, only the places that allow it. */
+  places(need?: Need & { engine?: EngineId }) {
+    const w = this.world, out: { name: string; kind: string }[] = [], fuel = need?.engine && ENGINES[need.engine].fuel;
+    const goods = (good: GoodId | '', there: object) => (good ? good in there : Object.keys(there).length > 0);
+    for (const t of w.towns.values()) {
+      if (need?.refuel || (need?.load !== undefined && !goods(need.load, t.wait)) || (need?.unload !== undefined && need.unload !== 'passengers' && !goods(need.unload, t.shelf))) continue;
+      out.push({ name: t.name, kind: t.buildings.find(b => b.id !== 'houses' && b.id !== 'post')?.id ?? t.buildings[0]?.id ?? 'houses' });
+    }
+    for (const s of w.track.stops.values()) {
+      if (!s.name || ['platform', 'substation'].includes(s.kind) || (s.owner !== w.you && s.kind !== 'gate') || out.some(o => o.name === s.name)) continue;
+      // A storage yard holds anything but people. A fuel stop only takes its own fuel, and a gate only takes goods.
+      if (need?.refuel && !(s.kind === 'yard' || (s.kind === 'fuel' && (fuel === 'wire' || s.fuel === fuel)))) continue;
+      if (need?.load !== undefined && !(s.kind === 'yard' && need.load !== 'passengers')) continue;
+      if (need?.unload !== undefined && !((s.kind === 'yard' && need.unload !== 'passengers') || (s.kind === 'gate' && need.unload !== 'passengers') || (s.kind === 'fuel' && (!need.unload || need.unload === s.fuel)))) continue;
+      out.push({ name: s.name, kind: s.kind === 'gate' ? 'arrow' : s.kind === 'fuel' ? `${s.fuel}stop` : s.kind });
+    }
     return out;
   }
   point(done: (name: string) => void, over?: () => void) { this.tools.pick('look'); this.pointing = done; this.pointedOver = over; this.hud.say('Click a place'); this.root.classList.add('pointing'); }
@@ -283,7 +297,7 @@ export class Game {
     canvas.addEventListener('dblclick', () => { if (this.tools.tool === 'look' && this.chosen) this.flyTo(this.chosen); }, o);
     canvas.addEventListener('wheel', e => { e.preventDefault(); const by = Math.exp(Math.max(-140, Math.min(140, e.deltaY * (e.deltaMode ? 30 : 1))) * 0.0016); v.zoom(by, e.clientX, e.clientY); }, { passive: false, ...o });
     canvas.addEventListener('contextmenu', e => e.preventDefault(), o);
-    const ctrl = (e: KeyboardEvent | PointerEvent) => { this.ctrl = e.ctrlKey || e.metaKey; };
+    const ctrl = (e: KeyboardEvent | PointerEvent) => { this.ctrl = e.ctrlKey || e.metaKey; this.shift = e.shiftKey; };
     for (const k of ['keydown', 'keyup', 'pointermove'] as const) addEventListener(k, ctrl, { capture: true, ...o });
     const typing = (e: Event) => (e.target as Element).closest?.('input, textarea, select');
     addEventListener('keydown', (e: KeyboardEvent) => {
@@ -301,7 +315,7 @@ export class Game {
       if (!e.repeat || a === 'raise' || a === 'lower') this.act(a, e.shiftKey);
     }, o);
     addEventListener('keyup', (e: KeyboardEvent) => { const a = actionFor(e.code) ?? ({ ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' } as Record<string, string>)[e.code]; if (a) { this.held.delete(a); this.steer(); } }, o);
-    addEventListener('blur', () => { this.held.clear(); this.ctrl = false; this.steer(); }, o);
+    addEventListener('blur', () => { this.held.clear(); this.ctrl = this.shift = false; this.steer(); }, o);
     // Back after time away: the table is shown as it is now, with nothing left over still in the air.
     this.world.on('resumed', () => { this.scene.settle(); this.tags.settle(); });
   }

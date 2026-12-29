@@ -15,7 +15,7 @@ Then open http://localhost:8790 and choose **New world**. The first steps are sh
 
 ## Keys worth knowing
 
-Trains only go forwards, so give every line a loop to come back by. `R` turns whatever you're placing and `Shift+R` turns it back. With track in hand, `R` and `F` raise and lower it. `T` picks the next kind of structure or signal, `N` opens research and `6` picks decorations. Change any of them in **Settings, Keys**.
+Trains only go forwards, so give every line a loop to come back by, and hold `Shift` while dragging to keep new track off what's already there. `R` turns whatever you're placing and `Shift+R` turns it back. With track in hand, `R` and `F` raise and lower it. `T` picks the next kind of structure or signal, `N` opens research and `6` picks decorations. Change any of them in **Settings, Keys**.
 
 ## Playing alone
 
