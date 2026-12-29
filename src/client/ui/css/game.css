@@ -87,7 +87,10 @@ img { pointer-events: none; }
 .meter.low b { background: repeating-linear-gradient(-45deg, #a34d2a 0 5px, #7c2e13 5px 10px); }
 .meter.full b { background: repeating-linear-gradient(90deg, #54793d 0 7px, #6a944f 7px 14px); }
 .sums { display: flex; gap: 14px; font-size: 13px; }
-.sums b { font-size: 15px; }
+.sums b { font-size: 14px; }
+.pair { display: flex; align-items: center; gap: 12px; }
+.pair .fuel { flex: 1; min-width: 0; gap: 6px; } .pair .fuel .n { font-size: 12px; } .pair .sums { gap: 8px; font-size: 12px; white-space: nowrap; }
+.side-card:has(.strip) > .state { margin: -14px 0 0 54px; font-size: 13px; }
 .shelf .slot-btn[aria-pressed='true'], .options .slot-btn[aria-pressed='true'] { transform: none; }
 .game:has(.side-card) .bottom { left: calc(50% - 190px); }
 .side-card > .row .btn { min-height: 40px; padding: 0 11px 3px; font-size: 14px; }
@@ -242,7 +245,7 @@ input[type='checkbox']:checked { background: var(--mustard) var(--image-tick) ce
 .tabs .link { margin-left: auto; }
 .editor[data-view='cards'] .text, .editor[data-view='text'] :is(.cards, .new-cards) { display: none; }
 .why .bad { font-size: 13px; }
-.cards { max-height: max(120px, calc(100vh - 570px)); min-height: 84px; overflow: hidden auto; background: #1e243212; padding: 4px 6px; scrollbar-width: thin; }
+.cards { max-height: max(120px, calc(100vh - 492px)); min-height: 84px; overflow: hidden auto; background: #1e243212; padding: 4px 6px; scrollbar-width: thin; }
 .gap { height: 5px; transition: height .1s; }
 .dropping .gap { height: 11px; }
 .gap.aim { height: 22px; background: var(--mustard); outline: 2px dashed var(--ink); outline-offset: -4px; }

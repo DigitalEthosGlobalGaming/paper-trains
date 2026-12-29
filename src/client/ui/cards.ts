@@ -59,14 +59,15 @@ export class Cards {
   private train(t?: Seen) {
     if (!t) return;
     const { game } = this, w = game.world, mine = w.mine(t), id = t.id;
-    const state = div('state'), strip = div('strip'), gauge = div('fuel'), sums = div('sums'), acts = div('row'), send = div('row send'), home = div('home');
+    const state = div('state'), strip = div('strip'), gauge = el('div', { className: 'fuel', title: 'How many squares it can go before it needs fuel' }), sums = div('sums'), acts = div('row'), send = div('row send'), home = div('home');
     const owner = w.players.get(t.owner);
     if (!mine) {
       this.live = () => { const n = w.trains.get(id); if (n) this.vitals(n, state, strip, gauge, sums); };
-      return this.frame(t.name, picture(t.engine), div('note', `${owner?.name ?? 'Someone'}’s train`), state, strip, gauge, sums);
+      return this.frame(t.name, picture(t.engine), div('note', `${owner?.name ?? 'Someone'}’s train`), state, strip, div('pair', gauge, sums));
     }
     const ed = (this.editor = new Editor({ has: k => w.has(k), places: () => game.places(), choose: f => game.point(f), changed: s => { const now = w.trains.get(id); if (now && s === now.routine) this.drafts.delete(id); else this.drafts.set(id, s); this.live?.(); } }));
     ed.set(this.drafts.get(id) ?? t.routine);
+    ed.root.firstElementChild!.lastElementChild!.before(button('Help for an AI', async () => { try { await navigator.clipboard.writeText(helpForAI(game.places(), k => w.has(k))); game.toast('Copied. Paste it to an AI, then paste its answer in the Text view'); } catch { game.no('The browser wouldn’t let it be copied'); } }, 'link', { title: 'Copies everything an AI needs to write a routine for this world' }));
     let was = t.routine;
     const give = async () => {
       const text = ed.text, bad = ed.faults[0];
@@ -97,10 +98,9 @@ export class Cards {
         draft && button('Use this routine', () => void give(), 'btn main small'), draft && button('Put it back', () => { this.drafts.delete(id); ed.set(w.trains.get(id)!.routine); this.live?.(); }, 'link'),
         !ed.text.trim() && button('Back and forth…', () => this.shuttle(ed), 'btn main small'),
         !!ed.text.trim() && button('Give to others…', () => (w.has('copy') ? game.hud.trains('all', ed.text) : game.no(game.lockText('copy'))), `link${w.has('copy') ? '' : ' locked'}`),
-        button('Help for an AI', async () => { try { await navigator.clipboard.writeText(helpForAI(game.places(), k => w.has(k))); game.toast('Copied. Paste it to an AI, then paste its answer in the Text view'); } catch { game.no('The browser wouldn’t let it be copied'); } }, 'link', { title: 'Copies everything an AI needs to write a routine for this world' }),
       ]);
     };
-    return this.frame(this.title(t.name, name => w.order({ k: 'rename', what: 'train', id, name })), picture(t.engine), state, strip, gauge, sums, acts, home, ed.root, send);
+    return this.frame(this.title(t.name, name => w.order({ k: 'rename', what: 'train', id, name })), picture(t.engine), state, strip, div('pair', gauge, sums), acts, home, ed.root, send);
   }
   /** The two-stop routine: point at one station, then the other. */
   private shuttle(ed: Editor) {
@@ -116,7 +116,7 @@ export class Cards {
     fill(state, `${doing(w, t)}${t.flag?.msg}`, () => [span(t.flag ? 'bad' : '', t.flag ? t.flag.msg.replace(/^./, c => c.toUpperCase()) : doing(w, t))]);
     fill(strip, t.cars.map(c => `${c.kind}${c.good}${c.n}`).join(), () => [pic(picture(t.engine), e.name, 'pic engine'), ...t.cars.map(c => { const b = div('car', pic(picture(c.kind), WAGONS[c.kind].name), c.good && c.n > 0 ? pic(picture(c.good), GOODS[c.good].name, 'pic load') : undefined, span('n', `${c.n}/${WAGONS[c.kind].holds}`)); b.title = `${WAGONS[c.kind].name}: ${c.n ? `${c.n} ${GOODS[c.good!].name.toLowerCase()}` : `empty, takes ${holds(c.kind)}`}`; return b; })]);
     if (e.fuel === 'wire') fill(gauge, 'wire', () => [span('', 'Runs on wires')]);
-    else { const lots = Math.round(f * 60); fill(gauge, `${lots}`, () => [pic(picture(`${e.fuel}stop`)), bar(f, f < 0.15 ? 'low' : ''), span('n', f <= 0 ? 'Empty' : `${Math.round(f * e.range)} squares`)]); }
+    else { const lots = Math.round(f * 60); fill(gauge, `${lots}`, () => [pic(picture(`${e.fuel}stop`)), bar(f, f < 0.15 ? 'low' : ''), span('n', f <= 0 ? 'Empty' : String(Math.round(f * e.range)))]); }
     fill(sums, `${t.made},${t.spent},${t.recent}`, () => [span('', 'Made ', el('b', {}, money(t.made))), span('', 'Cost ', el('b', {}, money(t.spent))), span(t.recent < 0 ? 'bad' : '', 'Lately ', el('b', {}, `${t.recent >= 0 ? '+' : ''}${money(t.recent)}`))]);
   }
   /** Adding and taking off wagons in the depot. */

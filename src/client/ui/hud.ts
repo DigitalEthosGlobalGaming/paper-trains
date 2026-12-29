@@ -236,7 +236,7 @@ function chart(l: number[], unit: string): Node {
   const W = 520, H = 120, pad = 44, most = Math.max(10, ...l), least = Math.min(0, ...l), nice = (v: number) => { const p = 10 ** Math.floor(Math.log10(v)); return Math.ceil(v / p) * p; }, top = nice(most), low = least < 0 ? -nice(-least) : 0;
   const y = (v: number) => 8 + (1 - (v - low) / (top - low)) * (H - 16), step = (W - pad) / 30, wide = Math.min(12, step - 2);
   const s = make('svg', { viewBox: `0 0 ${W} ${H + 16}`, class: 'bars', role: 'img', 'aria-label': `${l.length} minutes, now ${Math.round(l.at(-1) ?? 0)}` });
-  for (const v of [top, (top + low) / 2, 0, ...(low ? [low] : [])]) { s.append(make('line', { x1: pad, x2: W, y1: y(v), y2: y(v), class: v === 0 ? 'zero' : 'grid' })); const t = make('text', { x: pad - 6, y: y(v) + 4, 'text-anchor': 'end' }); t.textContent = money(v); s.append(t); }
+  for (const v of [top, (top + low) / 2, 0, ...(y(low) - y(0) > 12 ? [low] : [])]) { s.append(make('line', { x1: pad, x2: W, y1: y(v), y2: y(v), class: v === 0 ? 'zero' : 'grid' })); const t = make('text', { x: pad - 6, y: y(v) + 4, 'text-anchor': 'end' }); t.textContent = money(v); s.append(t); }
   const tip = make('text', { class: 'value', 'text-anchor': 'middle' });
   l.forEach((v, i) => {
     const x = W - (l.length - i) * step + (step - wide) / 2, a = y(Math.max(0, v)), b = y(Math.min(0, v)), h = Math.max(1.5, b - a), r = Math.min(4, h);

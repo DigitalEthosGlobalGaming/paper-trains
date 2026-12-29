@@ -197,7 +197,7 @@ export class Game {
         feel.play('cargo', 'tiny', { x: on[0], z: on[2] }, { sound: 'cargo', gap: 200 });
       } else if (e.k === 'milestone') {
         const m = MILESTONES.find(q => q.id === e.id);
-        if (m && e.player === w.you) { this.hud.sticker(m); feel.play('sticker', 'large', undefined, { mine: true }); } else if (m) this.toast(`${w.players.get(e.player)?.name ?? 'Someone'} earned a sticker: ${m.name}`);
+        if (m && e.player === w.you) { this.hud.sticker(m); feel.play('sticker', 'large', undefined, { sound: 'sticker', mine: true }); } else if (m) this.toast(`${w.players.get(e.player)?.name ?? 'Someone'} earned a sticker: ${m.name}`);
       } else if (e.k === 'jam') {
         const t = e.trains.map(i => w.trains.get(i)).find(q => q && w.mine(q));
         if (t) this.hud.toast(`${e.trains.length} trains are waiting for each other in a ring`, true, () => { this.choose({ k: 'train', id: t.id }); this.flyTo({ k: 'train', id: t.id }); });
