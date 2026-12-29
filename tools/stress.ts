@@ -13,9 +13,8 @@ export function stress(towns: number, trains: number, planner?: Planner): Sim {
   s.cheats = true;
   while (s.towns.size < towns) {
     const f = [...s.sheets.values()].filter(x => !x.open).sort((a, b) => Math.hypot(a.sx, a.sy) - Math.hypot(b.sx, b.sy))[0];
-    for (const [g, n] of s.asks(f).order) f.got[g] = n * 2;
-    f.paid = s.asks(f).price - 1;
-    s.command(p.id, { k: 'give', sx: f.sx, sy: f.sy, money: 5 });
+    // Opened directly: past about 200 sheets the price is too big a number to pay the last coin of.
+    (s as unknown as { unfold(x: typeof f): void }).unfold(f);
   }
   const all = [...s.towns.values()];
   const rings = [0, 1].flatMap(side => groups(all, side).map(g => ring(s, p.id, g, side)).filter(r => !!r));

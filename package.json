@@ -13,6 +13,7 @@
     "test": "vitest run",
     "check": "npm run typecheck && npm test",
     "scale": "node tools/scale.ts",
+    "bench": "node tools/bench.ts",
     "balance": "node tools/balance.ts",
     "test:browser": "vite build && node tools/playtest.mjs"
   },
