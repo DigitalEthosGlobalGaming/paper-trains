@@ -36,6 +36,8 @@ await say(all[0], { k: 'cheat', money: 1e6, unlock: true });
 for (const w of all.slice(1)) await say(w, { k: 'cheat', money: 1e6, unlock: true });
 await say(all[0], { k: 'build', edges: findWay(all[0].board, node(16, 24), [44, 37], 0, false, 0)! });
 await wait(lag + 300);
+await say(all[0], { k: 'build', edges: findWay(all[0].board, node(50, 37), [10, 24], 0)! });
+await wait(lag + 300);
 const depot = await say(all[0], { k: 'stop', kind: 'depot', node: node(20, 34), dir: 0 });
 const on = [...all[0].track.adj.keys()].filter(n => all[0].track.degree(n) === 2).sort((a, b) => Math.hypot(nx(a) - 33, ny(a) - 37) - Math.hypot(nx(b) - 33, ny(b) - 37))[0];
 await say(all[0], { k: 'build', edges: findWay(all[0].board, node(21, 34), [nx(on), ny(on)], 0, false, 0)! });

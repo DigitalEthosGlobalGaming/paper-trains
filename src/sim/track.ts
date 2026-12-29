@@ -49,7 +49,8 @@ export interface Block {
   waiters: number[];
 }
 export interface Seg { to: number; dir: number; len: number; dirs: number[]; blocks: Block[]; wired: boolean; platform: number }
-export interface Leg { from: number; dirs: number[] }
+/** Where a way starts, and which way it goes at each square. */
+export interface Way { from: number; dirs: number[] }
 export interface Start { node: number; dir: number; cost: number; /** Leaving a depot, so the only way is `dir`. */ fixed?: boolean }
 export interface Ask {
   starts: Start[];
@@ -63,7 +64,7 @@ export interface Ask {
   path: boolean;
   busy: number[];
 }
-export interface Answer { found: [stop: number, distance: number][]; start: number; legs?: Leg[]; stop?: number }
+export interface Answer { found: [stop: number, distance: number][]; start: number; way?: Way; stop?: number }
 
 export const platformEnd = (s: Stop) => node(nx(s.node) + s.length * [1, 0, 0, 0, -1][s.dir], ny(s.node) + (s.dir === 2 ? s.length : 0), nz(s.node));
 export const isPlatform = (s: Stop) => s.kind === 'platform' || s.kind === 'gate';
@@ -273,24 +274,32 @@ export class Track {
   search(q: Ask): Answer {
     if (!q.via.length) return this.run(q);
     let ask: Ask = q;
-    const legs: Leg[] = [];
+    const way: Way = { from: 0, dirs: [] };
     let start = 0, far = 0;
     const hops = [...q.via.map(v => [v]), q.targets];
     for (let i = 0; i < hops.length; i++) {
       const last = i === hops.length - 1;
       const a = this.run({ ...ask, via: [], targets: hops[i], path: true });
-      if (!a.legs) return { found: [], start: 0 };
-      if (i === 0) start = a.start;
-      const [head, ...rest] = a.legs;
-      if (legs.length) legs.at(-1)!.dirs.push(...head.dirs); else legs.push({ ...head, dirs: head.dirs.slice() });
-      legs.push(...rest.map(l => ({ from: l.from, dirs: l.dirs.slice() })));
+      if (!a.way) return { found: [], start: 0 };
+      if (i === 0) { start = a.start; way.from = a.way.from; }
+      way.dirs.push(...a.way.dirs);
       far += a.found[0][1];
-      if (last) return { found: [[a.stop!, far]], start, legs, stop: a.stop };
-      const end = legs.at(-1)!;
+      if (last) return { found: [[a.stop!, far]], start, way, stop: a.stop };
       const s = this.stops.get(hops[i][0])!;
-      ask = { ...q, starts: [{ node: s.node, dir: end.dirs.at(-1)!, cost: 0 }] };
+      ask = { ...q, starts: [{ node: s.node, dir: way.dirs.at(-1)!, cost: 0 }] };
     }
     return { found: [], start: 0 };
+  }
+
+  /** Whether track joins two places at all, never mind which way a train would face. */
+  joined(from: number, to: Iterable<number>) {
+    const want = new Set(to), seen = new Set([from]), todo = [from];
+    while (todo.length) {
+      const n = todo.pop()!;
+      if (want.has(n)) return true;
+      for (const e of this.adj.get(n) ?? []) if (e) { const o = e.a === n ? e.b : e.a; if (!seen.has(o)) { seen.add(o); todo.push(o); } }
+    }
+    return false;
   }
 
   private run(q: Ask): Answer {
@@ -298,7 +307,6 @@ export class Track {
     const cost = new Map<number, number>();
     const from = new Map<number, number>();
     const startOf = new Map<number, number>();
-    const flips = new Set<number>();
     const done = new Set<number>();
     const busy = new Set(q.busy);
     // Where each target counts as reached: running the length of a platform, or arriving anywhere else.
@@ -343,19 +351,13 @@ export class Track {
       const hit = ends.get(g) ?? spots.get(seg.to);
       if (hit !== undefined && left.delete(hit)) {
         answer.found.push([hit, at]);
-        if (q.path && !answer.legs) {
+        if (q.path && !answer.way) {
           answer.stop = hit;
           answer.start = startOf.get(g)!;
           const chain: number[] = [];
           for (let k: number | undefined = g; k !== undefined; k = from.get(k)) chain.push(k);
           chain.reverse();
-          const legs: Leg[] = [];
-          chain.forEach((k, i) => {
-            if (!i || flips.has(k) && goingNode(k) === this.seg(chain[i - 1])!.to && goingDir(k) === back(this.seg(chain[i - 1])!.dir))
-              legs.push({ from: goingNode(k), dirs: [] });
-            legs.at(-1)!.dirs.push(...this.seg(k)!.dirs);
-          });
-          answer.legs = legs;
+          answer.way = { from: goingNode(chain[0]), dirs: chain.flatMap(k => this.seg(k)!.dirs) };
           return answer;
         }
         if (!left.size) return answer;
@@ -365,14 +367,7 @@ export class Track {
         const d = (seg.dir + t) & 7;
         if (a[d] && this.canPass(n, d)) offer(going(n, d), at, g, startOf.get(g)!);
       }
-      // Turning round needs room for the whole train, at a platform or a dead end.
-      if (seg.len >= q.length) {
-        const dead = this.degree(n) === 1 && !this.stopAt.get(n)?.some(s => s.kind === 'depot');
-        if (dead || seg.platform) {
-          const b = going(n, back(seg.dir));
-          if (!done.has(b) && at + 8 + seg.len < (cost.get(b) ?? Infinity)) { flips.add(b); offer(b, at + 8, g, startOf.get(g)!); }
-        }
-      }
+      // Trains never go backwards, so the end of a line is the end of the way.
     }
     return answer;
   }

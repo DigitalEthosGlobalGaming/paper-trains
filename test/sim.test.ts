@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { endOf, placeAt, speedAt, timeAt } from '../src/sim/motion.ts';
 import { compile } from '../src/sim/routine.ts';
 import { Sim } from '../src/sim/sim.ts';
-import { firstLine, game, going, must, nodeOnLine, TWO } from './helpers.ts';
+import { platformEnd } from '../src/sim/track.ts';
+import { firstLine, game, going, lay, must, node, nodeOnLine, step, TWO } from './helpers.ts';
 
 describe('motion', () => {
   const m = { t: 2, s: 5, v: 0, a: 1.5, b: 2, m: 4, x: 45 };
@@ -66,7 +67,7 @@ describe('a first line', () => {
   });
   it('raises a flag for a missing way, and drops it once it is mended', () => {
     const { s, p, depot } = firstLine();
-    const cut = [...s.track.edges.values()].filter(e => e.owner === p.id)[14];
+    const cut = [...s.track.edges.values()].filter(e => e.owner === p.id)[8];
     must(s, p, { k: 'remove', edges: [cut.k], signals: [], stops: [] });
     must(s, p, { k: 'buy', depot, engine: 'steam1', cars: ['coach'], routine: "go('Cindermoor')\nload until full or 5s\ngo('Thistleford')\nunload until empty", on: true });
     s.advance(5);
@@ -81,7 +82,24 @@ describe('a first line', () => {
     const { s, p, depot } = firstLine();
     must(s, p, { k: 'buy', depot, engine: 'steam1', cars: ['coach'], routine: "go('Cindermoor')", on: true });
     s.advance(4);
-    expect(s.command(p.id, { k: 'remove', edges: [...s.track.edges.keys()], signals: [], stops: [] })).toBeTypeOf('string');
+    const t = [...s.trains.values()][0], under = t.path.n[Math.max(0, t.path.c.findIndex(c => c >= placeAt(t.motion, s.now)) - 1)];
+    must(s, p, { k: 'remove', edges: [...s.track.edges.keys()], signals: [], stops: [] });
+    expect(s.track.adj.has(under)).toBe(true);
+  });
+  it('is no use to a train without a loop, because trains don’t reverse', () => {
+    const { s, p, a, b } = firstLine(false);
+    const depot = (must(s, p, { k: 'stop', kind: 'depot', node: node(8, 22), dir: 0 }) as { id: number }).id;
+    lay(s, p, step(node(8, 22), 0), a.node);
+    must(s, p, { k: 'buy', depot, engine: 'steam1', cars: ['coach'], routine: "go('Cindermoor')\ngo('Thistleford')", on: true });
+    s.advance(60);
+    const t = [...s.trains.values()][0];
+    expect([t.here, t.flag?.msg]).toEqual([b.id, expect.anything()]);
+    expect(t.flag?.msg).toContain('Trains don\'t reverse');
+    // A loop there lets it come home by itself. With none at home, that's as far as it gets.
+    lay(s, p, platformEnd(b), step(a.node, 0));
+    s.advance(200);
+    expect(t.here).toBe(a.id);
+    expect(t.flag?.msg).toContain('Cindermoor going forwards');
   });
 });
 
@@ -89,7 +107,7 @@ describe('signals', () => {
   it('split the line into blocks, one way or both ways', () => {
     const { s, p } = firstLine();
     p.has.push('block');
-    const n = nodeOnLine(s, p, 12);
+    const n = nodeOnLine(s, p, 6);
     const blocks = s.track.blocks.size;
     const [d] = n.dirs;
     must(s, p, { k: 'signal', at: going(n.node, d), kind: 'block' });
@@ -151,5 +169,64 @@ describe('sheets', () => {
     expect(s.asks(s.sheet(0, 1)!).price).toBeGreaterThan(price);
     expect(s.sheet(2, 0)).toBeDefined();
     expect(s.towns.size).toBeGreaterThan(2);
+  });
+});
+
+describe('what towns want', () => {
+  it('is never what they make, apart from people, and what they make feeds their own buildings', () => {
+    for (let seed = 1; seed < 6; seed++) {
+      const { s } = game(seed);
+      for (let i = 0; i < 9; i++) { const f = [...s.sheets.values()].find(x => !x.open)!; f.paid = 1e9; for (const [g, n] of s.asks(f).order) f.got[g] = n * 9; (s as unknown as { maybeOpen(f: unknown): void }).maybeOpen(f); }
+      s.advance(600);
+      for (const t of s.towns.values()) {
+        for (const g of Object.keys(t.shelf)) if (g !== 'passengers') expect(t.wait).not.toHaveProperty(g);
+        t.buildings.forEach((b, i) => { if (b.id === 'mill' && t.buildings.some(x => x.id === 'farm') && t.wait.flour!.n < 100) expect(t.runs[i]).toBe(true); });
+      }
+    }
+  });
+  it('people stay on where they got on, and never wait in a storage yard', () => {
+    const { s, p, depot } = firstLine();
+    must(s, p, { k: 'buy', depot, engine: 'steam1', cars: ['coach'], routine: "go('Thistleford')\nload until full\nunload until empty\nwait(1000s)", on: true });
+    s.advance(60);
+    const t = [...s.trains.values()][0];
+    expect(t.cars[0].n).toBe(10);
+    expect(t.made).toBe(0);
+    p.has.push('yard');
+    const n = nodeOnLine(s, p, 6, true), yard = must(s, p, { k: 'stop', kind: 'yard', node: n.node, dir: n.side }) as { id: number };
+    must(s, p, { k: 'routine', trains: [t.id], text: `go('${s.track.stops.get(yard.id)!.name}')\nunload until empty` });
+    s.advance(120);
+    expect(t.flag?.msg).toContain('won\'t wait in a storage yard');
+    expect(t.cars[0].n).toBe(10);
+  });
+});
+
+describe('getting started', () => {
+  it('gives one free train to someone who has spent everything', () => {
+    const { s, p, depot } = firstLine(), buy = (cars: 'coach'[]) => s.command(p.id, { k: 'buy', depot, engine: 'steam1', cars });
+    p.money = 30;
+    expect(buy(Array(5).fill('coach'))).toBeTypeOf('string');
+    expect(buy(['coach', 'coach'])).toBeTypeOf('object');
+    expect(p.money).toBe(30);
+    expect(buy(['coach'])).toBe('Not enough money');
+  });
+  it('charges for the first train when there’s money for it', () => {
+    const { s, p, depot } = firstLine();
+    p.money = 1000;
+    must(s, p, { k: 'buy', depot, engine: 'steam1', cars: ['coach'] });
+    expect(p.money).toBe(780);
+    p.money = 0;
+    expect(s.command(p.id, { k: 'buy', depot, engine: 'steam1', cars: ['coach'] })).toBe('Not enough money');
+  });
+  it('keeps new routine pieces back until they’ve been researched', () => {
+    const { s, p, depot } = firstLine();
+    expect(s.command(p.id, { k: 'research', what: 'if' })).toBeTypeOf('string');
+    p.got.coal = 100;
+    must(s, p, { k: 'buy', depot, engine: 'steam1', cars: ['coach', 'coach'], routine: TWO, on: true });
+    s.advance(120);
+    expect(p.done).toContain('coal100');
+    expect(p.has).not.toContain('if');
+    must(s, p, { k: 'research', what: 'if' });
+    expect(p.has).toContain('if');
+    expect(s.command(p.id, { k: 'research', what: 'block' })).toBeTypeOf('string');
   });
 });

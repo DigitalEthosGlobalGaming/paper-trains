@@ -18,9 +18,9 @@ export interface Good {
   colour: string;
 }
 export const GOODS: Record<GoodId, Good> = {
-  passengers: { name: 'Passengers', wagon: 'coach', value: 0.66, keeps: 50, colour: '#d29a36' },
-  mail: { name: 'Mail', wagon: 'mailvan', value: 0.78, keeps: 60, colour: '#efe7d4' },
-  coal: { name: 'Coal', wagon: 'hopper', value: 0.54, keeps: 200, colour: '#1e1a22' },
+  passengers: { name: 'Passengers', wagon: 'coach', value: 0.84, keeps: 50, colour: '#d29a36' },
+  mail: { name: 'Mail', wagon: 'mailvan', value: 0.96, keeps: 60, colour: '#efe7d4' },
+  coal: { name: 'Coal', wagon: 'hopper', value: 0.63, keeps: 200, colour: '#1e1a22' },
   logs: { name: 'Logs', wagon: 'flat', value: 0.57, keeps: 200, colour: '#94704b' },
   planks: { name: 'Planks', wagon: 'flat', value: 0.84, keeps: 200, colour: '#cbb08b' },
   grain: { name: 'Grain', wagon: 'hopper', value: 0.6, keeps: 160, colour: '#e0b34e' },
@@ -134,10 +134,10 @@ export const PAY = {
 };
 export const TRACK = {
   /** Money for each square. */
-  flat: 8, forest: 11, rock: 16, water: 34,
+  flat: 6, forest: 8, rock: 12, water: 26,
   /** For each square in the air, plus this much for each step up. */
-  bridge: 20, step: 3,
-  tunnel: 45,
+  bridge: 16, step: 2,
+  tunnel: 36,
   wire: 6,
   /** Steps of height a train needs to pass under something. */
   clear: 3,
@@ -150,7 +150,7 @@ export const COSTS = {
 export const FUEL_STOP = { holds: 60, first: 60 };
 export const YARD = { holds: 240 };
 export const SUBSTATION = { reach: 40 };
-export const START_MONEY = 40 * TRACK.flat + ENGINES.steam1.cost + 4 * WAGONS.coach.cost + COSTS.depot + 40;
+export const START_MONEY = 90 * TRACK.flat + ENGINES.steam1.cost + 4 * WAGONS.coach.cost + COSTS.depot + 40;
 
 export const SHEET = {
   size: 64,

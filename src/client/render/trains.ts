@@ -121,8 +121,7 @@ export class TrainView {
     const dry = w.fuelOf(t, m.s) <= 0 && ENGINES[t.engine].fuel !== 'wire', roll = m.s / 0.1;
     let last = NaN, tight = 0;
     for (let k = 0; k < n; k++) {
-      // Pushed from behind, the engine is the last thing in the row, and everything looks the other way.
-      const car = t.flip ? n - 2 - k : k - 1, at = m.s - 0.5 - k;
+      const car = k - 1, at = m.s - 0.5 - k;
       if (at < -0.45) continue;
       let yaw = this.pose(p, at, m, 0.31);
       const y = a.y + RIDE, pitch = Math.atan2(b.y, 0.62);
@@ -135,9 +134,8 @@ export class TrainView {
         const beat = m.v > 0.05 ? Math.sin(m.s * 5) * 0.012 : Math.sin(w.now * 2.6 + t.id) * 0.005, sag = dry ? 0.88 : 1;
         // Leaning back as it pulls away, and forward as it stops.
         const pull = Math.max(-1, Math.min(1, (m.v - (m.at || m.v)) / Math.max(dt, 0.004) / 3)); m.at = m.v; m.tip += (pull * 0.035 - m.tip) * Math.min(1, dt * 7);
-        const face = t.flip ? yaw + Math.PI : yaw, up = t.flip ? -pitch : pitch;
-        this.engines[t.engine][plain].push(x, y, z, face, tint, t.flip ? -roll : roll, 1, 1, 1, up + (t.flip ? -m.tip : m.tip) + (dry ? -0.05 : 0), t.flip ? -lean : lean, 1, sag + beat, 1);
-        this.smoke(t, m, x, y, z, face, dry, steam, dt);
+        this.engines[t.engine][plain].push(x, y, z, yaw, tint, roll, 1, 1, 1, pitch + m.tip + (dry ? -0.05 : 0), lean, 1, sag + beat, 1);
+        this.smoke(t, m, x, y, z, yaw, dry, steam, dt);
         if (t.state === 'flagged') this.flags.push(x, y + 0.75, z, 0, tint, w.now * 2.4, 1);
         if (this.selected.has(t.id) || this.hovered === t.id) this.rings.push(x, y + 1.5 + Math.sin(w.now * 4) * 0.08, z, -0.3 + Math.sin(w.now * 1.7) * 0.4, tint, 0, 1, 1, 1, 0, 0, this.selected.has(t.id) ? 1 : 0.7);
       } else {

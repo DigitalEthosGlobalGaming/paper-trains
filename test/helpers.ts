@@ -16,12 +16,14 @@ export function lay(s: Sim, p: Player, from: number, to: number, heading = -1) {
   if (!way) throw new Error('no way');
   must(s, p, { k: 'build', edges: way });
 }
-/** Track from Thistleford's right end to Cindermoor's left end, with a depot off to the side. */
-export function firstLine() {
+/** Track from Thistleford's right end to Cindermoor's left end, a loop round at each end, and a depot off to the side. */
+export function firstLine(round = true) {
   const g = game();
   const { s, p } = g;
   const [a, b] = [town(s, 'Thistleford'), town(s, 'Cindermoor')].map(t => s.track.stops.get(t.stops[0])!);
   lay(s, p, platformEnd(a), b.node);
+  if (!round) return { ...g, a, b, depot: 0 };
+  lay(s, p, platformEnd(b), a.node);
   const depot = must(s, p, { k: 'stop', kind: 'depot', node: step(a.node, 4), dir: 0 }) as { id: number };
   return { ...g, a, b, depot: depot.id };
 }

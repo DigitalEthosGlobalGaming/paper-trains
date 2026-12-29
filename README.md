@@ -11,6 +11,10 @@ npm start
 
 Then open http://localhost:8790 and choose **New world**. The first steps are shown as you go.
 
+## Keys worth knowing
+
+Trains only go forwards, so give every line a loop to come back by. `R` turns whatever you're placing and `Shift+R` turns it back. With track in hand, `R` and `F` raise and lower it. `T` picks the next kind of structure or signal, and `N` opens research. Change any of them in **Settings, Keys**.
+
 ## Playing alone
 
 Your world runs on your own computer, through the same server that friends would join. It's kept in the browser and saved every 30 seconds and when you leave. **Menu, Save to a file** makes a copy.

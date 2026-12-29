@@ -1,8 +1,8 @@
 /** The first ten minutes: one paper note at a time, an arrow on the table, and a ghost of what to build. */
 import * as T from 'three';
-import { going, node, nx, ny, nz, step } from '../../sim/grid.ts';
+import { back, going, node, nx, ny, nz, step } from '../../sim/grid.ts';
 import { findWay } from '../../sim/rules.ts';
-import type { Stop } from '../../sim/track.ts';
+import { isPlatform, platformEnd, type Stop } from '../../sim/track.ts';
 import type { Game } from '../game.ts';
 import { TrackView } from '../render/track.ts';
 import { button, div, fill, pic, span } from './dom.ts';
@@ -32,12 +32,27 @@ export class Guide {
       for (const p of plat(a()).flatMap(e)) for (const q of plat(b()).flatMap(e)) { const d = Math.hypot(nx(p) - nx(q), ny(p) - ny(q)); if (d < least) { least = d; best = [p, q]; } }
       return best;
     };
+    /** The other ends of the same two platforms. */
+    const far = () => { const e = ends(); return e && (e.map(n => { const s = w.track.stopAt.get(n)!.find(isPlatform)!; return n === s.node ? platformEnd(s) : s.node; }) as [number, number]); };
+    const find = (node: number, dir: number, targets: number[], fixed = false) => w.track.search({ starts: [{ node, dir, cost: 0, fixed }], via: [], targets, length: 3, wire: false, path: true, busy: [] });
+    /** Whether a train leaving one town forwards gets to the other, and then back again, still going forwards. */
+    const circles = () => {
+      const [x, y] = [a()?.stops ?? [], b()?.stops ?? []];
+      for (const s of plat(a())) for (const [n, d] of [[platformEnd(s), s.dir], [s.node, back(s.dir)]]) {
+        const out = find(n, d, y), q = out.way && w.track.stops.get(out.stop!)!;
+        if (q && find(out.way!.dirs.at(-1) === q.dir ? platformEnd(q) : q.node, out.way!.dirs.at(-1)!, x).way) return true;
+      }
+      return false;
+    };
     this.steps = [
       { title: 'Lay some track', picture: 'track', text: 'Choose Track, then drag from Thistleford’s platform to Cindermoor’s.', done: () => { const e = ends(); return !!e && this.joined(e[0], e[1]); },
         at: () => { const e = ends(); return e && spot(game.tools.tool === 'track' && (game.tools as unknown as { from?: number }).from !== undefined ? e[1] : e[0]); },
         ghost: () => { const e = ends(); return e && findWay(w.board, e[0], [nx(e[1]), ny(e[1])], 0); } },
+      { title: 'Loop it round', picture: 'track', text: 'Trains only go forwards, so they need a way to come back. Drag from the far end of Cindermoor’s platform to the far end of Thistleford’s.', done: circles,
+        at: () => { const e = far(); return e && spot(game.tools.tool === 'track' && (game.tools as unknown as { from?: number }).from !== undefined ? e[0] : e[1]); },
+        ghost: () => { const e = far(); return e && findWay(w.board, e[1], [nx(e[0]), ny(e[0])], 0); } },
       { title: 'Give it a home', picture: 'depot', text: 'Trains are put together in a depot. Choose Structures, and place one a few squares from the line.', done: () => !!depot(), at: () => { const e = ends(); return e && { x: (nx(e[0]) + nx(e[1])) / 2 - 3, y: 0.6, z: (ny(e[0]) + ny(e[1])) / 2 + 5 }; } },
-      { title: 'Join them up', picture: 'track', text: 'Drag track from the depot’s doors on to your line. Trains can’t take sharp corners, so come in at a slant.', done: () => { const d = depot(), e = ends(); return !!d && !!e && this.joined(d.node, e[0]); }, at: () => { const d = depot(); return d && spot(step(d.node, d.dir)); } },
+      { title: 'Join them up', picture: 'track', text: 'Drag track from the depot’s doors on to your line. Trains can’t take sharp corners, so come in at a slant.', done: () => { const d = depot(); return !!d && !!find(d.node, d.dir, plat(a()).map(s => s.id), true).way; }, at: () => { const d = depot(); return d && spot(step(d.node, d.dir)); } },
       { title: 'Buy a train', picture: 'steam1', text: 'Click the depot. Pick the little engine and two coaches.', done: () => mine().length > 0, at: () => { const d = depot(); return d && spot(d.node); } },
       { title: 'Tell it where to go', picture: 'passengers', text: 'Click your train, then click the routine on its card to open the routine editor.', done: () => mine().some(t => t.on), at: () => { const t = mine()[0], m = t && game.scene.trains.middle(t.id); return m && { ...m, y: m.y + 1.6 }; } },
       { title: 'Watch it earn', picture: 'coin', text: 'People pay when they arrive. Quick trips over a long way pay best.', done: () => !!w.me?.done.includes('first') },

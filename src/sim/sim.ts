@@ -12,7 +12,7 @@ import { endOf, placeAt, speedAt, still, timeAt, type Motion } from './motion.ts
 import { lockText, planSignal, planStop, planTrack, standsOn, stopCost } from './rules.ts';
 import { compile, goodNamed, guess, hasTime, NEAR, type Expr, type Program } from './routine.ts';
 import { Ground, makeLand } from './terrain.ts';
-import { isPlatform, platformEnd, Track, TOWN_OWNED, type Answer, type Ask, type Block, type Edge, type Leg, type Signal, type Start, type Stop } from './track.ts';
+import { isPlatform, platformEnd, Track, TOWN_OWNED, type Answer, type Ask, type Block, type Edge, type Signal, type Start, type Stop } from './track.ts';
 import { chooseIndustries, GATE, gateAt, gateRects, planTown, SIDES, townName, townRect, type Placed, type Sheet, type TownPlan } from './world.ts';
 
 /** An amount that drains or fills steadily, so nobody has to keep counting it. */
@@ -48,8 +48,6 @@ export interface Train {
   stored: boolean;
   path: Path;
   motion: Motion;
-  /** The engine is pushing from behind. */
-  flip: boolean;
   /** Fraction of a tank when the front was at `fs`. */
   fuel: number; fs: number;
   flag?: { line: number; msg: string; jam?: boolean };
@@ -57,7 +55,6 @@ export interface Train {
   made: number; spent: number;
   recent: number[];
   // Below here is the server's business.
-  legs: Leg[];
   goal: number;
   /** How far along the path its signals let it go, as a place on the path. */
   ai: number;
@@ -479,7 +476,8 @@ export class Sim {
   /** Where the front should stop at the end of this part of the way. */
   private endPoint(t: Train) {
     const end = t.path.c.at(-1)!;
-    if (t.legs.length || !t.goal) return end;
+    // With nowhere to go, a train at a stop stays just where it is.
+    if (!t.goal) return t.here ? this.head(t) : end;
     const s = this.track.stops.get(t.goal);
     if (s && isPlatform(s)) return end - (s.length - this.size(t)) / 2;
     return s?.kind === 'depot' ? end + this.size(t) : end;
@@ -528,7 +526,7 @@ export class Sim {
     if (t.ai < t.path.n.length - 1 && !t.hold && s >= this.decideAt(t) - EPS) this.extend(t, l);
     const m = t.motion;
     if (this.now >= endOf(m) - EPS && s >= m.x - EPS) {
-      if (t.ai >= t.path.n.length - 1 && s >= this.endPoint(t) - EPS) return this.arrive(t, l);
+      if (t.goal && t.ai >= t.path.n.length - 1 && s >= this.endPoint(t) - EPS) return this.arrive(t, l);
       if (l.halt) { l.halt = false; return this.run(t, l); }
       if (t.hold) { if (t.state === 'moving') this.setState(t, 'stopped'); if (l.prog?.whens.length || t.state !== 'flagged') this.settled(t, l); return; }
       if (l.waitOn) { if (t.state !== 'signal') { t.since = this.now; this.setState(t, 'signal'); this.jam(t); } return; }
@@ -604,7 +602,6 @@ export class Sim {
   private lost(t: Train, l: Live) {
     const p = t.path;
     p.n.length = t.ai + 1; p.c.length = t.ai + 1; p.d.length = t.ai;
-    t.legs = [];
     t.goal = 0;
     this.tell(t, NEW.path);
     t.hold = true;
@@ -613,16 +610,6 @@ export class Sim {
   }
 
   private arrive(t: Train, l: Live) {
-    if (t.legs.length) {
-      const leg = t.legs.shift()!;
-      this.turnBack(t);
-      const keep = t.motion.s;
-      this.setPath(t, [leg.from], [], leg.dirs, keep, 0);
-      this.rehold(t, l);
-      this.replan(t);
-      this.extend(t, l);
-      return this.poke(t.id);
-    }
     const s = this.track.stops.get(t.goal);
     l.halt = false;
     if (t.state === 'flagged') { t.flag = undefined; this.setState(t, 'thinking'); }
@@ -641,7 +628,6 @@ export class Sim {
     t.fs = 0;
     t.path = { n: [depot.node], d: [], c: [0] };
     t.ai = 0;
-    t.flip = false;
     t.motion = still(this.now, 0);
     this.tell(t, NEW.all);
   }
@@ -652,23 +638,20 @@ export class Sim {
     for (const h of held) this.release(t, l, h.block);
     l.mver++;
   }
-  /** Swaps front and back. The engine stays where it is, and pushes. */
-  private turnBack(t: Train) {
-    const s = this.head(t), p = t.path, tail = s - this.size(t);
+  /** Trains used to be able to push. One saved while it was pushing is put the right way round, engine first, and thinks again. */
+  private righted(t: Train) {
+    const s = this.head(t), p = t.path, tail = Math.max(p.c[0], s - this.size(t));
     let hi = this.indexAt(t, s);
     if (p.c[hi] < s - EPS && hi < p.n.length - 1) hi++;
-    const lo = Math.max(0, this.indexAt(t, Math.max(p.c[0], tail)));
-    const n = p.n.slice(lo, hi + 1).reverse(), d = p.d.slice(lo, hi).reverse().map(back);
-    const c = [0];
+    const lo = this.indexAt(t, tail), n = p.n.slice(lo, hi + 1).reverse(), d = p.d.slice(lo, hi).reverse().map(back), c = [0];
     for (const x of d) c.push(c.at(-1)! + len(x));
     t.fuel = this.fuelAt(t, s);
     t.path = { n, d, c };
-    t.flip = !t.flip;
-    const front = p.c[hi] - tail;
-    t.fs = front;
-    t.motion = still(this.now, front);
+    t.fs = p.c[hi] - tail;
+    t.motion = still(this.now, t.fs);
     t.ai = n.length - 1;
-    this.tell(t, NEW.path | NEW.motion | NEW.state);
+    t.goal = 0;
+    if (t.state === 'moving' || t.state === 'signal') t.state = t.on ? 'thinking' : 'stopped';
   }
   /** Joins more track on to a path, dropping what's behind the train. */
   private setPath(t: Train, n: number[], d: number[], dirs: number[], s: number, c0: number) {
@@ -773,7 +756,7 @@ export class Sim {
     t.vm.todo.sort((a, b) => a - b);
     if (!fresh || arrived || t.vm.ret >= 0) return;
     // Breaks off a journey. It'll be taken up again afterwards.
-    if (t.state === 'moving' || t.state === 'signal') { t.legs = []; t.goal = 0; l.memo.clear(); this.rest(t, l, 0); t.hold = true; }
+    if (t.state === 'moving' || t.state === 'signal') { t.goal = 0; l.memo.clear(); this.rest(t, l, 0); t.hold = true; }
   }
   private onWake(t: Train, l: Live) {
     if (!t.on) return;
@@ -840,12 +823,11 @@ export class Sim {
   }
 
   private rolling(t: Train) { return !t.stored && t.motion.x - this.head(t) > EPS; }
-  /** Stops as soon as it can, then thinks again. Standing still it could also go back the way it came. */
+  /** Stops as soon as it can, then thinks again. */
   private stand(t: Train, l: Live) {
     const i = this.indexAt(t, l.fork);
     l.memo.clear();
     if (t.path.c[i] < this.head(t) + EPS) return this.rest(t, l, THINK);
-    t.legs = [];
     t.goal = 0;
     this.setPath(t, t.path.n.slice(0, i + 1), t.path.d.slice(0, i), [], this.head(t), t.path.c[0]);
     this.rehold(t, l, l.fork);
@@ -879,7 +861,7 @@ export class Sim {
     for (const b of this.track.blocks.values()) if (b.holders.length && !b.holders.includes(t.id)) out.push(b.id);
     return out;
   }
-  /** The places a train could set off from: ahead, or behind if it's standing still. */
+  /** The places a train could set off from: always ahead, because trains don't reverse. */
   private starts(t: Train, l: Live): Start[] {
     if (t.stored) { const s = this.track.stops.get(t.here)!; return [{ node: s.node, dir: s.dir, cost: 0, fixed: true }]; }
     const p = t.path, s = this.head(t), v = speedAt(t.motion, this.now);
@@ -893,12 +875,7 @@ export class Sim {
     if (!moving && p.c[hi] < s - EPS && hi < p.n.length - 1) hi++;
     // Still in the depot's doorway.
     if (!hi) return [{ node: p.n[0], dir: p.d[0], cost: 0, fixed: true }];
-    const out: Start[] = [{ node: p.n[hi], dir: p.d[hi - 1], cost: Math.max(0, p.c[hi] - s) }];
-    if (!moving && s - this.size(t) > p.c[0] - 1e-3) {
-      const tail = Math.max(p.c[0], s - this.size(t)), lo = this.indexAt(t, tail);
-      out.push({ node: p.n[lo], dir: back(p.d[lo]), cost: tail - p.c[lo] + (t.here ? 4 : 60) });
-    }
-    return out;
+    return [{ node: p.n[hi], dir: p.d[hi - 1], cost: Math.max(0, p.c[hi] - s) }];
   }
   private question(t: Train, l: Live, targets: number[], path: boolean): Ask {
     return { starts: this.starts(t, l), via: path ? l.via : [], targets, length: this.size(t), wire: ENGINES[t.engine].fuel === 'wire', path, busy: path ? this.busy(t) : [] };
@@ -921,18 +898,18 @@ export class Sim {
     const key = 'p' + targets.join() + '/' + l.via.join();
     const a = this.known(t, l, key);
     if (!a) throw new Need(this.question(t, l, targets, true), key);
-    if (!a.legs) {
+    if (!a.way) {
       if (this.rolling(t)) throw new Halt();
       const name = this.nameOf(place), stops = targets.map(i => this.track.stops.get(i)!);
       const most = Math.max(...stops.map(s => (isPlatform(s) ? s.length : 99)));
       if (most < this.size(t)) throw new Fail(`this train is ${this.size(t)} long. ${name}'s platform takes ${most}.`);
-      throw new Fail(ENGINES[t.engine].fuel === 'wire' ? `no wired track from here to ${name}.` : `no track from here to ${name}.`);
+      if (ENGINES[t.engine].fuel !== 'wire' && this.track.joined(t.stored ? this.track.stops.get(t.here)!.node : t.path.n[this.indexAt(t, this.head(t))], stops.map(s => s.node))) throw new Fail(`it can't get to ${name} going forwards. Trains don't reverse, so lay track that loops round.`);
+      throw new Fail(ENGINES[t.engine].fuel === 'wire' ? `no wired way forwards from here to ${name}.` : `no track from here to ${name}.`);
     }
     t.here = 0;
     t.hold = false;
     t.goal = a.stop!;
-    const [leg, ...rest] = a.legs;
-    t.legs = rest;
+    const leg = a.way;
     if (t.stored) {
       t.stored = false;
       t.motion = still(this.now, 0);
@@ -942,11 +919,9 @@ export class Sim {
       this.tell(t, NEW.all);
       this.check(this.players.get(t.owner)!);
     } else {
-      const start = l.memo.get(key)!.start;
-      if (start === 1) this.turnBack(t);
       const s = this.head(t), p = t.path;
       const moving = speedAt(t.motion, this.now) > EPS || t.motion.x - s > EPS;
-      let hi = moving ? this.indexAt(t, l.fork) : start === 1 ? p.n.length - 1 : this.indexAt(t, s);
+      let hi = moving ? this.indexAt(t, l.fork) : this.indexAt(t, s);
       if (!moving && p.c[hi] < s - EPS && hi < p.n.length - 1) hi++;
       if (p.n[hi] !== leg.from) { l.memo.clear(); throw new Need(this.question(t, l, targets, true), key); }
       const far = moving ? l.fork : s;
@@ -1070,7 +1045,7 @@ export class Sim {
       if (score > high || (score === high && far < near)) [best, high, near] = [p.v, score, far];
     }
     if (best === undefined && places.length && !now && this.rolling(t)) throw new Halt();
-    if (best === undefined) throw new Fail(places.length ? `no track from here to anywhere with ${what}.` : `nowhere deals in ${what} yet.`);
+    if (best === undefined) throw new Fail(places.length ? `no way forwards from here to anywhere with ${what}.` : `nowhere deals in ${what} yet.`);
     return best;
   }
 
@@ -1548,7 +1523,7 @@ export class Sim {
     const count = [...this.trains.values()].filter(t => t.owner === owner).length + 1;
     const t: Train = {
       id, owner, name: name?.replace(/['"#\n]/g, '').trim().slice(0, 24) || `Train ${count}`, engine, cars: cars.map(kind => ({ kind, n: 0, lots: [] })), routine, on: false, state: 'stored', here: depot.id, stored: true,
-      path: { n: [depot.node], d: [], c: [0] }, motion: still(this.now, 0), flip: false, fuel: 1, fs: 0, line: 0, made: 0, spent: 0, recent: [0], legs: [], goal: 0, ai: 0, hold: false,
+      path: { n: [depot.node], d: [], c: [0] }, motion: still(this.now, 0), fuel: 1, fs: 0, line: 0, made: 0, spent: 0, recent: [0], goal: 0, ai: 0, hold: false,
       vm: { pc: 0, ret: -1, vars: {}, was: [], todo: [], t0: -1, wake: 0 }, since: 0,
     };
     this.trains.set(id, t);
@@ -1565,7 +1540,6 @@ export class Sim {
     l.via = [];
     l.ask = undefined;
     l.vver++;
-    t.legs = [];
     if (t.goal && !t.stored) { t.goal = 0; t.hold = true; this.replan(t); }
     if (t.on && t.state !== 'flagged' && !t.stored) { this.setState(t, 'thinking'); this.rest(t, l, THINK); } else if (t.on && t.state !== 'flagged') this.rest(t, l, THINK);
   }
@@ -1602,8 +1576,11 @@ export class Sim {
     s.ops = [];
     s.track.settle();
     for (const t of d.towns) { s.towns.set(t.id, t); s.setFlows(t); s.index(t); }
-    for (const { via, ...t } of d.trains) {
+    for (const { via, flip, legs, ...t } of d.trains as (typeof d.trains[number] & { flip?: boolean; legs?: unknown[] })[]) {
       s.trains.set(t.id, t);
+      if (!t.stored && flip) s.righted(t);
+      // It was going somewhere to turn round, which it can't do any more.
+      else if (!t.stored && legs?.length) { t.goal = 0; t.hold = true; t.state = t.on ? 'thinking' : 'stopped'; }
       const l: Live = { held: [], mver: 0, vver: 0, memo: new Map(), via, fork: 0 };
       s.live.set(t.id, l);
       l.prog = compile(t.routine, new Set(s.players.get(t.owner)!.has)).program;

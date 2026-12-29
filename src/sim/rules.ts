@@ -244,8 +244,9 @@ export function findWay(b: Board, from: number, to: [number, number], up: number
     closed.add(g);
     const n = goingNode(g), d = goingDir(g);
     if (nx(n) === tx && ny(n) === ty && nz(n) === goal) {
-      if (meets(b, n, d)) return trace(g);
-      if (!square) { square = trace(g); most = tries + 5000; }
+      // Running through a platform to its far end adds nothing, so look for a way in from outside first.
+      if (meets(b, n, d) && !(prev.get(g) !== -1 && b.track.edgeAt(n, back(d)))) return trace(g);
+      if (!square) { square = trace(g); most = tries + 12000; }
       continue;
     }
     expand(n, [d, (d + 1) & 7, (d - 1) & 7], cost.get(g)!, g, d);

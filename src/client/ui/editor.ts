@@ -30,7 +30,7 @@ export function wordsFor(s: string): { text: string; family: string; indent: num
   const l = readLine(s);
   if (typeof l === 'string') return { text: s.trim(), family: 'torn', indent: 0 };
   if (l.kind === 'blank') return;
-  const e = l.e ? show(l.e).replace(/'/g, '') : '';
+  const e = l.e ? show(l.e).replace(/closest\('(\w+)'\)/g, 'the closest $1').replace(/most_(waiting|wanted)\('(\w+)'\)/g, 'most $1 $2').replace(/'/g, '') : '';
   return { text: l.kind === 'comment' ? l.note : [WORDS[l.kind], l.what && l.kind !== 'let' ? GOODS[l.what as GoodId]?.name.toLowerCase() : l.what, l.kind === 'load' || l.kind === 'unload' || l.until ? 'until' : l.kind === 'let' ? 'as' : '', e].filter(Boolean).join(' '), family: FAMILY[l.kind], indent: l.indent };
 }
 const parse = (s: string): Expr | undefined => { const l = readLine(`wait until ${s}`); return typeof l === 'string' ? undefined : l.e; };

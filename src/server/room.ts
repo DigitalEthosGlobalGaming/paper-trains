@@ -173,7 +173,7 @@ export class Room {
     const o: WireTrain = { id: t.id };
     if (w & NEW.info) o.i = { owner: t.owner, name: t.name, engine: t.engine, cars: t.cars.map(c => c.kind), routine: t.routine };
     if (w & NEW.path) o.p = packPath(t.path);
-    if (w & (NEW.motion | NEW.path)) { const m = t.motion; o.m = [m.t, m.s, m.v, m.a, m.b, m.m, m.x, t.fuel, t.fs, Number(t.flip), Number(t.stored)]; }
+    if (w & (NEW.motion | NEW.path)) { const m = t.motion; o.m = [m.t, m.s, m.v, m.a, m.b, m.m, m.x, t.fuel, t.fs, Number(t.stored)]; }
     if (w & NEW.cargo) o.g = t.cars.map(c => [c.good ?? '', c.n]);
     if (w & NEW.state) o.s = { on: t.on, state: t.state, here: t.here, line: t.line, ...(t.flag ? { flag: { ...t.flag } } : {}), made: Math.round(t.made), spent: Math.round(t.spent), recent: Math.round(t.recent.reduce((a, b) => a + b, 0)) };
     return o;

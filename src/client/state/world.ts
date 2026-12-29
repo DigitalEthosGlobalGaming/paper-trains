@@ -13,7 +13,7 @@ import { unpackEdge, unpackMotion, unpackPath, type Delta, type ToClient, type T
 import type { Link } from '../net/link.ts';
 import { Playhead } from './playhead.ts';
 
-interface Turn { t: number; path: Path; motion: Motion; fuel: number; fs: number; flip: boolean; stored: boolean }
+interface Turn { t: number; path: Path; motion: Motion; fuel: number; fs: number; stored: boolean }
 export interface Carriage { kind: WagonId; good?: GoodId; n: number }
 /** A train as this screen knows it. */
 export interface Seen extends Turn {
@@ -180,7 +180,7 @@ export class World {
     let t = this.trains.get(w.id);
     if (!t) {
       if (!w.i || !w.p || !w.m) return;
-      t = { id: w.id, owner: 0, name: '', engine: 'steam1', cars: [], routine: '', on: false, state: 'stored', here: 0, line: 0, made: 0, spent: 0, recent: 0, next: [], jumps: 0, t: 0, path: { n: [], d: [], c: [] }, motion: still(0, 0), fuel: 1, fs: 0, flip: false, stored: true };
+      t = { id: w.id, owner: 0, name: '', engine: 'steam1', cars: [], routine: '', on: false, state: 'stored', here: 0, line: 0, made: 0, spent: 0, recent: 0, next: [], jumps: 0, t: 0, path: { n: [], d: [], c: [] }, motion: still(0, 0), fuel: 1, fs: 0, stored: true };
       this.trains.set(w.id, t);
       first = true;
     }
@@ -188,7 +188,7 @@ export class World {
     if (w.g) w.g.forEach(([g, n], i) => { const c = t!.cars[i]; if (c) { c.good = g || undefined; c.n = n; } });
     if (w.m) {
       const last = t.next.at(-1) ?? t;
-      const turn: Turn = { t: w.m[0], path: w.p ? unpackPath(w.p) : last.path, motion: unpackMotion(w.m), fuel: w.m[7], fs: w.m[8], flip: !!w.m[9], stored: !!w.m[10] };
+      const turn: Turn = { t: w.m[0], path: w.p ? unpackPath(w.p) : last.path, motion: unpackMotion(w.m), fuel: w.m[7], fs: w.m[8], stored: !!w.m[9] };
       if (first) Object.assign(t, turn); else t.next.push(turn);
     }
     if (w.s) { t.on = w.s.on; t.state = w.s.state; t.here = w.s.here; t.line = w.s.line; t.flag = w.s.flag; t.made = w.s.made; t.spent = w.s.spent; t.recent = w.s.recent; }

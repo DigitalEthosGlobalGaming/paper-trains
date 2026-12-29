@@ -14,7 +14,7 @@ const go = (c: Command) => { const r = sim.command(me.id, c); if (typeof r === '
 const done = new Set<string>();
 const run = (seconds: number) => { const to = sim.now + seconds; while (sim.now < to) { sim.advance(Math.min(to, sim.now + 1)); for (const m of me.done) if (!done.has(m)) { done.add(m); log(`** ${MILESTONES.find(x => x.id === m)!.name}`); } } };
 const until = (what: string, f: () => boolean, most = 3600) => { const to = sim.now + most; while (!f() && sim.now < to) run(1); log(f() ? what : `gave up waiting: ${what}`); return f(); };
-const lay = (a: [number, number], b: [number, number], heading = -1) => { const e = findWay(board, node(...a), b, 0, false, heading); if (!e) return log(`!! no way ${a} ${b}`); go({ k: 'build', edges: e }); };
+const lay = (a: [number, number], b: [number, number], heading = -1, apart = false) => { const e = findWay(board, node(...a), b, 0, false, heading, apart); if (!e) return log(`!! no way ${a} ${b}`); go({ k: 'build', edges: e }); };
 const depot = (x: number, y: number, d: number) => (go({ k: 'stop', kind: 'depot', node: node(x, y), dir: d }) as { id: number }).id;
 const buy = (d: number, engine: EngineId, cars: WagonId[], name: string, routine: string) => (go({ k: 'buy', depot: d, engine, cars, name, routine, on: true }) as { id: number } | undefined)?.id;
 const price = (e: EngineId, c: WagonId[]) => ENGINES[e].cost + c.reduce((a, w) => a + WAGONS[w].cost, 0);
@@ -23,7 +23,8 @@ const flags = () => { for (const t of sim.trains.values()) if (t.flag) log(`!! $
 
 console.log(' time   money');
 log('starts');
-lay([16, 22], [44, 37], 0);
+lay([16, 22], [44, 37], 0); lay([50, 37], [10, 22]);
+log('track laid, with a loop at each end');
 const d1 = depot(20, 34, 0); lay([21, 34], near(33, 34), 0);
 const fuel = 'coalstop';
 void fuel;
@@ -37,18 +38,18 @@ until('a fuel stop', () => me.money >= 125);
 const stop = [...sim.track.stops.values()].find(s => s.kind === 'fuel')!;
 go({ k: 'routine', trains: [t1], text: pass + `\n    refuel('${stop.name}')` });
 // The second platform of each town gets its own line.
-until('money for a second line', () => me.money >= 300 + price('steam1', ['hopper', 'hopper', 'hopper']) + 110);
-lay([50, 39], [60, 28], 0);
-const d2 = depot(52, 44, 0); lay([53, 44], near(56, 36), 0);
-buy(d2, 'steam1', ['hopper', 'hopper', 'hopper'], 'Coal', `loop:\n    go('Cindermoor')\n    load 'coal' until full\n    go('East gate')\n    unload until empty`);
+until('money for a second line', () => me.money >= 300 + price('steam1', ['hopper', 'hopper', 'hopper']) + 440);
+lay([50, 39], [36, 60], -1, true); lay([28, 60], [44, 39], -1, true);
+const d2 = depot(58, 48, 2); lay([58, 49], [36, 60], 2);
+buy(d2, 'steam1', ['hopper', 'hopper', 'hopper'], 'Coal', `loop:\n    go('Cindermoor')\n    load 'coal' until full\n    go('South gate')\n    unload until empty`);
 flags();
 log('coal train running');
-const s = sim.sheet(1, 0)!;
-until('the east sheet has its coal', () => (s.got.coal ?? 0) >= sim.asks(s).order[0][1]);
+const s = sim.sheet(0, 1)!;
+until('the south sheet has its coal', () => (s.got.coal ?? 0) >= sim.asks(s).order[0][1]);
 flags();
-until('the east sheet is paid for', () => me.money >= sim.asks(s).price - s.paid);
-go({ k: 'give', sx: 1, sy: 0, money: 1e6 });
-log(`east sheet open: ${s.open}. ${[...sim.towns.values()].filter(t => t.sx === 1).map(t => `${t.name}: ${t.buildings.map(b => b.id)}`)}`);
+until('the south sheet is paid for', () => me.money >= sim.asks(s).price - s.paid);
+go({ k: 'give', sx: 0, sy: 1, money: 1e6 });
+log(`south sheet open: ${s.open}. ${[...sim.towns.values()].filter(t => t.sy === 1).map(t => `${t.name}: ${t.buildings.map(b => b.id)}`)}`);
 run(300);
 flags();
 for (const t of sim.trains.values()) log(`${t.name} made ${Math.round(t.made)}, cost ${Math.round(t.spent)}, in the last few minutes ${Math.round(t.recent.reduce((a, b) => a + b, 0))}, fuel ${Math.round(t.fuel * 100)}%`);

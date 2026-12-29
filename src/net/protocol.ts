@@ -15,7 +15,7 @@ export interface WireTrain {
   id: number;
   i?: { owner: number; name: string; engine: EngineId; cars: string[]; routine: string };
   p?: WirePath;
-  m?: [t: number, s: number, v: number, a: number, b: number, m: number, x: number, fuel: number, fs: number, flip: number, stored: number];
+  m?: [t: number, s: number, v: number, a: number, b: number, m: number, x: number, fuel: number, fs: number, stored: number];
   g?: [GoodId | '', number][];
   s?: { on: boolean; state: Train['state']; here: number; line: number; flag?: Train['flag']; made: number; spent: number; recent: number };
 }
