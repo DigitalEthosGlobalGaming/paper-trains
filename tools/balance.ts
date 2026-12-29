@@ -13,7 +13,7 @@ const clock = () => `${String(Math.floor(sim.now / 60)).padStart(3)}:${String(Ma
 const log = (s: string) => console.log(`${clock()}  ${String(Math.round(me.money)).padStart(6)}  ${s}`);
 const go = (c: Command) => { const r = sim.command(me.id, c); if (typeof r === 'string') { log(`!! ${c.k}: ${r}`); return undefined; } return r ?? {}; };
 const done = new Set<string>();
-const run = (seconds: number) => { const to = sim.now + seconds; while (sim.now < to) { sim.advance(Math.min(to, sim.now + 1)); for (const m of me.done) if (!done.has(m)) { done.add(m); log(`** ${needText(MILESTONE[m], false)}`); } } };
+const run = (seconds: number) => { const to = sim.now + seconds; while (sim.now < to) { sim.advance(Math.min(to, sim.now + 1)); for (const m of me.waiting) if (!done.has(m)) { done.add(m); log(`** ${needText(MILESTONE[m], false)}`); } sim.command(me.id, { k: 'claim' }); } };
 const until = (what: string, f: () => boolean, most = 3600) => { const to = sim.now + most; while (!f() && sim.now < to) run(1); log(f() ? what : `gave up waiting: ${what}`); return f(); };
 const lay = (a: [number, number], b: [number, number], heading = -1, apart = false) => { const e = findWay(board, node(...a), b, 0, false, heading, apart); if (!e) return log(`!! no way ${a} ${b}`); go({ k: 'build', edges: e }); };
 const depot = (x: number, y: number, d: number) => (go({ k: 'stop', kind: 'depot', node: node(x, y), dir: d }) as { id: number }).id;

@@ -1,7 +1,8 @@
 /** Everything around the edge of the screen: money and warnings, the building tray, lists, books and settings. */
-import { BUILDINGS, DECOR, DECOR_IDS, ENGINE_IDS, ENGINES, GOOD_IDS, GOODS, LIVERIES, WAGON_IDS, WAGONS, type BuildingId } from '../../sim/data.ts';
+import { TERRAIN, BUILDINGS, DECOR, DECOR_IDS, ENGINE_IDS, ENGINES, GOOD_IDS, GOODS, LIVERIES, WAGON_IDS, WAGONS, type BuildingId } from '../../sim/data.ts';
 import { open, owns, rewardText, STATIONS, type Milestone } from '../../sim/progress.ts';
-import { bookPage, sticker, title } from './book.ts';
+import { prestigeIcon } from './art.ts';
+import { bookPage, reward, sticker, title } from './book.ts';
 import { Research } from './research.ts';
 import type { Game } from '../game.ts';
 import { ACTIONS, bind, change, keyName, keyOf, onSetting, setting, SETTINGS, unbindAll, type Setting, GRAPHICS, graphics, tune } from '../settings.ts';
@@ -9,14 +10,14 @@ import type { Seen } from '../state/world.ts';
 import { RELEASES, VERSION } from '../releases.ts';
 import { bar, button, div, el, fill, icon, money, pic, span } from './dom.ts';
 import { picture } from './icons.ts';
-import { BUILT, KINDS, type Tool } from './tools.ts';
+import { BUILT, KINDS, SHAPES, type Tool } from './tools.ts';
 import { codeIn } from '../../net/code.ts';
 import { doing, inTrouble } from './cards.ts';
 import { invitePage } from './invite.ts';
 
 type Filter = 'all' | 'waiting' | 'flagged' | 'fuel' | 'losing';
 const FILTERS: [Filter, string][] = [['all', 'All'], ['waiting', 'Waiting'], ['flagged', 'Flagged'], ['fuel', 'Low fuel'], ['losing', 'Losing money']];
-const TRAY: [Tool, string, string][] = [['track', 'Track', 'track'], ['signals', 'Signals', 'signals'], ['structures', 'Structures', 'structure'], ['wires', 'Wires', 'wire'], ['copy', 'Copy', 'copy'], ['decor', 'Decorate', 'flowers'], ['remove', 'Remove', '']];
+const TRAY: [Tool, string, string][] = [['track', 'Track', 'track'], ['signals', 'Signals', 'signals'], ['structures', 'Structures', 'structure'], ['wires', 'Wires', 'wire'], ['copy', 'Copy', 'copy'], ['decor', 'Decorate', 'flowers'], ['land', 'Ground', 'land'], ['remove', 'Remove', '']];
 
 /** The version in the bottom left corner. Clicking it opens what's new. */
 export const versionTag = (act: () => void) => button(`Version ${VERSION}`, act, 'version', { title: 'What’s new' });
@@ -47,7 +48,7 @@ export class Hud {
     this.saying.hidden = this.stage.hidden = true;
     const top = (name: string, label: string, act: () => void, image: Node) => { const b = button('', act, 'btn light top', { title: label, 'aria-label': label }); b.append(image, span('', name)); return b; };
     const right = div('top-right',
-      top('Trains', 'Train list', () => game.act('trains'), pic(picture('steam1'))), top('Charts', 'Charts', () => game.act('charts'), bars()), (this.find = top('Research', 'Research map', () => game.act('research'), svg('M4 6h6l5 6h5M4 18h6l5-6M4 6v.1M4 18v.1M20 12v.1'))), top('Stickers', 'Sticker book', () => game.act('book'), svg('M12 3l2.7 5.9 6.3.7-4.7 4.3 1.3 6.3L12 17l-5.6 3.2 1.3-6.3L3 9.600l6.300-.7z')), top('Menu', 'Menu', () => this.menu(), svg('M4 6h16M4 12h16M4 18h16')));
+      top('Trains', 'Train list', () => game.act('trains'), pic(picture('steam1'))), top('Charts', 'Charts', () => game.act('charts'), bars()), top('Research', 'Research map', () => game.act('research'), svg('M4 6h6l5 6h5M4 18h6l5-6M4 6v.1M4 18v.1M20 12v.1')), (this.find = top('Milestones', 'Milestones', () => game.act('book'), svg('M12 3l2.7 5.9 6.3.7-4.7 4.3 1.3 6.3L12 17l-5.6 3.2 1.3-6.3L3 9.600l6.300-.7z'))), top('Menu', 'Menu', () => this.menu(), svg('M4 6h16M4 12h16M4 18h16')));
     this.left.append(div('purse', pic(picture('coin')), this.purse, this.rate, this.points), this.warnings);
     for (const [t, name, image] of TRAY) {
       const b = button('', () => game.act(t), `slot-btn${t === 'remove' ? ' brick' : ''}`, { 'data-tool': t, title: name });
@@ -92,7 +93,7 @@ export class Hud {
     this.big.append(e);
     setTimeout(() => e.classList.add('gone'), 3600); setTimeout(() => e.remove(), 4200);
   }
-  /** A sticker is unwrapped, and then goes into the book. One at a time, when several are earned together. */
+  /** A milestone has been reached: its sticker is unwrapped, with a button to claim it. One at a time. */
   sticker(m: Milestone) {
     this.waitingStickers.push(m);
     if (this.waitingStickers.length === 1) this.unwrap();
@@ -101,13 +102,31 @@ export class Hud {
   private unwrap() {
     const m = this.waitingStickers[0];
     if (!m) return;
-    const e = div('unwrap', div('wrapped', sticker(m.family, m.level), div('wrapper')), div('what', span('title', title(m)), span('', `+ ${rewardText(m)}`)));
+    const next = () => { this.waitingStickers.shift(); this.unwrap(); };
+    // It may have been claimed from the list while others were being shown.
+    if (!this.game.world.me.waiting.includes(m.id)) return next();
+    let gone = false;
+    const leave = () => {
+      if (gone) return;
+      gone = true;
+      e.classList.add('gone');
+      setTimeout(() => { e.remove(); next(); }, 700);
+    };
+    const e = div('unwrap', div('wrapped', sticker(m.family, m.level), div('wrapper')), div('what', span('title', title(m)), reward(m), button('Claim', () => { this.claim(m.id, e.querySelector('.btn')); leave(); }, 'btn main')));
     this.big.append(e);
     this.game.feel.play('sticker', 'large', undefined, { sound: 'sticker', mine: true });
-    // With more behind it, each is shown for less long.
-    const stay = this.waitingStickers.length > 1 ? 2400 : 4300;
-    setTimeout(() => e.classList.add('gone'), stay);
-    setTimeout(() => { e.remove(); this.waitingStickers.shift(); this.unwrap(); }, stay + 700);
+    // With more behind it, each is shown for less long. Unclaimed ones stay on the Milestones button.
+    setTimeout(leave, this.waitingStickers.length > 1 ? 3600 : 7000);
+  }
+  private claim(id?: string, from?: Element | null) {
+    // Taken before anything is redrawn, so the confetti comes from the button that was pressed.
+    const r = from?.getBoundingClientRect(), burst = { x: r ? r.x + r.width / 2 : innerWidth / 2, y: r ? r.y + r.height / 2 : innerHeight / 3 };
+    void this.game.world.order({ k: 'claim', id }).then(r => {
+      if (r.why) return this.game.no(r.why);
+      this.game.feel.play('claim', 'medium', undefined, { sound: 'done', mine: false, burst });
+      this.game.desk.refresh();
+      this.sheet?.live?.();
+    });
   }
   earned(sum: number) { this.bump = Math.min(1, this.bump + 0.25 + sum / 400); }
   roll(dt: number) {
@@ -131,14 +150,14 @@ export class Hud {
     for (const x of w.trains.values()) if (w.mine(x)) { if (this.passes(x, 'fuel')) low++; if (x.flag) flagged++; }
     fill(this.warnings, `${low},${flagged}`, () => [low > 0 && this.warn(picture('coalstop'), `${low} low on fuel`, 'fuel'), flagged > 0 && this.warn(picture('flag'), `${flagged} flagged`, 'flagged')]);
     for (const b of this.tray.querySelectorAll<HTMLElement>('[data-tool]')) {
-      const id = b.dataset.tool as Tool, on = t.tool === id || (id === 'copy' && t.tool === 'paste'), lock = (id === 'wires' && !w.has('wire') && 'wire') || (id === 'signals' && !w.has('block') && 'block') || '';
+      const id = b.dataset.tool as Tool, on = t.tool === id || (id === 'copy' && t.tool === 'paste'), lock = (id === 'land' && !w.has('terraform') && 'terraform') || (id === 'wires' && !w.has('wire') && 'wire') || (id === 'signals' && !w.has('block') && 'block') || '';
       b.setAttribute('aria-pressed', String(on)); b.classList.toggle('locked', !!lock);
       b.title = lock ? this.game.lockText(lock) : b.querySelector('.name')!.textContent!;
     }
-    const ready = STATIONS.filter(s => !owns(me.has, s) && open(me.has, s) && s.cost <= me.points).length;
+    const ready = me.waiting.length;
     this.find.classList.toggle('ready', ready > 0); this.find.dataset.n = String(ready || '');
-    fill(this.points, String(me.points), () => [el('i', { className: 'point' }), String(me.points)]);
-    this.points.title = 'Research points';
+    fill(this.points, String(me.points), () => [prestigeIcon(), String(me.points)]);
+    this.points.title = 'Prestige';
     this.choices();
     this.speed.hidden = !setting<boolean>('fps');
     if (!this.speed.hidden) this.speed.textContent = `${Math.round(1000 / this.game.scene.ms)} fps${w.trip && !this.game.host.local ? `, ${Math.round(w.trip)} ms ping` : ''}`;
@@ -149,7 +168,7 @@ export class Hud {
   /** The small tray over the big one: which signal, which building, how high. */
   private choices() {
     const { tools: t, world: w } = this.game, k = (id: string) => keyName(keyOf(id));
-    const key = `${t.tool},${t.kind},${t.built},${t.decor},${t.up},${w.me.has.length},${k('raise')},${k('lower')},`;
+    const key = `${t.tool},${t.how},${t.kind},${t.built},${t.decor},${t.up},${w.me.has.length},${k('raise')},${k('lower')},`;
     this.options.hidden = t.tool === 'look';
     const slot = (image: string, name: string, cost: string, on: boolean, lock: string, act: () => void) => { const b = button('', () => { if (lock) this.game.no(lock); else { act(); this.refresh(); } }, `slot-btn${lock ? ' locked' : ''}`, { 'aria-pressed': String(on), title: lock || name }); b.append(pic(picture(image)), span('name', name), lock ? el('i', { className: `lock ${icon('lock')}` }) : span('cost', cost)); return b; };
     fill(this.options, key, () => {
@@ -157,6 +176,7 @@ export class Hud {
       if (t.tool === 'structures') return [...BUILT.map(([, , name, image, lock], i) => slot(image, name, String([100, 120, 120, 20, 150, 10, 500][i]), t.built === i, this.game.unlocked(lock) ? '' : this.game.lockText(lock), () => { t.next(i - t.built); })), span('tip', WHAT[t.built])];
       if (t.tool === 'decor') return DECOR_IDS.map((id, i) => slot(id, DECOR[id].name, String(DECOR[id].cost), t.decor === i, '', () => { t.next(i - t.decor); }));
       if (t.tool === 'track' || t.tool === 'wires') return [button('−', () => { t.raise(-1); this.refresh(); }, 'btn small light', { title: `Lower (${k('lower')})` }), span('high', t.up ? `${t.up} up` : 'On the ground'), button('+', () => { t.raise(1); this.refresh(); }, 'btn small light', { title: `Higher (${k('raise')})` }), span('tip', t.tool === 'wires' ? 'Drag along track to wire it. A substation must be near.' : 'Drag to lay. Raise it 3 to pass over other track.')];
+      if (t.tool === 'land') return [...SHAPES.map(([how, name, image]) => slot(image, name, String(TERRAIN.step), t.how === how, w.has('terraform') ? '' : this.game.lockText('terraform'), () => { t.how = how; t.stale_(); })), span('tip', t.how === 'level' ? 'Drag from the height you want.' : 'Click or drag. Each square costs this much a step.')];
       if (t.tool === 'copy') return [span('tip', 'Drag over track to copy it with its signals.')];
       if (t.tool === 'paste') return [span('tip', 'Click to lay it down.')];
       if (t.tool === 'remove') return [span('tip', 'Click one thing, or drag over many. You get most of the money back.')];
@@ -262,8 +282,8 @@ export class Hud {
     });
   }
   book() {
-    const page = bookPage(this.game.world);
-    this.put('book', 'Sticker book', [page.body], page.live, 'broad');
+    const page = bookPage(this.game.world, (id, from) => this.claim(id, from));
+    this.put('book', 'Milestones', [page.body], page.live, 'broad');
   }
   research() {
     const map = new Research(this.game);
@@ -322,24 +342,28 @@ function chart(l: number[], unit: string): Node {
   s.append(tip);
   return s;
 }
+const KEY_GROUPS = (id: string) => (['left', 'right', 'up', 'down', 'turnLeft', 'turnRight', 'home'].includes(id) ? 'Camera' : ['trains', 'charts', 'book', 'research', 'busy', 'ping', 'chat'].includes(id) ? 'Cards and company' : 'Building');
 /** The settings card, which the main menu shows too. */
 export function settingsPage(hud?: { binding: boolean }): HTMLElement {
   const root = div('settings'), tabs = div('chips'), body = div('fields');
   let page: string = 'Sound';
+  /** The rows, with a heading wherever the group changes. */
+  const grouped = <T>(l: T[], of: (t: T) => string, row: (t: T) => Node) => l.flatMap((t, i) => [...(i && of(l[i - 1]) === of(t) ? [] : [el('h3', { className: 'group' }, of(t))]), row(t)]);
   const field = (s: Setting) => {
-    const id = `set-${s.id}`, out = el('output', {}, s.kind === 'range' ? `${setting(s.id)}${s.unit ?? ''}` : '');
+    const id = `set-${s.id}`, out = el('output', {}, s.kind === 'range' ? `${GRAPHICS.some(k => k === s.id) ? graphics()[s.id as 'res'] : setting(s.id)}${s.unit ?? ''}` : '');
     // Some follow the overall quality until one of them is changed.
     const tuned = GRAPHICS.find(k => k === s.id), now = <V>(): V => (tuned ? (graphics()[tuned] as V) : setting<V>(s.id));
     const set = (v: unknown) => { if (tuned) tune(tuned, v); else change(s.id, v); if (tuned || s.id === 'graphics') { const top = body.scrollTop; draw(); body.scrollTop = top; } };
     const input = s.kind === 'toggle' ? el('input', { id, type: 'checkbox', checked: now<boolean>(), onchange: (e: Event) => set((e.target as HTMLInputElement).checked) })
-      : s.kind === 'range' ? el('input', { id, type: 'range', min: String(s.min), max: String(s.max), step: String(s.step), value: String(setting(s.id)), oninput: (e: Event) => { const v = Number((e.target as HTMLInputElement).value); change(s.id, v); out.textContent = `${v}${s.unit ?? ''}`; } })
+      : s.kind === 'range' ? el('input', { id, type: 'range', min: String(s.min), max: String(s.max), step: String(s.step), value: String(now()), oninput: (e: Event) => { const v = Number((e.target as HTMLInputElement).value); if (tuned) tune(tuned, v); else change(s.id, v); out.textContent = `${v}${s.unit ?? ''}`; }, onchange: (e: Event) => { if (tuned) set(Number((e.target as HTMLInputElement).value)); } })
       : el('select', { id, onchange: (e: Event) => set((e.target as HTMLSelectElement).value) }, ...s.options.map(([v, t]) => el('option', { value: v, selected: v === now<string>() }, t)));
     return div(`field ${s.kind}`, el('label', { htmlFor: id }, s.label, s.note && el('small', {}, s.note)), input, s.kind === 'range' && out);
   };
   const draw = () => {
+    root.dataset.page = page;
     tabs.replaceChildren(...['Sound', 'Picture', 'Graphics', 'Comfort', 'Playing', 'Keys'].map(p => button(p, () => { page = p; draw(); }, 'chip', { 'aria-pressed': String(page === p) })));
-    if (page !== 'Keys') return body.replaceChildren(...SETTINGS.filter(s => s.page === page).map(field));
-    body.replaceChildren(...ACTIONS.map(([id, label]) => {
+    if (page !== 'Keys') return body.replaceChildren(...grouped(SETTINGS.filter(s => s.page === page), s => s.group, field));
+    body.replaceChildren(...grouped(ACTIONS, ([id]) => KEY_GROUPS(id), ([id, label]) => {
       const b = button(keyName(keyOf(id)), () => {
         b.textContent = 'Press a key'; if (hud) hud.binding = true;
         const f = (e: KeyboardEvent) => { e.preventDefault(); e.stopPropagation(); removeEventListener('keydown', f, true); if (e.code !== 'Escape') bind(id, e.code); setTimeout(() => { if (hud) hud.binding = false; }); draw(); };

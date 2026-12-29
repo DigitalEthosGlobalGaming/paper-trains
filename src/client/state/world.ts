@@ -6,9 +6,9 @@ import { effort } from '../../sim/hills.ts';
 import { COSTS, SHEET, type EngineId, type GoodId, type SignalKind, type StopKind, type WagonId, ENGINES } from '../../sim/data.ts';
 import { back, cell, cellOf, cx, cy, going, nx, ny, step } from '../../sim/grid.ts';
 import { endOf, still, type Motion } from '../../sim/motion.ts';
-import { planSignal, planStop, planTrack, standsOn, stopCost, type Plan } from '../../sim/rules.ts';
+import { planShape, planSignal, planStop, planTrack, standsOn, stopCost, type Plan } from '../../sim/rules.ts';
 import { flowAt, holds, type Command, type GameEvent, type Path, type Player, type Town, type Train } from '../../sim/sim.ts';
-import { Ground, makeLand } from '../../sim/terrain.ts';
+import { Ground, landOf, type Land } from '../../sim/terrain.ts';
 import { isPlatform, Track, type Edge, type Signal, type Stop } from '../../sim/track.ts';
 import { unpackEdge, unpackMotion, unpackPath, type Delta, type ToClient, type ToServer, type WireSheet, type WireTrain } from '../../net/protocol.ts';
 import type { Link } from '../net/link.ts';
@@ -30,6 +30,8 @@ export interface Happenings {
   stop: Stop | { id: number };
   town: Town;
   sheet: { sheet: WireSheet; fresh: boolean };
+  /** The ground of an open sheet has been shaped, or put back. */
+  land: { sx: number; sy: number };
   train: Seen;
   gone: Seen;
   players: undefined;
@@ -49,6 +51,8 @@ export interface Happenings {
 interface Pending {
   c: Command; cost: number; at: number;
   edges: Edge[]; signals: { s: Signal; was?: Signal }[]; stops: Stop[];
+  /** Ground shaped early. */
+  ground: [x: number, y: number, was: number, high: number][];
   /** Taken away early, and not yet confirmed. */
   gone: { edges: Map<number, Edge>; signals: Map<number, Signal>; stops: Map<number, Stop> };
   done(why?: string, id?: number): void;
@@ -158,7 +162,8 @@ export class World {
     for (const s of d.sheets ?? []) {
       const was = this.sheet(s.sx, s.sy), fresh = s.open && !was?.open;
       this.sheets.set(`${s.sx},${s.sy}`, s);
-      if (fresh) { this.ground.add(s.sx, s.sy, makeLand(this.seed, s.sx, s.sy, s.clear, s.biome)); if (!first) this.opened++; }
+      if (fresh) { this.ground.add(s.sx, s.sy, this.landOf(s)); if (!first) this.opened++; }
+      else if (s.open) this.relay(s.sx, s.sy);
       this.tell('sheet', { sheet: s, fresh: fresh && !first });
     }
     for (const x of d.towns ?? []) {
@@ -186,6 +191,26 @@ export class World {
     for (const w of d.trains ?? []) this.train(w, first);
     for (const id of d.noTrains ?? []) { const x = this.trains.get(id); if (x) { this.trains.delete(id); this.tell('gone', x); } }
     if (d.events) this.coming.push(...d.events);
+  }
+  /** A sheet's land as the server has it, with this player's own shaping that it hasn't answered on top. */
+  private landOf(s: WireSheet): Land {
+    const shaped = { ...s.shaped };
+    let any = !!s.shaped;
+    for (const p of this.pending.values()) for (const [x, y, , high] of p.ground) if (Math.floor(x / SHEET.size) === s.sx && Math.floor(y / SHEET.size) === s.sy) { shaped[(y - s.sy * SHEET.size) * SHEET.size + x - s.sx * SHEET.size] = high; any = true; }
+    return landOf(this.seed, any ? { ...s, shaped } : s);
+  }
+  /** Lays a sheet's land again, and says so if that changed anything. */
+  private relay(sx: number, sy: number) {
+    const s = this.sheet(sx, sy), was = this.ground.land(sx, sy);
+    if (!s || !was) return;
+    const land = this.landOf(s), same = (a?: Uint8Array, b?: Uint8Array) => (a && b ? a.every((v, i) => v === b[i]) : a === b);
+    if (same(was.high, land.high) && same(was.kind, land.kind) && same(was.shaped, land.shaped)) return;
+    this.ground.add(sx, sy, land);
+    this.tell('land', { sx, sy });
+  }
+  /** Lays again every sheet with one of these squares on it. */
+  private relayAt(squares: Pending['ground']) {
+    for (const k of new Set(squares.map(([x, y]) => `${Math.floor(x / SHEET.size)},${Math.floor(y / SHEET.size)}`))) { const [sx, sy] = k.split(',').map(Number); this.relay(sx, sy); }
   }
   private join() { const r = this.track.settle(); if (r) this.tell('track', r.nodes); }
 
@@ -216,7 +241,7 @@ export class World {
     this.now = this.clock.advance(at);
     if (away) {
       // What happened meanwhile isn't acted out. Only the news worth reading is kept.
-      this.coming = this.coming.filter(e => e.t > this.now || e.k === 'milestone' || e.k === 'jam');
+      this.coming = this.coming.filter(e => e.t > this.now || e.k === 'milestone' || e.k === 'researched' || e.k === 'jam');
       this.tell('resumed', undefined);
     }
     if (this.coming.length) {
@@ -238,10 +263,11 @@ export class World {
   order(c: Command): Promise<{ why?: string; id?: number }> {
     return new Promise(res => {
       const seq = this.seq++;
-      const p: Pending = { c, cost: 0, at: performance.now(), edges: [], signals: [], stops: [], gone: { edges: new Map(), signals: new Map(), stops: new Map() }, done: (why, id) => res({ why, id }) };
+      const p: Pending = { c, cost: 0, at: performance.now(), edges: [], signals: [], stops: [], ground: [], gone: { edges: new Map(), signals: new Map(), stops: new Map() }, done: (why, id) => res({ why, id }) };
       const why = this.guess(c, p, seq);
       if (why) { res({ why }); this.tell('undone', { c, why }); return; }
       this.pending.set(seq, p);
+      this.relayAt(p.ground);
       this.join();
       this.say({ k: 'do', seq, c });
       if (p.cost) this.tell('players', undefined);
@@ -278,6 +304,13 @@ export class World {
         if (!t.edges.has(k)) { const e: Edge = { k, a, b: step(a, d), d, dz: 0, owner: this.you, wire: true, cost: 0 }; t.addEdge(e); p.edges.push(e); }
       }
       this.tell('stop', s);
+    } else if (c.k === 'terrain') {
+      if (!this.has('terraform')) return; // The server says why.
+      const plan = planShape(this.board, c);
+      if (!plan.ok) return plan.why;
+      if (plan.cost > this.money) return poor;
+      p.cost = plan.cost;
+      p.ground = plan.squares;
     } else if (c.k === 'remove') {
       const stops = c.stops.map(i => t.stops.get(i)).filter(s => s && s.owner === this.you) as Stop[];
       if (stops.some(s => s.kind === 'depot' || [...this.trains.values()].some(x => x.here === s.id))) return; // The server knows best.
@@ -307,6 +340,7 @@ export class World {
     for (const s of p.gone.stops.values()) if (!t.stops.has(s.id)) { this.putStop(s); this.tell('stop', s); }
     for (const e of p.gone.edges.values()) if (!t.edges.has(e.k)) t.addEdge({ ...e, block: undefined });
     for (const s of p.gone.signals.values()) if (!t.signals.has(s.at)) t.setSignal(s);
+    this.relayAt(p.ground);
     this.join();
     if (p.cost) this.tell('players', undefined);
     if (why) this.tell('undone', { c: p.c, why });

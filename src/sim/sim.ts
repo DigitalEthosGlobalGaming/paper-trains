@@ -7,13 +7,13 @@ import {
   BRAKE, BUILDINGS, wantedAnyway, COSTS, DECOR, ENGINES, FUEL_STOP, GOODS, LIVERIES, LOAD, MAX_WAGONS, PAY, SHEET, START_MONEY, SUBSTATION, THINK, TOWN,
   TRACK, WAGONS, YARD, goodsFor, type BuildingId, type DecorId, type EngineId, type GoodId, type SignalKind, type StopKind, type WagonId,
 } from './data.ts';
-import { boost, earning, EVERYTHING, LOCKS, MILESTONE, MILESTONES, OLD_UNLOCKS, open, owns, reached, STATION, type Tally } from './progress.ts';
+import { boost, earning, EVERYTHING, LOCKS, MILESTONE, MILESTONES, OLD_UNLOCKS, open, owns, reached, STATION, researchSeconds, type Researching, type Tally } from './progress.ts';
 import { effort, grade, nextGrade, reach, slow, sloped } from './hills.ts';
 import { back, cell, cellOf, dist, going, goingNode, hash, Heap, len, node, nx, ny, nz, step } from './grid.ts';
 import { endOf, placeAt, speedAt, still, timeAt, type Motion } from './motion.ts';
-import { lockText, planSignal, planStop, planTrack, standsOn, stopCost } from './rules.ts';
+import { held, planShape, type Area, lockText, planSignal, planStop, planTrack, standsOn, stopCost } from './rules.ts';
 import { compile, goodNamed, guess, hasTime, NEAR, type Expr, type Program } from './routine.ts';
-import { Ground, makeLand } from './terrain.ts';
+import { Ground, landOf } from './terrain.ts';
 import { isPlatform, platformEnd, Track, TOWN_OWNED, type Answer, type Ask, type Block, type Edge, type Signal, type Start, type Stop } from './track.ts';
 import { chooseIndustries, GATE, gateAt, gateName, gateRects, planTown, SIDES, townName, townRect, type Placed, type Sheet, type TownPlan } from './world.ts';
 
@@ -95,8 +95,11 @@ export type Value = number | boolean | string | { town: number } | { stop: numbe
 export interface Player {
   id: number; name: string; livery: number; money: number; online: boolean;
   has: string[]; done: string[]; got: Partial<Record<GoodId, number>>;
-  /** Research points to spend. */
+  /** Prestige to spend on research. */
   points: number;
+  /** Milestones reached and not yet claimed. Claimed ones are in `done`. */
+  waiting: string[];
+  research?: Researching;
   /** Squares their trains have carried goods. */
   far: number;
   /** Money and deliveries for each minute, newest last. */
@@ -106,7 +109,7 @@ export interface Player {
   /** They've had a train before, so there are no more free ones. */
   begun?: boolean;
 }
-interface Undo { edges?: number[]; signals?: number[]; stops?: number[]; back?: { edges: Edge[]; signals: Signal[] }; cost: number }
+interface Undo { /** Ground that was shaped: each square, what it was set to before, if anything, and what it was set to. */ ground?: [x: number, y: number, before: number | null, set: number][]; edges?: number[]; signals?: number[]; stops?: number[]; back?: { edges: Edge[]; signals: Signal[] }; cost: number }
 
 export type Command =
   | { k: 'build'; edges: number[]; signals?: [number, SignalKind][] }
@@ -115,6 +118,7 @@ export type Command =
   | { k: 'stop'; kind: StopKind; node: number; dir: number; fuel?: 'coal' | 'diesel'; look?: DecorId }
   | { k: 'rename'; what: 'stop' | 'train'; id: number; name: string }
   | { k: 'undo' }
+  | ({ k: 'terrain' } & Area)
   | { k: 'buy'; depot: number; engine: EngineId; cars: WagonId[]; name?: string; routine?: string; on?: boolean; count?: number }
   | { k: 'edit'; train: number; cars: WagonId[] }
   | { k: 'sell'; train: number }
@@ -124,13 +128,15 @@ export type Command =
   | { k: 'give'; sx: number; sy: number; money: number }
   | { k: 'guide'; step: number }
   | { k: 'research'; what: string }
-  | { k: 'cheat'; money?: number; unlock?: boolean; points?: number };
+  | { k: 'claim'; id?: string }
+  | { k: 'cheat'; money?: number; unlock?: boolean; points?: number; hurry?: boolean };
 
 export type GameEvent =
   | { k: 'pay'; t: number; train: number; player: number; sum: number; good: GoodId; n: number; at: [number, number] }
   | { k: 'cargo'; t: number; train: number; good: GoodId; n: number; into: boolean; at: [number, number] }
   | { k: 'flip'; t: number; sx: number; sy: number }
   | { k: 'milestone'; t: number; player: number; id: string }
+  | { k: 'researched'; t: number; player: number; what: string }
   | { k: 'jam'; t: number; trains: number[] }
   | { k: 'lift'; t: number; train: number; at: [number, number] };
 
@@ -144,7 +150,7 @@ export class News {
 }
 export const NEW = { info: 1, path: 2, motion: 4, cargo: 8, state: 16, all: 31 };
 
-type Ev = { k: 'move' | 'vm' | 'way' | 'town' | 'minute' | 'upkeep'; id: number; v: number };
+type Ev = { k: 'move' | 'vm' | 'way' | 'town' | 'minute' | 'upkeep' | 'research'; id: number; v: number };
 const EPS = 1e-6;
 /** How close to a signal a waiting train stops. */
 const GAP = 0.18;
@@ -232,7 +238,7 @@ export class Sim {
   private unfold(s: Sheet, first = false) {
     s.open = true;
     if (!first) this.opened++;
-    this.ground.add(s.sx, s.sy, makeLand(this.seed, s.sx, s.sy, s.clear, s.biome));
+    this.lay(s);
     for (const t of s.plan ?? []) this.addTown(t, s);
     s.plan = undefined;
     for (const [i, [dx, dy]] of SIDES.entries()) {
@@ -252,6 +258,22 @@ export class Sim {
     this.news.sheets.add(`${s.sx},${s.sy}`);
     if (!first) { this.news.events.push({ k: 'flip', t: this.now, sx: s.sx, sy: s.sy }); for (const k of this.sheets.keys()) this.news.sheets.add(k); }
     this.settle();
+  }
+
+  private lay(s: Sheet) { this.ground.add(s.sx, s.sy, landOf(this.seed, s)); }
+  /** Sets the height of some squares, or with nothing, puts them back as the sheet was made. */
+  private shape(list: [x: number, y: number, high: number | null][]) {
+    const changed = new Set<Sheet>(), S = SHEET.size;
+    for (const [x, y, high] of list) {
+      const s = this.sheet(Math.floor(x / S), Math.floor(y / S))!, at = (y - s.sy * S) * S + (x - s.sx * S);
+      if (high === null) delete s.shaped?.[at]; else (s.shaped ??= {})[at] = high;
+      changed.add(s);
+    }
+    for (const s of changed) { this.lay(s); this.news.sheets.add(`${s.sx},${s.sy}`); }
+  }
+  private shapedAt(x: number, y: number): number | null {
+    const S = SHEET.size, sx = Math.floor(x / S), sy = Math.floor(y / S);
+    return this.sheet(sx, sy)?.shaped?.[(y - sy * S) * S + (x - sx * S)] ?? null;
   }
 
   /** Decides what's on a sheet nobody has seen yet. */
@@ -420,7 +442,7 @@ export class Sim {
 
   join(name: string, livery?: number): Player {
     const worn = LIVERIES.map((_, l) => [...this.players.values()].filter(p => p.livery === l).length);
-    const p: Player = { id: this.id(), name, livery: livery ?? worn.indexOf(Math.min(...worn)), money: START_MONEY, online: true, has: [], done: [], got: {}, points: 0, far: 0, income: [0], moved: [0], guided: 0 };
+    const p: Player = { id: this.id(), name, livery: livery ?? worn.indexOf(Math.min(...worn)), money: START_MONEY, online: true, has: [], done: [], waiting: [], got: {}, points: 0, far: 0, income: [0], moved: [0], guided: 0 };
     this.players.set(p.id, p);
     this.news.players.add(p.id);
     return p;
@@ -434,18 +456,39 @@ export class Sim {
     for (const s of this.track.stops.values()) if (s.owner === p.id && s.kind === 'decor') decor++;
     return { got: p.got, trains, earning: earning(p.income), decor, far: p.far };
   }
-  private check(p: Player, quiet = false) {
+  /** Notes the milestones a player has newly reached. `claimed` hands them over at once, for saves from before claiming. */
+  private check(p: Player, quiet = false, claimed = false) {
     const t = this.tally(p);
-    let opened = false;
     for (const m of MILESTONES) {
-      if (p.done.includes(m.id) || reached(m, t) < m.need) continue;
-      p.done.push(m.id);
-      p.points += m.points;
-      for (const u of m.unlocks) if (!p.has.includes(u)) { p.has.push(u); opened = true; }
+      if (p.done.includes(m.id) || p.waiting.includes(m.id) || reached(m, t) < m.need) continue;
+      if (claimed) { this.claim(p, m.id); continue; }
+      p.waiting.push(m.id);
       this.news.players.add(p.id);
       if (!quiet) this.news.events.push({ k: 'milestone', t: this.now, player: p.id, id: m.id });
     }
+  }
+  private claim(p: Player, id: string) {
+    const m = MILESTONE[id];
+    p.waiting = p.waiting.filter(x => x !== id);
+    p.done.push(id);
+    p.points += m.points;
+    this.give(p, m.unlocks);
+    this.news.players.add(p.id);
+  }
+  private give(p: Player, things: string[]) {
+    let opened = false;
+    for (const u of things) if (!p.has.includes(u)) { p.has.push(u); opened = true; }
     if (opened) this.mended(p);
+  }
+  private finishResearch(p: Player, quiet = false) {
+    const s = STATION[p.research!.what];
+    delete p.research;
+    this.news.players.add(p.id);
+    if (!s) return;
+    this.give(p, s.gives);
+    // Upgrades reach the trains that are out on the table straight away.
+    if (s.line === 'speed' || s.line === 'accel') for (const t of this.trains.values()) if (t.owner === p.id && !t.stored) { this.replan(t); this.poke(t.id); }
+    if (!quiet) this.news.events.push({ k: 'researched', t: this.now, player: p.id, what: s.id });
   }
   /** A routine that was waiting on something new can run now. */
   private mended(p: Player) { for (const t of this.trains.values()) if (t.owner === p.id && t.state === 'flagged') this.recompile(t); }
@@ -470,6 +513,7 @@ export class Sim {
   }
   private handle(e: Ev) {
     if (e.k === 'town') { const t = this.towns.get(e.id); if (t && t.ver === e.v) this.updateTown(t); return; }
+    if (e.k === 'research') { const p = this.players.get(e.id); if (p?.research && p.research.till <= this.now + EPS) this.finishResearch(p); return; }
     if (e.k === 'upkeep') {
       const due = new Map<number, number>();
       for (const t of this.trains.values()) if (!t.stored) { const c = ENGINES[t.engine].upkeep / 6; due.set(t.owner, (due.get(t.owner) ?? 0) + c); t.spent += c; }
@@ -1164,13 +1208,19 @@ export class Sim {
   carries(t: Train, g: GoodId) { let n = 0; for (const c of t.cars) if (c.good === g) n += c.n; return n; }
   private fullness(t: Train) { let n = 0, room = 0; for (const c of t.cars) { n += c.n; room += this.holds(t.owner, c.kind); } return room ? (n / room) * 100 : 0; }
 
+  /** The good a load or unload is about, while its "until" is being asked. */
+  private only?: GoodId;
   private value(t: Train, l: Live, e: Expr, now = false): Value {
     switch (e.t) {
       case 'num': return e.u === 's' ? t.vm.t0 >= 0 && this.now - t.vm.t0 >= e.v - EPS : e.v;
       case 'str': return e.v;
       case 'name':
-        if (e.v === 'full') return t.cars.every(c => c.n >= this.holds(t.owner, c.kind));
-        if (e.v === 'empty') return t.cars.every(c => c.n === 0);
+        if (e.v === 'full') {
+          const g = this.only;
+          // A wagon with something else in it has no room for this good either.
+          return t.cars.every(c => (g && (c.kind !== GOODS[g].wagon || (c.n > 0 && c.good !== g))) || c.n >= this.holds(t.owner, c.kind));
+        }
+        if (e.v === 'empty') return this.aboard(t, this.only) === 0;
         if (e.v === 'cargo') return this.fullness(t);
         if (e.v === 'fuel') return this.fuelAt(t, this.head(t)) * 100;
         if (t.vm.vars[e.v] === undefined) throw new Fail(`"${e.v}" hasn't been set yet.`);
@@ -1368,7 +1418,10 @@ export class Sim {
       for (const [g, n] of shifted) this.news.events.push({ k: 'cargo', t: this.now, train: t.id, good: g, n, into: s.op === 'load', at: this.center(t) });
     }
     let done = false;
+    // "load 'coal' until full" asks only about room for coal, whatever the other wagons hold.
+    this.only = s.good;
     try { done = this.truth(this.value(t, l, s.e, true), t); } catch (e) { if (e instanceof Fail) return this.fail(t, l, s.line, e.message); throw e; }
+    finally { this.only = undefined; }
     // A full shelf ends unloading too, and what's left stays aboard.
     if (done || (s.op === 'unload' && !open)) {
       t.vm.pc++;
@@ -1483,6 +1536,17 @@ export class Sim {
         this.settle();
         if (look) this.check(p);
         return { id: s.id };
+      }
+      case 'terrain': {
+        if (!p.has.includes('terraform')) return `${lockText('terraform')} to shape the ground`;
+        const plan = planShape(board, c);
+        if (!plan.ok) return plan.why;
+        if (plan.cost > p.money) return poor;
+        this.spend(p, plan.cost);
+        const ground = plan.squares.map(([x, y, , high]): [number, number, number | null, number] => [x, y, this.shapedAt(x, y), high]);
+        this.shape(plan.squares.map(([x, y, , high]) => [x, y, high]));
+        this.remember(who, { ground, cost: plan.cost });
+        return;
       }
       case 'remove': return this.remove(p, c.edges, c.signals, c.stops);
       case 'undo': return this.undo(p);
@@ -1633,21 +1697,26 @@ export class Sim {
         const s = Object.hasOwn(STATION, c.what) ? STATION[c.what] : undefined;
         if (!s) return 'There’s nothing like that to research';
         if (owns(p.has, s)) return;
+        if (p.research) return p.research.what === s.id ? undefined : `${STATION[p.research.what].name} is still being researched`;
         if (!open(p.has, s)) return 'Reach the station before it first';
-        if (s.cost > p.points) return 'Not enough research points';
+        if (s.cost > p.points) return 'Not enough Prestige';
         p.points -= s.cost;
-        for (const g of s.gives) if (!p.has.includes(g)) p.has.push(g);
+        p.research = { what: s.id, from: this.now, till: this.now + researchSeconds(s) };
+        this.queue.push(p.research.till, { k: 'research', id: who, v: 0 });
         this.news.players.add(who);
-        // Upgrades reach the trains that are out on the table straight away.
-        if (s.line === 'speed' || s.line === 'accel') for (const t of this.trains.values()) if (t.owner === who && !t.stored) { this.replan(t); this.poke(t.id); }
-        this.mended(p);
+        return;
+      }
+      case 'claim': {
+        if (c.id !== undefined && !p.waiting.includes(c.id)) return;
+        for (const id of c.id === undefined ? [...p.waiting] : [c.id]) this.claim(p, id);
         return;
       }
       case 'cheat':
         if (!this.cheats) return 'Cheats are off on this server';
         if (c.money) this.spend(p, -c.money);
         if (c.points) p.points += Math.floor(c.points);
-        if (c.unlock) { for (const u of EVERYTHING) if (!p.has.includes(u)) p.has.push(u); this.mended(p); }
+        if (c.unlock) this.give(p, EVERYTHING);
+        if (c.hurry && p.research) this.finishResearch(p);
         this.news.players.add(who);
         return;
     }
@@ -1724,6 +1793,14 @@ export class Sim {
   private undo(p: Player): string | undefined {
     const l = this.undos.get(p.id), u = l?.pop();
     if (!u) return 'Nothing to undo';
+    if (u.ground) {
+      // Someone may have shaped it again, or built on it. Then it stays.
+      if (u.ground.some(([x, y, , set]) => this.shapedAt(x, y) !== set)) return 'The ground has changed since';
+      for (const [x, y] of u.ground) { const why = held({ track: this.track, ground: this.ground }, x, y); if (why) { l!.push(u); return why; } }
+      this.shape(u.ground.map(([x, y, before]) => [x, y, before]));
+      this.spend(p, -u.cost);
+      return;
+    }
     if (u.back) {
       if (-u.cost > p.money) { l!.push(u); return 'Not enough money'; }
       const plan = planTrack({ track: this.track, ground: this.ground }, p.id, u.back.edges.flatMap(e => [e.a, e.d, e.dz, Number(e.wire)]), u.back.signals.map(s => [s.at, s.kind]));
@@ -1843,7 +1920,7 @@ export class Sim {
     s.now = d.now;
     s.nextId = d.nextId;
     s.opened = d.opened;
-    for (const x of d.sheets) { s.sheets.set(`${x.sx},${x.sy}`, x); if (x.open) s.ground.add(x.sx, x.sy, makeLand(s.seed, x.sx, x.sy, x.clear, x.biome)); }
+    for (const x of d.sheets) { s.sheets.set(`${x.sx},${x.sy}`, x); if (x.open) s.lay(x); }
     for (const [a, dir, dz, owner, wire, cost] of d.edges) { const e: Edge = { k: going(a, dir), a, b: step(a, dir, dz), d: dir, dz, owner, wire: !!wire, cost }; s.track.addEdge(e); s.op(['e', e]); }
     for (const x of d.signals) { s.track.setSignal(x); s.op(['s', x]); }
     for (const x of d.stops) { s.track.addStop(x); s.op(['p', { ...x, lots: undefined }]); }
@@ -1854,11 +1931,15 @@ export class Sim {
       g.name = gateName(s.seed + cellOf(g.node), n => !!s.placeNamed(n) || d.towns.some(t => t.name === n));
       for (const t of d.trains) t.routine = t.routine.replace(new RegExp(`(['"])${was}\\1`, 'gi'), (_, q) => q + g.name + q);
     }
+    const unclaimed = new Set<number>();
     for (const p of d.players) {
       p.online = false;
       p.begun ??= p.done.length > 0 || d.trains.some(t => t.owner === p.id);
       p.points ??= 0;
       p.far ??= 0;
+      // Saves from before claiming have had everything they reached handed to them already.
+      if (!p.waiting) { unclaimed.add(p.id); p.waiting = []; }
+      p.waiting = p.waiting.filter(id => Object.hasOwn(MILESTONE, id));
       // Older saves counted milestones differently. What they unlocked stays, and the new ones are counted afresh below.
       for (const id of p.done) for (const u of OLD_UNLOCKS[id] ?? []) if (!p.has.includes(u)) p.has.push(u);
       p.done = p.done.filter(id => Object.hasOwn(MILESTONE, id));
@@ -1890,7 +1971,10 @@ export class Sim {
     }
     s.queue.push((Math.floor(s.now / 10) + 1) * 10, { k: 'upkeep', id: 0, v: 0 });
     s.queue.push((Math.floor(s.now / 60) + 1) * 60, { k: 'minute', id: 0, v: 0 });
-    for (const p of s.players.values()) s.check(p, true);
+    for (const p of s.players.values()) {
+      s.check(p, true, unclaimed.has(p.id));
+      if (p.research) s.queue.push(Math.max(s.now, p.research.till), { k: 'research', id: p.id, v: 0 });
+    }
     s.news = new News();
     return s;
   }

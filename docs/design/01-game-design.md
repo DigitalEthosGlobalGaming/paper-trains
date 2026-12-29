@@ -152,7 +152,7 @@ Going past "pulls well" is allowed, and slows the train.
 
 Each player earns their own. All the numbers are in `src/sim/progress.ts`.
 
-**Milestones** are stickers in a book. Reaching one unlocks something, gives research points, or both.
+**Milestones** have a page of their own. A reached one waits, marked on the Milestones button, until the player claims it. Claiming gives Prestige, and some unlock something too.
 
 | Milestone | Levels | Unlocks |
 | --- | --- | --- |
@@ -166,7 +166,7 @@ Each player earns their own. All the numbers are in `src/sim/progress.ts`.
 
 There is no milestone for holding money, so waiting about earns nothing.
 
-**Research** is a toy railway map. Points run a line on to the next station, and only stations next to yours show what they are.
+**Research** is a toy railway map. Prestige runs a line on to the next station, and only stations next to yours show what they are. Research takes 15 seconds of game time for each Prestige it costs, one thing at a time, and a little train on the line shows how far it's got.
 
 | Line | Stations |
 | --- | --- |

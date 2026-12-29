@@ -1,5 +1,5 @@
 /** What may be built, and what it costs. The server decides with these, and each screen uses the same ones to show the answer early. */
-import { COSTS, DECOR, TRACK, type DecorId, type SignalKind, type StopKind } from './data.ts';
+import { COSTS, DECOR, SHEET, TERRAIN, TRACK, type DecorId, type SignalKind, type StopKind } from './data.ts';
 import { LOCKS } from './progress.ts';
 import { back, cell, cellOf, going, goingDir, goingNode, hash, Heap, len, node, nx, ny, nz, step, turn } from './grid.ts';
 import { FOREST, ROCK, WATER, type Ground } from './terrain.ts';
@@ -112,9 +112,11 @@ export function stopCost(kind: StopKind, look?: DecorId): number {
   if (kind === 'decor') return DECOR[look ?? 'flowers'].cost;
   return (COSTS as unknown as Record<string, number>)[kind] ?? 0;
 }
-const flatAndFree = (b: Board, x: number, y: number): string | undefined => {
+/** A square is level at any height, so a building may stand on a hill as well as anywhere. */
+const flatAndFree = (b: Board, n: number): string | undefined => {
+  const x = nx(n), y = ny(n);
   if (!b.ground.open(x, y)) return 'That sheet is still face down';
-  if (b.ground.high(x, y)) return 'It needs flat ground';
+  if (nz(n) !== b.ground.high(x, y)) return 'It needs to sit on the ground';
   if (b.ground.kind(x, y) === WATER) return 'It needs dry ground';
   if (b.track.cells.has(cell(x, y))) return 'There’s something here already';
   if (b.track.levels.has(cell(x, y))) return 'There’s track here';
@@ -123,15 +125,15 @@ const flatAndFree = (b: Board, x: number, y: number): string | undefined => {
 export function planStop(b: Board, kind: StopKind, n: number, dir: number): string | undefined {
   const x = nx(n), y = ny(n);
   if (kind === 'platform' || kind === 'gate') return 'Towns build those';
-  if (kind === 'substation' || kind === 'decor') return flatAndFree(b, x, y);
+  if (kind === 'substation' || kind === 'decor') return flatAndFree(b, n);
   if (kind === 'depot') {
-    if (nz(n) || dir & 1) return 'It needs flat ground';
-    const bad = flatAndFree(b, x, y);
+    if (dir & 1) return 'It can’t face that way';
+    const bad = flatAndFree(b, n);
     if (bad) return bad;
     const front = step(n, dir);
-    if (b.ground.high(nx(front), ny(front))) return 'The doors need open ground in front';
+    if (b.ground.high(nx(front), ny(front)) !== nz(n)) return 'The doors need level ground in front';
     return badSquare(b, front, back(dir)) ?? (b.track.hasSignal(front) ? 'Move the signal first' : undefined)
-      ?? ((b.track.levels.get(cellOf(front)) ?? []).some(z => z && z < TRACK.clear) ? 'The doors need open ground in front' : undefined);
+      ?? ((b.track.levels.get(cellOf(front)) ?? []).some(z => z !== nz(n) && Math.abs(z - nz(n)) < TRACK.clear) ? 'The doors need open ground in front' : undefined);
   }
   if (!b.track.adj.has(n)) return 'Place it on track';
   if (b.track.cells.has(cellOf(n))) return 'There’s something here already';
@@ -148,6 +150,41 @@ export function planStop(b: Board, kind: StopKind, n: number, dir: number): stri
 export const standsOn = (s: { kind: StopKind; node: number; dir: number }) =>
   s.kind === 'waypoint' || s.kind === 'platform' || s.kind === 'gate' ? undefined
     : s.kind === 'depot' || s.kind === 'substation' || s.kind === 'decor' ? cellOf(s.node) : cellOf(step(s.node, s.dir));
+
+export type Shaping = 'up' | 'down' | 'level';
+export interface Area { x: number; y: number; w: number; h: number; how: Shaping; /** The height to level to. */ to?: number }
+export type Shape = { ok: true; cost: number; squares: [x: number, y: number, was: number, high: number][] } | { ok: false; why: string; at?: [number, number] };
+/** Why a square of ground has to stay as it is, if it does. Nothing that stands on it or runs through it is ever disturbed. */
+export function held(b: Board, x: number, y: number): string | undefined {
+  if (!b.ground.open(x, y)) return 'That sheet is still face down';
+  const S = SHEET.size, i = ((x % S) + S) % S, j = ((y % S) + S) % S;
+  // Hills are cut out sheet by sheet, so they stop short of the edges.
+  if (!i || !j || i === S - 1 || j === S - 1) return 'That’s the edge of the sheet';
+  const o = b.track.cells.get(cell(x, y));
+  if (o !== undefined) return o < 0 ? 'There’s a town there' : 'There’s a building there';
+  if (b.track.levels.has(cell(x, y))) return 'There’s track there';
+}
+/**
+ * Checks some shaping of the ground: up or down a step, or level with a height. Squares that would stay as they are cost
+ * nothing and don't matter. Water that's raised or levelled is filled in.
+ */
+export function planShape(b: Board, a: Area): Shape {
+  if (a.w < 1 || a.h < 1 || a.w > TERRAIN.most || a.h > TERRAIN.most) return { ok: false, why: 'That’s too much ground in one go' };
+  const squares: (Shape & { ok: true })['squares'] = [];
+  let cost = 0;
+  for (let y = a.y; y < a.y + a.h; y++) for (let x = a.x; x < a.x + a.w; x++) {
+    const was = b.ground.high(x, y), wet = b.ground.kind(x, y) === WATER;
+    const high = a.how === 'level' ? a.to ?? 0 : a.how === 'up' ? (wet ? 0 : Math.min(TRACK.top, was + 1)) : Math.max(0, was - 1);
+    const fills = wet && a.how !== 'down';
+    if (b.ground.open(x, y) && high === was && !fills) continue;
+    const why = held(b, x, y);
+    if (why) return { ok: false, why, at: [x, y] };
+    squares.push([x, y, was, high]);
+    cost += Math.abs(high - was) * TERRAIN.step + (fills ? TERRAIN.fill : 0);
+  }
+  if (!squares.length) return { ok: false, why: a.how === 'up' ? 'That’s as high as it goes' : a.how === 'down' ? 'It can’t go any lower' : 'It’s level already' };
+  return { ok: true, cost, squares };
+}
 
 export const lockText = (what: string) => LOCKS[what] ?? '';
 

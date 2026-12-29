@@ -19,6 +19,8 @@ export class View {
   /** What it can look at, so it's never lost off the table. */
   bounds: [number, number, number, number] = [0, 0, 64, 64];
   follow?: () => { x: number; z: number } | undefined;
+  /** While following: how fast the camera is moving, where its mark was last, and whether it has caught up yet. */
+  private weight = { vx: 0, vz: 0, x: 0, z: 0, on: false, near: false };
   /** How shaken it is, 0 to 1. It always settles. */
   trauma = 0;
   private clock = 0;
@@ -71,6 +73,7 @@ export class View {
     const f = this.follow?.();
     if (f) { this.x = f.x; this.z = f.z; } else if (this.follow) this.follow = undefined;
     this.keep();
+    if (!f || this.flight) this.weight.on = false;
     if (this.flight) {
       const l = this.flight;
       l.t = Math.min(1, l.t + dt / l.for);
@@ -78,12 +81,36 @@ export class View {
       this.x = this.cx = m(0); this.z = this.cz = m(1); this.far = this.cfar = Math.min(FAR, m(2) + Math.sin(Math.PI * e) * l.hop);
       if (l.t >= 1) this.flight = undefined;
     } else {
-      const k = ease(f ? 7 : 14, dt);
-      this.cx += (this.x - this.cx) * k; this.cz += (this.z - this.cz) * k; this.cfar += (this.far - this.cfar) * ease(11, dt);
+      if (f) this.trail(dt);
+      else { const k = ease(14, dt); this.cx += (this.x - this.cx) * k; this.cz += (this.z - this.cz) * k; }
+      this.cfar += (this.far - this.cfar) * ease(11, dt);
     }
     this.cyaw += (this.yaw - this.cyaw) * ease(12, dt); this.ctip += (this.tip - this.ctip) * ease(12, dt);
     this.trauma = Math.max(0, this.trauma - dt * 1.7);
     this.place();
+  }
+  /**
+   * The camera has some weight to it: it's pulled after what it follows as if on a damped spring, so it gets going late,
+   * trails a little and settles softly. Worked out exactly for the time passed, so it's the same at any frame rate.
+   */
+  private trail(dt: number) {
+    const s = this.weight;
+    if (!s.on) Object.assign(s, { vx: 0, vz: 0, x: this.x, z: this.z, on: true, near: false });
+    if (dt <= 0) return;
+    const w = setting<boolean>('calm') ? 7 : 2.6, decay = Math.exp(-w * dt);
+    const one = (c: number, v: number, was: number, now: number): [number, number] => {
+      const u = (now - was) / dt;
+      // How far it is from where it would sit, steadily behind something moving like this.
+      const e = c - was + (2 * u) / w, de = v - u, k = de + w * e;
+      return [now - (2 * u) / w + (e + k * dt) * decay, u + (de - w * k * dt) * decay];
+    };
+    [this.cx, s.vx] = one(this.cx, s.vx, s.x, this.x);
+    [this.cz, s.vz] = one(this.cz, s.vz, s.z, this.z);
+    s.x = this.x; s.z = this.z;
+    // However fast it goes, it stays well inside the picture, once the camera has first reached it.
+    const off = Math.hypot(this.cx - this.x, this.cz - this.z), most = this.cfar * 0.14;
+    if (off <= most) s.near = true;
+    else if (s.near) { this.cx = this.x + ((this.cx - this.x) * most) / off; this.cz = this.z + ((this.cz - this.z) * most) / off; }
   }
   private place() {
     // It looks across the table up close, and down on it from far away.

@@ -30,7 +30,7 @@ describe('a first line', () => {
     s.advance(180);
     const t = [...s.trains.values()][0];
     expect(t.flag).toBeUndefined();
-    expect(p.done).toContain('first:1');
+    expect(p.waiting).toContain('first:1');
     expect(t.made).toBeGreaterThan(100);
     expect(p.money).toBeGreaterThan(before);
   });
@@ -224,6 +224,15 @@ describe('what towns want', () => {
       }
     }
   });
+  it('counts only the wagons for a good when told to load it until full', () => {
+    const { s, p, depot } = firstLine();
+    must(s, p, { k: 'buy', depot, engine: 'steam1', cars: ['coach', 'mailvan'], routine: "go('Thistleford')\nload 'passengers' until full or 1000s\nunload 'passengers' until empty\nwait(1000s)", on: true });
+    s.advance(60);
+    const t = [...s.trains.values()][0];
+    expect(t.cars[0].n).toBe(10);
+    expect(t.cars[1].n).toBe(0);
+    expect(t.line).toBeGreaterThan(2);
+  });
   it('people stay on where they got on, and never wait in a storage yard', () => {
     const { s, p, depot } = firstLine();
     must(s, p, { k: 'buy', depot, engine: 'steam1', cars: ['coach'], routine: "go('Thistleford')\nload until full\nunload until empty\nwait(1000s)", on: true });
@@ -259,9 +268,10 @@ describe('getting started', () => {
   });
   it('keeps new routine pieces back until they’ve been earned', () => {
     const { s, p, depot } = firstLine();
-    expect(s.command(p.id, { k: 'research', what: 'waypoint' })).toBe('Not enough research points');
+    expect(s.command(p.id, { k: 'research', what: 'waypoint' })).toBe('Not enough Prestige');
     p.got.passengers = 100;
     must(s, p, { k: 'buy', depot, engine: 'steam1', cars: ['coach'], routine: TWO, on: true });
+    must(s, p, { k: 'claim' });
     expect(p.has).toContain('if');
     expect(p.has).not.toContain('block');
   });

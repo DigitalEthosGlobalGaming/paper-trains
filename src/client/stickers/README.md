@@ -1,6 +1,6 @@
-# Sticker pictures
+# Milestone stickers
 
-Drop pictures here and they appear in the sticker book. PNG or WebP, square, **512 × 512**, with a see-through background. A sticker is drawn in a circle about 90 pixels across (210 when it's first earned), so keep the subject in the middle.
+Drop pictures here and they appear on the Milestones page. PNG or WebP, square, **512 × 512**, with a see-through background. A sticker is drawn in a circle about 90 pixels across (210 when it's first earned), so keep the subject in the middle.
 
 One picture per family does every level. Add `-2`, `-3` and so on for a picture of its own for a level, such as `coal-3.png`.
 

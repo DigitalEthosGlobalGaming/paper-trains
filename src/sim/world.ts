@@ -1,7 +1,7 @@
 /** Laying out sheets: where towns go, what they make, and what's waiting on the other side of the next one. */
 import { BUILDINGS, SHEET, type BuildingId, type GoodId } from './data.ts';
 import { hash } from './grid.ts';
-import type { Rect } from './terrain.ts';
+import type { Rect, Shaped } from './terrain.ts';
 
 export interface Placed { id: BuildingId; x: number; y: number; w: number; h: number; /** Which way the front looks: 0 down the screen, then clockwise. */ turn: number; look: number }
 export interface TownPlan { name: string; x: number; y: number; along: 0 | 2; length: number; buildings: Placed[] }
@@ -16,6 +16,8 @@ export interface Sheet {
   paid: number;
   got: Partial<Record<GoodId, number>>;
   clear: Rect[];
+  /** Ground that players have raised, lowered or levelled. */
+  shaped?: Shaped;
   /** The oversized thing cut out as a hint. */
   hint: BuildingId;
   /** What's on it. Screens aren't told until it's open. */

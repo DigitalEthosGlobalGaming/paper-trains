@@ -7,10 +7,11 @@ export type WagonId = 'coach' | 'mailvan' | 'hopper' | 'flat' | 'boxcar' | 'tank
 export type EngineId = 'steam1' | 'steam2' | 'diesel' | 'diesel2' | 'electric';
 export type SignalKind = 'block' | 'chain' | 'priority';
 export type StopKind = 'platform' | 'gate' | 'depot' | 'fuel' | 'siding' | 'yard' | 'waypoint' | 'substation' | 'decor';
-export type DecorId = 'flowers' | 'ferns' | 'reeds' | 'bench' | 'lamp';
+export type DecorId = 'flowers' | 'ferns' | 'reeds' | 'bench' | 'lamp' | 'fence' | 'fountain' | 'statue' | 'bandstand' | 'clock';
 /** Things that are only there to look nice. */
 export const DECOR: Record<DecorId, { name: string; cost: number }> = {
   flowers: { name: 'Flowers', cost: 10 }, ferns: { name: 'Ferns', cost: 10 }, reeds: { name: 'Reeds', cost: 10 }, bench: { name: 'Bench', cost: 20 }, lamp: { name: 'Lamp', cost: 30 },
+  fence: { name: 'Fence', cost: 10 }, fountain: { name: 'Fountain', cost: 60 }, statue: { name: 'Statue', cost: 80 }, bandstand: { name: 'Bandstand', cost: 100 }, clock: { name: 'Clock tower', cost: 120 },
 };
 export const DECOR_IDS = Object.keys(DECOR) as DecorId[];
 
@@ -148,6 +149,13 @@ export const TRACK = {
   /** Steps of height a train needs to pass under something. */
   clear: 3,
   top: 6,
+};
+/** Shaping the ground, which costs a great deal. */
+export const TERRAIN = {
+  /** Money to raise or lower one square by one step, and extra to fill a square of water. */
+  step: 100, fill: 250,
+  /** Most squares along one side of what's shaped in one go. */
+  most: 12,
 };
 export const COSTS = {
   signal: { block: 15, chain: 25, priority: 35 } as Record<SignalKind, number>,

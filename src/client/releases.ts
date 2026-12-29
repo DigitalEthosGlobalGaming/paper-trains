@@ -5,6 +5,24 @@
 export interface Release { version: string; date: string; name: string; notes: string[] }
 export const RELEASES: Release[] = [
   {
+    version: '0.25', date: '29 December 2026', name: 'A fresh cut of card',
+    notes: [
+      'New looks for houses, shops, farms, mines, factories, platforms and everything beside the track, and no two streets need look alike.',
+      'New engines and wagons, with turning wheels and side rods.',
+      'Track lies on grey gravel, junctions have a lever, bridges are stone arches, and gates show the order for the land beyond.',
+      'New trees and rocks, with birches, bushes and the odd autumn tree. Walls and roofs have brick, boards, tiles, slate and thatch.',
+      'Five more decorations: fence, fountain, statue, bandstand and clock tower.',
+      'Click a train and its path is laid along the track in twisted blue string.',
+      'Research Terraforming to raise, lower and level the ground, and to fill in water. Depots, substations and decorations can go on level hilltops.',
+      'Stickers are now Milestones. Claim one to collect its Prestige, which pays for research.',
+      'While signals are out, coloured paper on the sleepers shows each stretch.',
+      'Cardboard frames show where things will go and what will be taken away.',
+      'The follow camera eases along after the train, and there’s a resolution slider in the graphics settings.',
+      '“load until full” and “unload until empty” now move on as soon as that good is full or gone.',
+      'Fixed: the menu could turn automatic graphics down to Low.',
+    ],
+  },
+  {
     version: '0.14', date: '29 December 2026', name: 'After dark',
     notes: [
       'Lamps light up walls, roofs and hills, and bright windows have a soft halo.',

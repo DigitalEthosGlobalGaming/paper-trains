@@ -74,7 +74,10 @@ export class Backdrop {
   private now?: { room: Room; world: World; scene: Scene; canvas: HTMLCanvasElement; age: number; act: Act };
   /** Told once there's something moving to show, or that there won't be. */
   private shown: (live: boolean) => void;
-  constructor(stage: HTMLElement, shown: (live: boolean) => void) { this.stage = stage; this.shown = shown; }
+  /** Told how many pictures a second are being drawn, or nothing when they aren't being counted. */
+  private rate: (fps?: number) => void;
+  private ms = 33;
+  constructor(stage: HTMLElement, shown: (live: boolean) => void, rate: (fps?: number) => void) { this.stage = stage; this.shown = shown; this.rate = rate; }
 
   start() {
     if (this.on) return;
@@ -83,9 +86,13 @@ export class Backdrop {
     const f = (t: number) => {
       if (!this.on) return;
       this.frame = requestAnimationFrame(f);
-      // Half the usual rate is plenty for something nobody is playing.
-      if (t - last < 30) return;
+      // Half the usual rate is plenty for something nobody is playing, unless the frame rate is being watched.
+      const counting = setting<boolean>('fps');
+      if (!counting && t - last < 30) return;
       const dt = Math.min(0.1, (t - last) / 1000);
+      if (dt < 0.0035) return;
+      this.ms += (t - last - this.ms) * 0.05;
+      this.rate(counting ? Math.round(1000 / this.ms) : undefined);
       last = t;
       try { this.step(dt); } catch (e) { console.error(e); this.stop(); this.shown(false); }
     };
@@ -94,6 +101,7 @@ export class Backdrop {
   }
   stop() {
     this.on = false;
+    this.rate();
     cancelAnimationFrame(this.frame);
     this.clear();
   }
@@ -118,6 +126,7 @@ export class Backdrop {
     scene.force.time = act.time;
     scene.force.weather = act.weather;
     scene.begin();
+    scene.paced = false;
     world.on('event', e => {
       if (e.k !== 'pay') return;
       const m = scene.trains.drawn.get(e.train);

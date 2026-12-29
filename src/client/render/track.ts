@@ -5,13 +5,19 @@ import { back, DX, DY, hash, len, nx, ny, nz, step, turn } from '../../sim/grid.
 import { WATER } from '../../sim/terrain.ts';
 import type { World } from '../state/world.ts';
 import { Soup, STEP } from './ground.ts';
-import { Batch, fold, paperMaterial, rgb } from './paper.ts';
+import { Batch, fold, paperMaterial, rgb, swatches } from './paper.ts';
+import { SURFACE_MAP, SURFACE_NORMAL, SURFACE_PARS } from './surfaces.ts';
+import * as railway from './railway.ts';
+import { graphics } from '../settings.ts';
 import { MOUTH } from './models.ts';
+import { CRAFTED, whole } from './crafted.ts';
 
 const PATCH = 32;
 const key = (n: number) => `${Math.floor(nx(n) / PATCH)},${Math.floor(ny(n) / PATCH)}`;
 type P3 = [number, number, number];
-interface Patch { near?: T.Mesh; far?: T.Mesh; nodes: Set<number>; cx: number; cz: number }
+interface Patch { near?: T.Mesh; far?: T.Mesh; nodes: Set<number>; cx: number; cz: number; masts?: Mast[] }
+/** A pole beside the track, holding the wire up. */
+interface Mast { x: number; y: number; z: number; yaw: number; live: boolean; born: number }
 export const time = { value: 0 };
 
 /** Paper that pops up when it's laid. */
@@ -20,6 +26,10 @@ function trackMaterial() {
   m.side = T.DoubleSide;
   m.onBeforeCompile = s => {
     s.uniforms.uNow = time;
+    // Gravel and stone come from the same swatches as the buildings.
+    Object.assign(s.uniforms, swatches());
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aSurf; varying vec3 vSurf;').replace('#include <begin_vertex>', 'vSurf = aSurf;\n#include <begin_vertex>');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${SURFACE_PARS}`).replace('#include <map_fragment>', SURFACE_MAP).replace('#include <normal_fragment_maps>', SURFACE_NORMAL);
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aBorn; uniform float uNow;').replace('#include <begin_vertex>', `vec3 transformed = position;
       float age = uNow - aBorn.x;
       if (age < .45) { float t = clamp(age / .45, 0., 1.), b = t - 1., e = 1. + 2.9 * b * b * b + 1.9 * b * b; transformed.y = mix(aBorn.y - .16, position.y, e); if (age <= 0.) transformed.y = -4.; }`);
@@ -28,15 +38,49 @@ function trackMaterial() {
 }
 class Strip extends Soup {
   b: number[] = [];
+  private sf: number[] = [];
   born = 0; base = 0;
   mark() { while (this.b.length < (this.p.length / 3) * 2) this.b.push(this.born, this.base); }
-  bed(material: T.Material, cast: boolean) { this.mark(); const m = this.mesh(material, cast); m.geometry.setAttribute('aBorn', new T.BufferAttribute(new Float32Array(this.b), 2)); return m; }
+  private plain() { while (this.sf.length < this.p.length) this.sf.push(0); }
+  /** A four-cornered face with one of the swatches on it, in the colour given. `uv` is in repeats of the swatch. */
+  skin(q: P3[], uv: [number, number][], swatch: number, col: readonly number[], shade = 1) {
+    this.plain();
+    // The paper grain is made up for in every colour, and a swatch has no grain.
+    const c = col.map(v => v * 0.7486);
+    for (const [i, j, k] of [[0, 1, 2], [0, 2, 3]]) {
+      const before = this.p.length;
+      this.tri(q[i], q[j], q[k], c, [0.2, 0.2, 0.2, 0.2, 0.2, 0.2], shade);
+      if (this.p.length > before) for (const v of [i, j, k]) this.sf.push(-(swatch + 1), uv[v][0], uv[v][1]);
+    }
+  }
+  bed(material: T.Material, cast: boolean) {
+    this.mark(); this.plain();
+    const m = this.mesh(material, cast);
+    m.geometry.setAttribute('aBorn', new T.BufferAttribute(new Float32Array(this.b), 2)); m.geometry.setAttribute('aSurf', new T.BufferAttribute(new Float32Array(this.sf), 3));
+    return m;
+  }
 }
 /** Points along the curve from the middle of one square's side, round its centre, to another. `t` runs from 0 to 1. */
 function curve(n: number, d0: number, y0: number, d1: number, y1: number) {
   const x = nx(n), z = ny(n), y = nz(n) * STEP;
   const a: P3 = [x + DX[d0] / 2, y0, z + DY[d0] / 2], b: P3 = [x + DX[d1] / 2, y1, z + DY[d1] / 2];
   return (t: number): P3 => { const p = (1 - t) ** 2, q = t * t, m = 1 - p - q; return [p * a[0] + m * x + q * b[0], p * a[1] + m * y + q * b[1], p * a[2] + m * z + q * b[2]]; };
+}
+
+/**
+ * The curves of track that cross one square: one for every pair of ways a train can take through it, and a stub for any
+ * way that leads nowhere. `p` and `q` are the ways each half belongs to.
+ */
+function curves(n: number, out: number[], ys: number[]) {
+  const x = nx(n), z = ny(n), y = nz(n) * STEP, pairs: [number, number][] = [];
+  for (let i = 0; i < out.length; i++) for (let j = i + 1; j < out.length; j++) if (turn(back(out[i]), out[j]) <= 1) pairs.push([out[i], out[j]]);
+  const joined = new Set(pairs.flat());
+  const all = pairs.map(([p, q], i) => ({ p, q, end: false, at: curve(n, p, ys[p], q, ys[q]), segs: back(p) === q && Math.abs(ys[p] + ys[q] - 2 * y) < 0.01 ? 1 : 5, length: (len(p) + len(q)) / 2, lift: i * 0.0025 }));
+  for (const d of out) if (!joined.has(d)) {
+    const at = (k: number): P3 => [x + (DX[d] / 2) * (1 - k * (1 + 0.5 / len(d))), ys[d] + (y - ys[d]) * Math.min(1, k), z + (DY[d] / 2) * (1 - k * (1 + 0.5 / len(d)))];
+    all.push({ p: d, q: d, end: true, at, segs: 1, length: len(d) / 2 + 0.25, lift: 0 });
+  }
+  return all;
 }
 
 export class TrackView {
@@ -47,10 +91,18 @@ export class TrackView {
   private near = trackMaterial();
   private flat = trackMaterial();
   private mouths = new Batch(fold(MOUTH), 8);
+  /** The poles, live and not, close up and from further off. */
+  private masts = [true, false].map(live => [0, 1].map(detail => new Batch(fold(whole(live ? CRAFTED.mastLive : CRAFTED.mastDead), detail), 16)));
+  /** Set when the poles to be drawn have changed, or some are still popping up. */
+  private rising = true;
+  /** Whether the smallest bits of track are drawn. */
+  private fine = graphics().detail !== 'low';
+  private seenMasts = '';
   private mouthsAt = new Map<string, { x: number; y: number; z: number; yaw: number }[]>();
   private world: World;
   private overlay?: T.Mesh;
-  private overlayMaterial = new T.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.72, depthWrite: false, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 });
+  /** Coloured paper laid on the track. */
+  readonly paint = Object.assign(paperMaterial().clone(), { side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 });
   /** Track seen through the hills, while building. */
   private under = new T.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.42, depthTest: false, depthWrite: false, side: T.DoubleSide });
   private tunnels?: T.Mesh;
@@ -59,6 +111,7 @@ export class TrackView {
   constructor(world: World) {
     this.world = world;
     this.group.add(this.mouths.mesh);
+    for (const pair of this.masts) for (const b of pair) this.group.add(b.mesh);
   }
   /** Marks places to be drawn again. New track pops up in the order it was laid. */
   touch(nodes: Iterable<number>, fresh = true) {
@@ -78,6 +131,8 @@ export class TrackView {
   update(cx: number, cz: number, distance: number, most = 3) {
     let n = 0;
     if (this.world.players.size > 1 !== this.shared) { this.shared = !this.shared; for (const k of this.patches.keys()) this.stale.add(k); }
+    const fine = graphics().detail !== 'low';
+    if (fine !== this.fine) { this.fine = fine; for (const k of this.patches.keys()) this.stale.add(k); }
     const order = [...this.stale].sort((a, b) => this.far(a, cx, cz) - this.far(b, cx, cz));
     for (const k of order) { if (n++ >= most) break; this.stale.delete(k); this.build(k); }
     const reach = Math.max(70, distance * 1.7);
@@ -88,10 +143,26 @@ export class TrackView {
       if (p.far) p.far.visible = !close && off < reach * 1.6;
     }
     if (n) this.setMouths();
+    this.setMasts(!!n, distance / this.detail > 45);
   }
   get busy() { return this.stale.size > 0; }
   private far(k: string, cx: number, cz: number) { const [x, z] = k.split(',').map(Number); return Math.hypot((x + 0.5) * PATCH - cx, (z + 0.5) * PATCH - cz); }
   private setMouths() { this.mouths.clear(); for (const l of this.mouthsAt.values()) for (const m of l) this.mouths.push(m.x, m.y, m.z, m.yaw); this.mouths.done(); }
+
+  /** Only poles in patches that are showing close up are drawn. */
+  private setMasts(changed: boolean, far: boolean) {
+    let seen = far ? 'far' : 'near';
+    for (const [k, p] of this.patches) if (p.near?.visible && p.masts?.length) seen += `;${k}`;
+    if (!changed && !this.rising && seen === this.seenMasts) return;
+    this.seenMasts = seen; this.rising = false;
+    for (const pair of this.masts) for (const b of pair) b.clear();
+    for (const p of this.patches.values()) if (p.near?.visible) for (const m of p.masts ?? []) {
+      const pop = Math.min(1, Math.max(0, (time.value - m.born) / 0.45));
+      if (pop < 1) this.rising = true;
+      this.masts[m.live ? 0 : 1][far ? 1 : 0].push(m.x, m.y, m.z, m.yaw, undefined, 0, 1, 1, pop);
+    }
+    for (const pair of this.masts) for (const b of pair) b.done();
+  }
 
   private build(k: string) {
     const p = this.patches.get(k);
@@ -99,7 +170,10 @@ export class TrackView {
     for (const m of [p.near, p.far]) if (m) { this.group.remove(m); m.geometry.dispose(); }
     p.near = p.far = undefined;
     const near = new Strip(), far = new Strip(), mouths: { x: number; y: number; z: number; yaw: number }[] = [];
-    for (const n of p.nodes) { near.born = far.born = this.born.get(n) ?? -9; near.base = far.base = nz(n) * STEP; this.square(n, near, far, mouths); near.mark(); far.mark(); }
+    const masts: Mast[] = [];
+    for (const n of p.nodes) { near.born = far.born = this.born.get(n) ?? -9; near.base = far.base = nz(n) * STEP; this.square(n, near, far, mouths, masts); near.mark(); far.mark(); }
+    p.masts = masts;
+    this.rising ||= masts.length > 0;
     this.mouthsAt.set(k, mouths);
     if (!near.p.length) return;
     p.near = near.bed(this.near, true);
@@ -108,7 +182,7 @@ export class TrackView {
     this.group.add(p.near, p.far);
   }
 
-  private square(n: number, s: Strip, f: Strip, mouths: { x: number; y: number; z: number; yaw: number }[]) {
+  private square(n: number, s: Strip, f: Strip, mouths: { x: number; y: number; z: number; yaw: number }[], masts: Mast[]) {
     const { track: t, ground: g } = this.world, a = t.adj.get(n);
     if (!a) return;
     const x = nx(n), z = ny(n), y = nz(n) * STEP, h = g.high(x, z), inside = nz(n) < h;
@@ -124,29 +198,16 @@ export class TrackView {
     }
     if (inside && !out.some(d => { const e = a[d]!, m = e.a === n ? e.b : e.a; return nz(m) >= g.high(nx(m), ny(m)); })) return;
     const wet = g.kind(x, z) === WATER && !h, up = y - h * STEP, raised = !inside && (up > 0.05 || wet);
-    const pairs: [number, number][] = [];
-    for (let i = 0; i < out.length; i++) for (let j = i + 1; j < out.length; j++) if (turn(back(out[i]), out[j]) <= 1) pairs.push([out[i], out[j]]);
-    const joined = new Set(pairs.flat());
-    pairs.forEach(([p, q], i) => this.piece(s, f, curve(n, p, ys[p], q, ys[q]), back(p) === q && Math.abs(ys[p] + ys[q] - 2 * y) < 0.01 ? 1 : 5, (len(p) + len(q)) / 2, i * 0.0025, raised, false));
-    for (const d of out) if (!joined.has(d)) {
-      // The end of a line. Track into a depot needs no buffers.
-      const c = (k: number): P3 => [x + (DX[d] / 2) * (1 - k * (1 + 0.5 / len(d))), ys[d] + (y - ys[d]) * Math.min(1, k), z + (DY[d] / 2) * (1 - k * (1 + 0.5 / len(d)))];
-      const shed = t.stopAt.get(n)?.some(q => q.kind === 'depot');
-      this.piece(s, f, c, 1, len(d) / 2 + 0.25, 0, raised, !shed && out.length === 1);
+    // The end of a line into a depot needs no buffers.
+    const shed = t.stopAt.get(n)?.some(q => q.kind === 'depot');
+    const low = wet ? -0.2 : h * STEP, under = (t.levels.get(Math.floor(n / 16)) ?? []).some(l => l < nz(n)), all = curves(n, out, ys);
+    for (const c of all) {
+      this.piece(s, f, c.at, c.segs, c.length, c.lift, raised, c.end && !shed && out.length === 1);
+      // Parapets and arches, where only one line crosses. More would wall each other off.
+      if (raised && all.length === 1) railway.span(s, c.at, c.length, low, !under);
     }
-    if (raised) {
-      // A leg down to whatever's below: card arches at the sides, on a folded pier.
-      const low = wet ? -0.2 : h * STEP, col = rgb('board');
-      const d = out[0], ang = Math.atan2(DY[d], DX[d]), c = Math.cos(ang), q = Math.sin(ang), top = y - 0.02;
-      const at = (u: number, v: number, yy: number): P3 => [x + u * c - v * q, yy, z + u * q + v * c];
-      if (top - low > 0.1 && !(t.levels.get(Math.floor(n / 16)) ?? []).some(l => l < nz(n))) for (const [r0, r1] of [[0.13, 0.13]]) {
-        const w0 = 0.36, w1 = 0.3;
-        for (const e of [-1, 1]) {
-          s.quad(at(e * r0, -w0, low), at(e * r0, w0, low), at(e * r1, w1, top), at(e * r1, -w1, top), col, [0, 0.72, 0.4, 0.72, 0.4, 0.45, 0, 0.45], 0.9);
-          s.quad(at(-r0, e * w0, low), at(r0, e * w0, low), at(r1, e * w1, top), at(-r1, e * w1, top), col, [0, 0.5, 0.2, 0.5, 0.2, 0.44, 0, 0.44], 0.8);
-        }
-      }
-    }
+    if (raised && !under) railway.pier(s, x, y, z, Math.atan2(DY[out[0]], DX[out[0]]), low);
+    if (!raised && !inside && out.length === 3) this.lever(s, n, out);
     // Overhead wire, on a pole at every other square.
     for (const d of out) {
       const e = a[d]!;
@@ -156,9 +217,8 @@ export class TrackView {
       s.quad([p0[0] - uz * r, p0[1], p0[2] + ux * r], [p0[0] + uz * r, p0[1], p0[2] - ux * r], [p1[0] + uz * r, p1[1], p1[2] - ux * r], [p1[0] - uz * r, p1[1], p1[2] + ux * r], col);
       s.quad([p0[0], p0[1] - r, p0[2]], [p0[0], p0[1] + r, p0[2]], [p1[0], p1[1] + r, p1[2]], [p1[0], p1[1] - r, p1[2]], col);
       if ((x + z) % 2 === 0 && d === out[0] && out.length === 2) {
-        const px = x + uz * 0.56, pz = z - ux * 0.56, w = rgb('wood');
-        for (const [ax, az] of [[0.035, 0], [0, 0.035]]) s.quad([px - ax, y, pz - az], [px + ax, y, pz + az], [px + ax, y + 1.3, pz + az], [px - ax, y + 1.3, pz - az], w);
-        s.quad([px, y + 1.24, pz], [px, y + 1.19, pz], [x, y + 1.19, z], [x, y + 1.24, z], w);
+        const px = x + uz * 0.56, pz = z - ux * 0.56;
+        masts.push({ x: px, y, z: pz, yaw: Math.atan2(z - pz, x - px), live, born: s.born });
       }
     }
     // A small tab in the owner's colour where their stretch begins.
@@ -171,48 +231,18 @@ export class TrackView {
     }
   }
 
+  /** Beside a junction, across the line from where it branches off. */
+  private lever(s: Strip, n: number, out: number[]) {
+    const main = out.find(d => out.includes(back(d)));
+    if (main === undefined) return;
+    const branch = out.find(d => d !== main && d !== back(main))!, l = len(main), sx = -DY[main] / l, sz = DX[main] / l;
+    const away = DX[branch] * sx + DY[branch] * sz > 0 ? -1 : 1;
+    railway.lever(s, nx(n), nz(n) * STEP, ny(n), sx * away, sz * away);
+  }
+
   /** One curve's worth of bed, rails and sleepers. */
   private piece(s: Strip, f: Strip, at: (t: number) => P3, segs: number, length: number, lift: number, raised: boolean, stop: boolean) {
-    const bed = rgb('bed'), edge = rgb('liner'), rail = rgb('#6d6a70'), dark = rgb('#4a4650'), wood = rgb('woodD');
-    const w = 0.37, y0 = 0.045 + lift, deep = raised ? -0.2 : -0.02;
-    const pts: { p: P3; s: [number, number]; u: number }[] = [];
-    for (let i = 0; i <= segs; i++) {
-      const t = i / segs, p = at(t), a = at(Math.max(0, t - 0.02)), b = at(Math.min(1, t + 0.02)), dx = b[0] - a[0], dz = b[2] - a[2], l = Math.hypot(dx, dz);
-      pts.push({ p, s: [-dz / l, dx / l], u: (t * length) * 0.32 + (Math.round(p[0] * 2) + Math.round(p[2] * 2)) * 0.13 });
-    }
-    const q = (k: number, v: number, y: number): P3 => { const { p, s: d } = pts[k]; return [p[0] + d[0] * v, p[1] + y, p[2] + d[1] * v]; };
-    for (let i = 0; i < segs; i++) {
-      const u0 = pts[i].u, u1 = pts[i + 1].u;
-      // The cut edge of the card shows its flutes, spaced by how far along the track it is.
-      const f0 = (i / segs) * length * 0.32, f1 = ((i + 1) / segs) * length * 0.32;
-      for (const e of [-1, 1]) {
-        // From the pale cut edge in to the middle.
-        const a = q(i, e * w, y0), b = q(i + 1, e * w, y0), c = q(i + 1, 0, y0), d = q(i, 0, y0);
-        const uv = [u0, 0.425, u1, 0.425, u1, 0.5, u0, 0.5];
-        if (e > 0) s.quad(a, b, c, d, bed, uv); else s.quad(d, c, b, a, bed, [u0, 0.5, u1, 0.5, u1, 0.425, u0, 0.425]);
-        s.quad(q(i, e * w, deep), q(i + 1, e * w, deep), b, a, raised ? bed : edge, [f0, 0.872, f1, 0.872, f1, 0.766, f0, 0.766], 0.95);
-        for (const r of [e * 0.2]) {
-          const rr = 0.022, y1 = y0 + 0.075;
-          s.quad(q(i, r + rr, y1), q(i + 1, r + rr, y1), q(i + 1, r - rr, y1), q(i, r - rr, y1), rail);
-          s.quad(q(i, r + rr, y0), q(i + 1, r + rr, y0), q(i + 1, r + rr, y1), q(i, r + rr, y1), dark);
-          s.quad(q(i, r - rr, y1), q(i + 1, r - rr, y1), q(i + 1, r - rr, y0), q(i, r - rr, y0), dark);
-        }
-      }
-      f.quad(q(i, w, 0.05 + lift), q(i + 1, w, 0.05 + lift), q(i + 1, -w, 0.05 + lift), q(i, -w, 0.05 + lift), bed);
-      f.quad(q(i, 0.23, 0.07 + lift), q(i + 1, 0.23, 0.07 + lift), q(i + 1, -0.23, 0.07 + lift), q(i, -0.23, 0.07 + lift), wood, undefined, 0.9);
-    }
-    const many = Math.max(1, Math.round(length * 3));
-    for (let i = 0; i < many; i++) {
-      const t = (i + 0.5) / many, p = at(t), a = at(Math.max(0, t - 0.03)), b = at(Math.min(1, t + 0.03)), l = Math.hypot(b[0] - a[0], b[2] - a[2]);
-      const ux = (b[0] - a[0]) / l, uz = (b[2] - a[2]) / l, slope = (b[1] - a[1]) / l, tilt = (hash(Math.round(p[0] * 64), Math.round(p[2] * 64), 5) - 0.5) * 0.05;
-      const c = (u: number, v: number, y: number): P3 => [p[0] + ux * (u + v * tilt) - uz * v, p[1] + slope * u + y, p[2] + uz * (u + v * tilt) + ux * v];
-      const y1 = y0 + 0.032, k = 0.055, m = 0.31, sh = 0.9 + hash(i, Math.round(p[0] * 8 + p[2] * 40), 6) * 0.2;
-      s.quad(c(-k, m, y1), c(k, m, y1), c(k, -m, y1), c(-k, -m, y1), wood, undefined, sh);
-      s.quad(c(-k, m, y0), c(k, m, y0), c(k, m, y1), c(-k, m, y1), wood, undefined, 0.7);
-      s.quad(c(k, m, y0), c(k, -m, y0), c(k, -m, y1), c(k, m, y1), wood, undefined, 0.8);
-      s.quad(c(-k, -m, y0), c(-k, m, y0), c(-k, m, y1), c(-k, -m, y1), wood, undefined, 0.8);
-      s.quad(c(k, -m, y0), c(-k, -m, y0), c(-k, -m, y1), c(k, -m, y1), wood, undefined, 0.7);
-    }
+    railway.piece(s, f, at, segs, length, lift, raised, this.fine);
     if (stop) {
       const p = at(1), a = at(0.9), l = Math.hypot(p[0] - a[0], p[2] - a[2]), ux = (p[0] - a[0]) / l, uz = (p[2] - a[2]) / l;
       const c = (u: number, v: number, y: number): P3 => [p[0] + ux * u - uz * v, p[1] + y, p[2] + uz * u + ux * v];
@@ -226,18 +256,65 @@ export class TrackView {
 
   // ---- Things drawn over the track
 
-  /** Lays coloured tape along the track. `colour` gives each piece its colour, or nothing for none. */
-  tape(colour?: (k: number) => readonly number[] | undefined, width = 0.3) {
+  /**
+   * Colours the track itself: the sleepers in coloured paper, and a paler strip of it between the rails. `colour` gives
+   * each piece its colour, or nothing for none.
+   */
+  tape(colour?: (k: number) => readonly number[] | undefined) {
     if (this.overlay) { this.group.remove(this.overlay); this.overlay.geometry.dispose(); this.overlay = undefined; }
     if (!colour) return;
-    const s = new Soup();
-    for (const e of this.world.track.edges.values()) { const c = colour(e.k); if (c) line(s, e.a, e.d, e.dz, width, 0.15, c); }
+    const s = this.painted(colour, this.world.track.edges.values());
     if (!s.p.length) return;
-    this.overlay = s.mesh(this.overlayMaterial, false);
-    this.overlay.receiveShadow = false;
-    this.overlay.renderOrder = 3;
+    this.overlay = s.mesh(this.paint, false);
     this.group.add(this.overlay);
   }
+  private painted(colour: (k: number) => readonly number[] | undefined, edges: Iterable<{ a: number; b: number }>) {
+    const s = new Soup(), t = this.world.track, bed = rgb('bed'), nodes = new Set<number>();
+    for (const e of edges) { nodes.add(e.a); nodes.add(e.b); }
+    for (const n of nodes) {
+      const a = t.adj.get(n);
+      if (!a) continue;
+      const out: number[] = [], ys: number[] = [];
+      for (let d = 0; d < 8; d++) { const e = a[d]; if (e) { out.push(d); ys[d] = (nz(n) + (e.a === n ? e.dz : -e.dz) / 2) * STEP; } }
+      for (const c of curves(n, out, ys)) {
+        const cp = colour(a[c.p]!.k), cq = colour(a[c.q]!.k);
+        if (!cp && !cq) continue;
+        // Where the colour changes, each side stops a little short with a rounded end, so the two can't be mistaken.
+        const parts = c.end || (cp && cq && cp.every((v, i) => v === cq[i])) ? [{ from: 0, to: 1, col: cp!, cut: -1 }] : [{ from: 0, to: 0.5, col: cp, cut: 1 }, { from: 0.5, to: 1, col: cq, cut: 0 }];
+        const at = c.at, side = (u: number): [P3, number, number] => {
+          const p = at(u), q = at(Math.max(0, u - 0.02)), r = at(Math.min(1, u + 0.02)), dx = r[0] - q[0], dz = r[2] - q[2], l = Math.hypot(dx, dz) || 1;
+          return [p, -dz / l, dx / l];
+        };
+        for (const part of parts) {
+          if (!part.col) continue;
+          // How far a spot is from where this part gives way to the other colour.
+          const left = (u: number) => (part.cut < 0 ? 1 : Math.abs(u - 0.5) * c.length);
+          const span = part.to - part.from, stops = Array.from({ length: 9 }, (_, i) => part.from + (span * i) / 8);
+          if (part.cut >= 0) for (const d of [0.05, 0.06, 0.08, 0.11, 0.15, 0.2]) stops.push(0.5 + ((part.cut ? -1 : 1) * d) / c.length);
+          const us = stops.filter(u => u >= part.from - 1e-6 && u <= part.to + 1e-6 && left(u) >= 0.05 - 1e-6).sort((x, y) => x - y);
+          const wide = (u: number) => 0.17 * Math.sqrt(Math.max(0, 1 - (1 - Math.min(1, (left(u) - 0.05) / 0.15)) ** 2));
+          const soft = bed.map((v, i) => v + (part.col![i] - v) * 0.65), y = 0.082 + c.lift;
+          for (let i = 0; i + 1 < us.length; i++) {
+            const [p0, x0, z0] = side(us[i]), [p1, x1, z1] = side(us[i + 1]), w0 = wide(us[i]), w1 = wide(us[i + 1]);
+            s.quad([p0[0] + x0 * w0, p0[1] + y, p0[2] + z0 * w0], [p1[0] + x1 * w1, p1[1] + y, p1[2] + z1 * w1], [p1[0] - x1 * w1, p1[1] + y, p1[2] - z1 * w1], [p0[0] - x0 * w0, p0[1] + y, p0[2] - z0 * w0], soft);
+          }
+          // Over the sleepers, just where they lie.
+          const many = Math.max(1, Math.round(c.length * 3));
+          for (let i = 0; i < many; i++) {
+            const u = (i + 0.5) / many;
+            if (u < part.from || u >= part.to || left(u) < 0.09) continue;
+            const [p] = side(u), q = at(Math.max(0, u - 0.03)), r = at(Math.min(1, u + 0.03)), l = Math.hypot(r[0] - q[0], r[2] - q[2]);
+            const ux = (r[0] - q[0]) / l, uz = (r[2] - q[2]) / l, slope = (r[1] - q[1]) / l, tilt = (hash(Math.round(p[0] * 64), Math.round(p[2] * 64), 5) - 0.5) * 0.05;
+            const corner = (along: number, v: number): P3 => [p[0] + ux * (along + v * tilt) - uz * v, p[1] + slope * along + 0.087 + c.lift, p[2] + uz * (along + v * tilt) + ux * v];
+            const k = 0.075, m = 0.33;
+            s.quad(corner(-k, m), corner(k, m), corner(k, -m), corner(-k, -m), part.col);
+          }
+        }
+      }
+    }
+    return s;
+  }
+
   /** Shows what's inside the hills. */
   xray(on: boolean) {
     if (this.tunnels) { this.group.remove(this.tunnels); this.tunnels.geometry.dispose(); this.tunnels = undefined; }
@@ -250,10 +327,12 @@ export class TrackView {
     this.group.add(this.tunnels);
   }
   /** A stretch of track lit up in a colour for the ways trains can go along it, from three numbers a square. */
-  static stretch(list: number[], ahead: boolean, behind: boolean): T.BufferGeometry {
-    const s = new Soup(), c = rgb(ahead && behind ? 'teal' : ahead || behind ? 'gold' : 'brick');
-    for (let i = 0; i + 2 < list.length; i += 3) line(s, list[i], list[i + 1], list[i + 2], 0.26, 0.15, c);
-    return s.mesh(new T.Material(), false).geometry;
+  /** The same paint on the stretch a new signal would govern, from three numbers a square. */
+  stretch(list: number[], ahead: boolean, behind: boolean): T.BufferGeometry {
+    const c = rgb(ahead && behind ? 'teal' : ahead || behind ? 'gold' : 'brick'), edges = [];
+    for (let i = 0; i + 2 < list.length; i += 3) { const e = this.world.track.edgeAt(list[i], list[i + 1]); if (e) edges.push(e); }
+    const mine = new Set(edges.map(e => e.k));
+    return this.painted(k => (mine.has(k) ? c : undefined), edges).mesh(this.paint, false).geometry;
   }
   /** The shape of track that hasn't been laid yet, from four numbers a square. */
   static ghost(list: number[], good: boolean): T.BufferGeometry {

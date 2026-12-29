@@ -5,9 +5,12 @@ import { going } from '../../sim/grid.ts';
 import { placeAt, speedAt } from '../../sim/motion.ts';
 import type { Block } from '../../sim/track.ts';
 import { setting } from '../settings.ts';
+import { PAPER_ENGINES } from './engines.ts';
+import { looks, PAPER_WAGONS } from './wagons.ts';
+import { whole } from './crafted.ts';
 import type { Seen, World } from '../state/world.ts';
 import type { Effects } from './effects.ts';
-import { ARROW, CARGO_MODELS, DASH, ENGINE_MODELS, TROUBLE, WAGON_MODELS } from './models.ts';
+import { ARROW, CARGO_MODELS, DASH, TROUBLE } from './models.ts';
 import { Batch, fold, rgb, type Colour } from './paper.ts';
 import { indexAt, sample, type Spot } from './way.ts';
 import { Strings } from './string.ts';
@@ -47,8 +50,8 @@ export class TrainView {
   constructor(world: World, effects: Effects) {
     this.world = world; this.effects = effects;
     const two = (r: Parameters<typeof fold>[0]) => [new Batch(fold(r), 16), new Batch(fold(r, 1), 32, { shadow: false })];
-    for (const id of ENGINE_IDS) this.engines[id] = two(ENGINE_MODELS[id]);
-    for (const id of WAGON_IDS) this.wagons[id] = two(WAGON_MODELS[id]);
+    for (const id of ENGINE_IDS) this.engines[id] = two(whole(PAPER_ENGINES[id]));
+    for (const id of WAGON_IDS) this.wagons[id] = two(whole(PAPER_WAGONS[id]));
     for (const id of GOOD_IDS) this.cargo[id] = two(CARGO_MODELS[id]);
     this.all = [...Object.values(this.engines).flat(), ...Object.values(this.wagons).flat(), ...Object.values(this.cargo).flat(), this.arrows, this.dashes, this.flags, this.rings];
     for (const b of this.all) this.group.add(b.mesh);
@@ -168,8 +171,10 @@ export class TrainView {
         if (this.selected.has(t.id) || this.hovered === t.id) this.rings.push(x, y + 1.5 + Math.sin(w.now * 4) * 0.08, z, -0.3 + Math.sin(w.now * 1.7) * 0.4, tint, 0, 1, 1, 1, 0, 0, this.selected.has(t.id) ? 1 : 0.7);
       } else {
         const c = t.cars[car];
-        this.wagons[c.kind][plain].push(x, y, z, yaw, tint, roll, 1, 1, 1, pitch, lean);
-        if (c.good && c.n > 0) this.cargo[c.good][plain].push(x, y, z, yaw, tint, 0, 1, Math.min(1, c.n / this.world.holds(t.owner, c.kind)), 1, pitch, lean);
+        // Turned end for end, its wheels and leaning go the other way round too, and so does what's in it.
+        const like = looks(t.id, car), e = like.turned ? -1 : 1, face = e < 0 ? yaw + Math.PI : yaw;
+        this.wagons[c.kind][plain].push(x, y, z, face, tint, e * roll, 1, like.fittings, 1, e * pitch, e * lean);
+        if (c.good && c.n > 0) this.cargo[c.good][plain].push(x, y, z, face, tint, 0, 1, Math.min(1, c.n / this.world.holds(t.owner, c.kind)), 1, e * pitch, e * lean);
       }
       yaw = 0;
     }

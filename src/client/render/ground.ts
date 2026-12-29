@@ -125,27 +125,39 @@ function wall(soup: Soup, a: number[], b: number[], low: number, side: readonly 
 }
 
 /** One value for each fine corner, smoothed from the grid squares round it and roughened a little. */
-function smooth(land: Uint8Array, test: (v: number) => boolean, salt: number, sx: number, sy: number) {
+function smooth(land: Uint8Array, test: (v: number) => boolean, salt: number, sx: number, sy: number, shaped?: Uint8Array) {
   const g = (x: number, y: number) => Number(x >= 0 && y >= 0 && x < S && y < S && test(land[y * S + x]));
   return (i: number, j: number) => {
     // Track squares are centred on whole numbers.
     const x = i / F, y = j / F;
     let sum = 0, w = 0;
     for (let b = Math.floor(y - 1); b <= Math.ceil(y + 1); b++) for (let a = Math.floor(x - 1); a <= Math.ceil(x + 1); a++) { const k = Math.max(0, 1.25 - Math.hypot(a - x, b - y)); if (k) { sum += k * g(a, b); w += k; } }
-    const fx = i + sx * N, fy = j + sy * N;
-    return sum / w - 0.5 + (noise(fx * 0.7, fy * 0.7, salt) - 0.5) * 0.24 + (hash(fx, fy, salt) - 0.5) * 0.08;
+    const fx = i + sx * N, fy = j + sy * N, v = sum / w - 0.5 + (noise(fx * 0.7, fy * 0.7, salt) - 0.5) * 0.24 + (hash(fx, fy, salt) - 0.5) * 0.08;
+    return shaped ? kept(v, x, y) : v;
   };
+  // A square someone has shaped is just as they left it, however small it is and whatever is round it: all inside the
+  // shape, or cut clean out of it.
+  function kept(v: number, x: number, y: number) {
+    let out = false;
+    for (let b = Math.ceil(y - 0.5); b <= Math.floor(y + 0.5); b++) for (let a = Math.ceil(x - 0.5); a <= Math.floor(x + 0.5); a++) {
+      if (a < 0 || b < 0 || a >= S || b >= S || !shaped![b * S + a]) continue;
+      const middle = a === x && b === y;
+      if (test(land[b * S + a])) return Math.max(v, middle ? 0.3 : 0.04);
+      if (middle) out = true;
+    }
+    return out ? Math.min(v, -0.3) : v;
+  }
 }
 
 let sheen: T.MeshStandardMaterial | undefined;
 const waterMaterial = () => (sheen ??= (() => { const m = paperMaterial().clone(); m.roughness = 0.42; m.normalScale = new T.Vector2(0.35, -0.35); return m; })());
 
 /** A plant stands and litter lies flat. For those two, `look` is which cut-out, and `rank` which go first when there are fewer. */
-export interface Growth { kind: 'tree' | 'pine' | 'rock' | 'plant' | 'litter'; x: number; y: number; z: number; turn: number; size: number; look: number; at: number; rank?: number }
+export interface Growth { /** For trees, rocks and bushes: a fixed draw from 0 to 1, for which sort it turns out to be. */ vary?: number; kind: 'tree' | 'pine' | 'rock' | 'bush' | 'plant' | 'litter'; x: number; y: number; z: number; turn: number; size: number; look: number; at: number; rank?: number }
 /** A sheet's paper, and where things grow on it. Squares' centres are at whole numbers, so a sheet begins half a square before. */
 export function makeSheet(sx: number, sy: number, land: Land, biome: number): { group: T.Group; grows: Growth[]; trodden: T.DataTexture } {
   const X = sx * S - 0.5, Z = sy * S - 0.5, group = new T.Group(), soup = new Soup();
-  const green = rgb(GREENS[biome & 3]), wet = smooth(land.kind, v => v === WATER, 11, sx, sy);
+  const green = rgb(GREENS[biome & 3]), wet = smooth(land.kind, v => v === WATER, 11, sx, sy, land.shaped);
   const lift = 0.004 + (((sx * 3 + sy * 5) % 4) + 4) % 4 * 0.004;
   // Its torn border reaches a little past its squares and over its neighbours.
   const rag = (i: number, j: number) => { const e = Math.min(i, j, N - i, N - j) / F; return e + 0.42 + (noise((i + sx * N) * 0.35, (j + sy * N) * 0.35, 31) - 0.5) * 0.7 + (hash(i + sx * N, j + sy * N, 32) - 0.5) * 0.16; };
@@ -170,17 +182,19 @@ export function makeSheet(sx: number, sy: number, land: Land, biome: number): { 
     const m = w.mesh(waterMaterial(), false);
     group.add(m);
   }
-  // Hills: cards stacked with torn edges, each a bit smaller than the one below.
+  // Hills: a card for each step of height, with torn edges. Every third one up is a little smaller than the one below.
   const tops = new Soup();
-  for (const [need, base, col] of [[3, 0, '#93a566'], [6, 3, '#b9b98a']] as [number, number, Colour][]) {
-    let some = false;
-    for (const h of land.high) if (h >= need) { some = true; break; }
-    if (!some) continue;
-    const f = smooth(land.high, v => v >= need, 20 + need, sx, sy);
-    for (let k = 0; k < 3; k++) {
-      const y0 = (base + k) * STEP + (k ? 0 : lift), y1 = (base + k + 1) * STEP;
-      const c = rgb(k === 2 ? col : (['#a98f68', '#9a9a6a'] as Colour[])[k]);
-      cut(tops, (i, j) => f(i - 1, j - 1) - (k - 1) * 0.11, X, Z, y1, y0, c, { lip: 0.07, from: 0, to: N, blocks: k === 2 ? 4 : 0 });
+  let highest = 0;
+  for (const h of land.high) if (h > highest) highest = h;
+  for (let step = 0; step < highest; step++) {
+    const base = step < 3 ? 0 : 3, k = step - base, f = smooth(land.high, v => v > step, 23 + base, sx, sy, land.shaped);
+    const y0 = step * STEP + (step ? 0 : lift), y1 = (step + 1) * STEP;
+    const c = rgb(k === 2 || step === highest - 1 ? (['#93a566', '#b9b98a'] as Colour[])[base / 3] : (['#a98f68', '#9a9a6a'] as Colour[])[k]);
+    cut(tops, (i, j) => f(i - 1, j - 1) - (k - 1) * 0.11, X, Z, y1, y0, c, { lip: 0.07, from: 0, to: N, blocks: k === 2 ? 4 : 0 });
+    // Ground that's been shaped to stop part way up a tier is grassed over too.
+    if (land.shaped && k < 2 && land.high.includes(step + 1)) {
+      const top = smooth(land.high, v => v === step + 1, 23 + base, sx, sy, land.shaped);
+      cut(tops, (i, j) => top(i - 1, j - 1) - (k - 1) * 0.11 - 0.03, X, Z, y1 + 0.004, y1, rgb((['#93a566', '#b9b98a'] as Colour[])[base / 3]), { lip: 0, side: c, from: 0, to: N });
     }
   }
   if (tops.p.length) group.add(tops.mesh(groundMaterial(null, X, Z)));
@@ -188,12 +202,14 @@ export function makeSheet(sx: number, sy: number, land: Land, biome: number): { 
   const grows: Growth[] = [];
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
     const at = y * S + x, k = land.kind[at], gx = sx * S + x, gy = sy * S + y, r = hash(gx, gy, 61), h = land.high[at];
-    const flat = !h || (x > 0 && y > 0 && x < S - 1 && y < S - 1 && land.high[at - 1] === h && land.high[at + 1] === h && land.high[at - S] === h && land.high[at + S] === h);
+    const flat = !h || !!land.shaped?.[at] || (x > 0 && y > 0 && x < S - 1 && y < S - 1 && land.high[at - 1] === h && land.high[at + 1] === h && land.high[at - S] === h && land.high[at + S] === h);
     if (!flat || k === WATER) continue;
-    const put = (kind: Growth['kind'], size: number, wobble = 0.3) => grows.push({ kind, x: gx + (hash(gx, gy, 62) - 0.5) * 2 * wobble, z: gy + (hash(gx, gy, 63) - 0.5) * 2 * wobble, y: h * STEP, turn: hash(gx, gy, 64) * 6.28, size, look: Math.floor(hash(gx, gy, 65) * 4), at: (gx + 8192) * 16384 + gy + 8192 });
+    const put = (kind: Growth['kind'], size: number, wobble = 0.3) => grows.push({ kind, x: gx + (hash(gx, gy, 62) - 0.5) * 2 * wobble, z: gy + (hash(gx, gy, 63) - 0.5) * 2 * wobble, y: h * STEP, turn: hash(gx, gy, 64) * 6.28, size, look: Math.floor(hash(gx, gy, 65) * 4), vary: hash(gx, gy, 66), at: (gx + 8192) * 16384 + gy + 8192 });
     if (k === FOREST) put(r > 0.45 ? 'pine' : 'tree', 0.75 + r * 0.45, 0.22);
     else if (k === ROCK) put('rock', 0.6 + r * 0.5);
     else if (h && r > 0.55) put('pine', 0.6 + r * 0.3);
+    // A bush here and there, mostly round the edges of woods.
+    if (k === GRASS && !h && hash(gx, gy, 67) > (beside(land, x, y, FOREST) ? 0.88 : 0.992)) put('bush', 0.7 + r * 0.4, 0.22);
     scatter(grows, land, x, y, gx, gy);
   }
   return { group, grows, trodden };

@@ -6,7 +6,7 @@ import type { Motion } from '../sim/motion.ts';
 import { len, step } from '../sim/grid.ts';
 import type { EngineId, GoodId } from '../sim/data.ts';
 
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 
 export type WireEdge = [k: number, owner: number, dz: number, wire: number, cost: number];
 /** A path as where it begins and a letter for each square after that. */
@@ -19,7 +19,7 @@ export interface WireTrain {
   g?: [GoodId | '', number][];
   s?: { on: boolean; state: Train['state']; here: number; line: number; flag?: Train['flag']; /** The train it's waiting for. */ behind?: number; full?: string; made: number; spent: number; recent: number };
 }
-export type WireSheet = Pick<Sheet, 'sx' | 'sy' | 'open' | 'biome' | 'paid' | 'got' | 'clear' | 'hint'> & { price: number; order: [GoodId, number][] };
+export type WireSheet = Pick<Sheet, 'sx' | 'sy' | 'open' | 'biome' | 'paid' | 'got' | 'clear' | 'hint' | 'shaped'> & { price: number; order: [GoodId, number][] };
 export interface Delta {
   /** The moment all of this is true. */
   t: number;
@@ -106,6 +106,7 @@ export function goodCommand(c: any): c is Command {
     case 'stop': return ['depot', 'fuel', 'siding', 'yard', 'waypoint', 'substation', 'decor'].includes(c.kind) && int(c.node, 0, 2 ** 33) && int(c.dir, 0, 7) && (c.fuel === undefined || c.fuel === 'coal' || c.fuel === 'diesel') && (c.look === undefined || str(c.look, 12));
     case 'rename': return (c.what === 'stop' || c.what === 'train') && int(c.id) && str(c.name, 60);
     case 'undo': return true;
+    case 'terrain': return int(c.x, -1e5, 1e5) && int(c.y, -1e5, 1e5) && int(c.w, 1, 64) && int(c.h, 1, 64) && ['up', 'down', 'level'].includes(c.how) && (c.to === undefined || int(c.to, 0, 6));
     case 'buy': return int(c.depot) && str(c.engine, 12) && strs(c.cars, 20) && (c.name === undefined || str(c.name, 60)) && (c.routine === undefined || str(c.routine, 8000)) && (c.count === undefined || int(c.count, 1, 10));
     case 'edit': return int(c.train) && strs(c.cars, 20);
     case 'sell': case 'lift': return int(c.train);
@@ -114,7 +115,8 @@ export function goodCommand(c: any): c is Command {
     case 'give': return int(c.sx, -200, 200) && int(c.sy, -200, 200) && num(c.money, 0, 1e12);
     case 'guide': return int(c.step, 0, 100);
     case 'research': return str(c.what, 20);
-    case 'cheat': return (c.money === undefined || num(c.money, 0, 1e9)) && (c.points === undefined || num(c.points, 0, 1e6));
+    case 'claim': return c.id === undefined || str(c.id, 40);
+    case 'cheat': return (c.money === undefined || num(c.money, 0, 1e9)) && (c.points === undefined || num(c.points, 0, 1e6)) && (c.hurry === undefined || typeof c.hurry === 'boolean');
   }
   return false;
 }

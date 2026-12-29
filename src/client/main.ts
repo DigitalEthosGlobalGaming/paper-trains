@@ -142,7 +142,7 @@ function lost(why: string) {
 async function leave() { wanted = undefined; cancelAnimationFrame(frame); if (mine) await save(); mine = undefined; own = undefined; stop(); ui.replaceChildren(menu.root); await menu.show(); backdrop.start(); }
 
 const menu = new Menu({ alone, away });
-const backdrop = new Backdrop(stage, live => menu.root.classList.toggle('live', live));
+const backdrop = new Backdrop(stage, live => menu.root.classList.toggle('live', live), fps => menu.rate(fps));
 addEventListener('visibilitychange', () => { if (document.hidden) void save(); });
 addEventListener('pagehide', () => void save());
 ui.append(menu.root);

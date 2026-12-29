@@ -1,7 +1,11 @@
 /** Little pictures of the game's own models, for buttons and tags. They're photographed once when the game starts. */
 import * as T from 'three';
-import { BUILDING_IDS, ENGINE_IDS, GOOD_IDS, WAGON_IDS, type GoodId } from '../../sim/data.ts';
-import { ARROW, BUILDING_MODELS, CARGO_MODELS, COIN, DECOR_MODELS, DEPOT, ENGINE_MODELS, FUEL, SIDING, SIGNALS, SUBSTATION_MODEL, TROUBLE, WAGON_MODELS, WAYPOINT, YARD_MODEL, type Recipe } from '../render/models.ts';
+import { BUILDING_IDS, DECOR_IDS, ENGINE_IDS, GOOD_IDS, WAGON_IDS, type GoodId } from '../../sim/data.ts';
+import { ARROW, CARGO_MODELS, COIN, TROUBLE, type Recipe } from '../render/models.ts';
+import { building, structure } from '../render/structures.ts';
+import { engineRecipe } from '../render/engines.ts';
+import { wagonRecipe } from '../render/wagons.ts';
+import { decoration } from '../render/scenery.ts';
 import { Batch, fold, paperMaterial, rgb, type Colour, type Paper } from '../render/paper.ts';
 
 const rail = (p: Paper) => {
@@ -22,17 +26,19 @@ const PICTURES: Partial<Record<GoodId, Recipe>> = {
   diesel: p => { p.col('brass').drum(10, 0.32, 0.32, 0.72).col('navy').drum(10, 0.34, 0.34, 0.06, 0, 0.2).drum(10, 0.34, 0.34, 0.06, 0, 0.48); },
 };
 const wagonFor = (g: GoodId): Recipe => p => p.at(0, -0.2, 0, () => CARGO_MODELS[g](p));
-const TOOLS: Record<string, Recipe> = {
-  ...DECOR_MODELS,
+const tools = (): Record<string, Recipe> => ({
+  ...Object.fromEntries(DECOR_IDS.map(id => [id, decoration(id).make])),
   track: rail,
   wire: p => { rail(p); p.col('wood').box(0.07, 1.2, 0.07, -0.3, 0, -0.5).box(0.07, 0.07, 0.6, -0.3, 1.1, -0.25); p.col('cyan', 1.5).box(1.5, 0.04, 0.05, 0, 1.06, 0); },
   bridge: p => { p.at(0, 0.7, 0, () => rail(p)); for (const x of [-0.5, 0.5]) p.use('kraft').col('board').box(0.18, 0.7, 0.6, x, 0).use('paper'); },
   routine: p => { for (const [i, c] of (['brick', 'gold', 'bone', 'navy'] as Colour[]).entries()) p.at(i % 2 * 0.1, 0.05 + i * 0.27, 0, () => p.col(c).box(1.1, 0.22, 0.14)); },
   copy: p => { p.col('bone').box(0.8, 0.05, 1.0, -0.1, 0, -0.1); p.at(0.12, 0.08, 0.12, () => { p.col('cream').box(0.8, 0.05, 1.0); p.at(0, 0.05, 0, () => rail(p), 0.5, 0, 0, 0.45); }); },
-  structure: DEPOT, signals: SIGNALS.block, depot: DEPOT, coalstop: FUEL.coal, dieselstop: FUEL.diesel, siding: SIDING, yard: YARD_MODEL, waypoint: WAYPOINT, substation: SUBSTATION_MODEL,
+  structure: structure('depot').make, signals: structure('block').make, depot: structure('depot').make, coalstop: structure('coal').make, dieselstop: structure('diesel').make, siding: structure('siding').make, yard: structure('yard').make, waypoint: structure('waypoint').make, substation: structure('substation').make,
   flag: TROUBLE, coin: p => p.at(0, 0.3, 0, () => COIN(p), Math.PI / 2 + 0.3, 0, 0, 2), arrow: ARROW,
-};
-const urls = new Map<string, string>();
+});
+/** Painted pictures, for what the game has no model of: the tools that shape the ground. */
+const PAINTED = import.meta.glob('./sprites/land-*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
+const urls = new Map<string, string>(Object.entries(PAINTED).map(([path, url]) => [path.slice(path.lastIndexOf('-') + 1, -5), url]));
 export const picture = (name: string) => urls.get(name) ?? '';
 
 export async function takePictures(tint: Colour = 'brass') {
@@ -61,10 +67,10 @@ export async function takePictures(tint: Colour = 'brass') {
     scene.remove(b.mesh); b.dispose(); g.dispose();
   };
   for (const g of GOOD_IDS) shoot(g, PICTURES[g] ?? wagonFor(g), 0.45, 0.42);
-  for (const e of ENGINE_IDS) shoot(e, ENGINE_MODELS[e], 0.5, 0.42);
-  for (const w of WAGON_IDS) shoot(w, WAGON_MODELS[w], 0.5, 0.42);
-  for (const b of BUILDING_IDS) shoot(b, BUILDING_MODELS[b](0), 0.35, 0.45);
-  for (const [k, f] of Object.entries(TOOLS)) shoot(k, f, k === 'coin' ? 0.2 : 0.55, 0.45);
-  for (const [k, f] of Object.entries(SIGNALS)) shoot(k, f, 0.3, 0.3);
+  for (const e of ENGINE_IDS) shoot(e, engineRecipe(e), 0.5, 0.42);
+  for (const w of WAGON_IDS) shoot(w, wagonRecipe(w), 0.5, 0.42);
+  for (const b of BUILDING_IDS) shoot(b, building(b, 0).make, 0.35, 0.45);
+  for (const [k, f] of Object.entries(tools())) shoot(k, f, k === 'coin' ? 0.2 : 0.55, 0.45);
+  for (const k of ['block', 'chain', 'priority'] as const) shoot(k, structure(k).make, 0.3, 0.3);
   r.dispose(); r.forceContextLoss();
 }

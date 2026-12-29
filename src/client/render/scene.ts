@@ -12,19 +12,21 @@ import { markOpen } from './map.ts';
 import { makeBack, makeSheet, STEP, tread } from './ground.ts';
 import { Lens } from './lens.ts';
 import { Lights, TIERS, type Tier } from './lights.ts';
-import { breeze, night, paperMaterial, rgb } from './paper.ts';
+import { breeze, night, paperMaterial, relief, rgb } from './paper.ts';
 import { skyAt, type Forced, type Sky } from './sky.ts';
 import { PlaceView } from './places.ts';
-import { shape, Table, TABLE } from './table.ts';
+import { Table, TABLE } from './table.ts';
 import { time, TrackView } from './track.ts';
 import { TrainView } from './trains.ts';
 import { View } from './view.ts';
 import { Soup } from './ground.ts';
+import { SCENERY } from './scenery.ts';
 
 const colour = (c: string) => new T.Color(c);
 const DAYLIGHT = colour('#fff0da'), LOW = colour('#ff9a4e'), MOON = colour('#a9bcf2'), SKY = colour('#e3ebf6'), NIGHT_SKY = colour('#8194d2'), EARTH = colour('#a08870'), NIGHT_EARTH = colour('#433f63'), TABLETOP = colour('#3a2a20'), MIST = colour('#aeb8bd'), VEIL = colour('#dfe6e6');
 const S = SHEET.size, SUN = new T.Vector3(-17, 30, 11), BACK = new T.Vector3(22, 16, -20);
-const PIXELS: Record<string, number> = { best: 1.75, high: 1.5, medium: 1.25, low: 1 };
+/** The most pixels drawn for each one on screen at full resolution. Very dense screens gain nothing past this. */
+const DENSE = 1.75;
 const DETAIL: Record<string, number> = { ultra: 3.4, high: 1.7, medium: 1, low: 0.65 };
 const backOut = (t: number) => { const b = t - 1; return 1 + 2.2 * b * b * b + 1.2 * b * b; };
 import type { Growth } from './ground.ts';
@@ -60,6 +62,8 @@ export class Scene {
   /** Most pixels to draw for each one on screen. Tests on machines with no graphics card turn it down. */
   most = Infinity;
   ms = 16;
+  /** Whether slow frames count towards automatic quality. Not for a picture that's drawn slowly on purpose. */
+  paced = true;
   private off: () => void;
 
   constructor(canvas: HTMLCanvasElement, world: World) {
@@ -79,8 +83,9 @@ export class Scene {
     const { sun, fill } = this;
     sun.castShadow = true; sun.shadow.radius = 3; sun.shadow.normalBias = 0.04; sun.shadow.bias = -0.0004;
     this.scene.add(fill, sun, sun.target, this.table.group, this.track.group, this.places.group, this.trains.group, this.effects.group, this.lamps.group, this.back, this.fall.group, this.marks);
-    this.off = onSetting(() => { const g = graphics(), far = DETAIL[g.detail]; this.track.detail = this.trains.detail = this.places.detail = far; this.fall.light = g.wfx === 'low'; this.places.cover = g.plants === 'off' ? 0 : g.plants === 'low' ? 0.45 : 1; richGround.value = g.detail === 'low' ? 0 : 1; this.lens.mist.layers = g.wfx === 'low' ? 4 : 10; this.lens.taps = g.ao === 'low' ? 6 : g.ao === 'ultra' ? 24 : 12; this.lens.fine = g.ao === 'ultra'; this.lamps.set(g.lights as Tier); this.lens.sharp = TIERS[g.lights as Tier].full; this.lens.bloom = g.glow && (g.lights === 'high' || g.lights === 'ultra'); this.back.visible = g.lights === 'high' || g.lights === 'ultra'; this.size[0] = 0; });
+    this.off = onSetting(() => { const g = graphics(), far = DETAIL[g.detail]; this.track.detail = this.trains.detail = this.places.detail = far; this.fall.light = g.wfx === 'low'; this.places.cover = g.plants === 'off' ? 0 : g.plants === 'low' ? 0.45 : 1; richGround.value = g.detail === 'low' ? 0 : 1; relief.value = g.detail === 'low' ? 0 : 0.7; this.lens.mist.layers = g.wfx === 'low' ? 4 : 10; this.lens.taps = g.ao === 'low' ? 6 : g.ao === 'ultra' ? 24 : 12; this.lens.fine = g.ao === 'ultra'; this.lamps.set(g.lights as Tier); this.lens.sharp = TIERS[g.lights as Tier].full; this.lens.bloom = g.glow && (g.lights === 'high' || g.lights === 'ultra'); this.back.visible = g.lights === 'high' || g.lights === 'ultra'; this.size[0] = 0; });
     world.on('sheet', ({ sheet, fresh }) => this.sheet(`${sheet.sx},${sheet.sy}`, fresh));
+    world.on('land', ({ sx, sy }) => this.reshape(sx, sy));
     world.on('track', nodes => {
       // Platforms on a sheet that's still turning over wait until it has landed.
       const now: number[] = [];
@@ -96,11 +101,6 @@ export class Scene {
     this.track.touch(this.world.track.adj.keys(), false);
     this.track.update(28, 30, 40, 9999);
     void this.table.load();
-    void Promise.all([shape('tree_card', 1), shape('tree_pine', 1), Promise.all(['a', 'b', 'c', 'd'].map(k => shape(`rock_${k}`, 1)))]).then(([tree, pine, rocks]) => {
-      // They're made twice as big as a square here.
-      const fit = (g: T.BufferGeometry, wide: number) => { g.computeBoundingBox(); const b = g.boundingBox!, s = wide / Math.max(b.max.x - b.min.x, b.max.z - b.min.z); g.translate(-(b.max.x + b.min.x) / 2, -b.min.y, -(b.max.z + b.min.z) / 2); return g.scale(s, s, s); };
-      this.places.seed('tree', [fit(tree, 1.15)], blob); this.places.seed('pine', [fit(pine, 1.05)], blob); this.places.seed('rock', rocks.map(r => fit(r, 0.85)));
-    });
   }
   private sheet(k: string, fresh: boolean) {
     const w = this.world, s = w.sheets.get(k)!;
@@ -116,6 +116,20 @@ export class Scene {
       if (!fresh && v.back) { v.group.remove(v.back); v.back = undefined; }
       this.board();
     } else if (!s.open && !v.back) { v.back = makeBack(s.sx, s.sy); v.group.add(v.back); this.board(); }
+  }
+  /** Cuts a sheet's paper again, after its ground has been shaped. */
+  private reshape(sx: number, sy: number) {
+    const w = this.world, k = `${sx},${sy}`, v = this.sheets.get(k), s = w.sheets.get(k);
+    if (!v?.face || !s) return;
+    v.group.remove(v.face);
+    // Its ground papers are its own. The rest are shared with everything else.
+    v.face.traverse(o => { const m = o as T.Mesh; if (!m.isMesh) return; m.geometry.dispose(); const paper = m.material as T.Material; if (paper.customProgramCacheKey() === 'ground') paper.dispose(); });
+    v.trodden?.dispose();
+    const { group, grows, trodden } = makeSheet(sx, sy, w.ground.land(sx, sy)!, s.biome);
+    v.face = group; v.trodden = trodden; v.group.add(group);
+    for (const t of w.towns.values()) if (t.sx === sx && t.sy === sy) tread(trodden, sx, sy, t.buildings);
+    // Still turning over, so its plants wait until it has landed.
+    if (v.flip < 1) v.grows = grows; else this.places.plant(k, grows);
   }
   private later = new Set<number>();
   private slab?: T.InstancedMesh;
@@ -246,7 +260,7 @@ export class Scene {
   draw(dt: number) {
     const { renderer: r, view: v } = this, g = graphics(), shadow = g.shadows === 'low' ? 1024 : g.shadows === 'ultra' ? 4096 : 2048, canvas = r.domElement, w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h) return;
-    const px = Math.min(devicePixelRatio, PIXELS[g.res], this.most);
+    const px = Math.min(devicePixelRatio, DENSE, this.most) * (g.res / 100);
     if (this.size[0] !== w || this.size[1] !== h || this.size[2] !== px) {
       this.size = [w, h, px];
       r.setPixelRatio(px); r.setSize(w, h, false); this.lens.resize(Math.round(w * px), Math.round(h * px)); v.resize(w, h);
@@ -277,7 +291,7 @@ export class Scene {
   /** Steps the quality down if frames keep coming late. */
   private pacing(dt: number) {
     this.ms += (dt * 1000 - this.ms) * 0.05;
-    if (setting<string>('graphics') !== 'auto' || dt > 0.1 || document.hidden) return;
+    if (!this.paced || setting<string>('graphics') !== 'auto' || dt > 0.1 || document.hidden) return;
     const p = this.pace;
     p.n++; p.t += dt;
     if (p.n < 100) return;
@@ -293,15 +307,5 @@ export class Scene {
     for (const s of this.world.track.stops.values()) if (s.kind === 'gate' && Math.floor(nx(s.node) / S) === sx && Math.floor(ny(s.node) / S) === sy) this.places.pop(`sgate${s.node}`, after + 0.5);
   }
   dispose() { this.off(); this.lamps.dispose(); this.renderer.dispose(); }
-}
-/** A tree from far off: a folded lump the same size and colour as the real one, with a tenth of the folds. */
-function blob(g: T.BufferGeometry) {
-  g.computeBoundingBox();
-  const b = g.boundingBox!, r = b.max.x * 0.96, h = b.max.y, c = g.getAttribute('color'), p = g.getAttribute('position'), mean = [0, 0, 0], s = new Soup();
-  let n = 0;
-  for (let i = 0; i < c.count; i++) if (p.getY(i) > h * 0.3) { n++; mean[0] += c.getX(i); mean[1] += c.getY(i); mean[2] += c.getZ(i); }
-  const at = (k: number, w: number, y: number) => [Math.cos(k * 1.2566) * r * w, h * y, Math.sin(k * 1.2566) * r * w] as [number, number, number], col = (v: number) => mean.map(m => (m / n) * v);
-  for (let k = 0; k < 5; k++) { s.quad(at(k + 1, 0.8, 0.06), at(k, 0.8, 0.06), at(k + 0.5, 1, 0.45), at(k + 1.5, 1, 0.45), col(0.62)); s.tri(at(k + 1.5, 1, 0.45), at(k + 0.5, 1, 0.45), [0, h, 0], col(0.84)); }
-  return s.mesh(paperMaterial()).geometry;
 }
 export { backOut, cell };

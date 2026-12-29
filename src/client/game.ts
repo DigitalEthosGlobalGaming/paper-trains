@@ -1,6 +1,6 @@
 /** One world being played: the table, what the pointer and keys do, and everything that happens on it. */
 import { BUILDINGS, GOODS, LIVERIES, SHEET, type GoodId } from '../sim/data.ts';
-import { LOCKS, MILESTONE } from '../sim/progress.ts';
+import { LOCKS, MILESTONE, STATION } from '../sim/progress.ts';
 import { cell, nx, ny, nz } from '../sim/grid.ts';
 import type { Command, Town } from '../sim/sim.ts';
 import type { Stop } from '../sim/track.ts';
@@ -33,7 +33,7 @@ export interface Host {
   /** Letting friends in, for worlds that live in this browser. */
   share?: Share;
 }
-const TAPES: Colour[] = ['gold', 'teal', 'brick', 'bone', '#8a60b6', '#a9c47c'];
+const TAPES: Colour[] = ['#d5a95a', '#5b8494', '#b2603f', '#e8dcc0', '#8a688f', '#a8bf86'];
 
 export class Game {
   readonly world: World;
@@ -92,7 +92,12 @@ export class Game {
 
   // ---- What tools and cards ask for
   unlocked(lock: string) { return !lock || !LOCKS[lock] || this.world.has(lock); }
-  lockText(k: string) { return LOCKS[k] ? `${LOCKS[k]} to unlock` : ''; }
+  lockText(k: string) {
+    const me = this.world.me, doing = me?.research && STATION[me.research.what];
+    if (doing?.gives.includes(k)) return `${doing.name} is still being researched`;
+    if (me?.waiting.some(id => MILESTONE[id].unlocks.includes(k))) return 'Claim your milestone to unlock';
+    return LOCKS[k] ? `${LOCKS[k]} to unlock` : '';
+  }
   toast(text: string, bad = false) { this.hud.toast(text, bad); }
   no(why: string) { this.toast(why, true); this.feel.play('no', 'tiny', undefined, { sound: 'no' }); }
 
@@ -100,7 +105,8 @@ export class Game {
   build(c: Command, quiet = false) {
     const { world: w, feel } = this, mine = LIVERIES[w.livery(w.you)] as Colour;
     if (c.k === 'remove') for (const id of c.stops) { const s = w.track.stops.get(id); if (s) this.scene.places.fold(s); }
-    const spot = this.spotOf(c);
+    const spot = this.spotOf(c), isDecor = (id: number) => w.track.stops.get(id)?.kind === 'decor';
+    const decor = (c.k === 'stop' && c.kind === 'decor') || (c.k === 'remove' && !c.edges.length && !c.signals.length && c.stops.length > 0 && c.stops.every(isDecor));
     if (c.k === 'stop') this.scene.places.pop(`s${c.kind}${c.node}`);
     if (c.k === 'signal') this.scene.places.pop(`g${c.at}`);
     let refused = false;
@@ -112,13 +118,18 @@ export class Game {
         feel.play('lay', n > 14 ? 'medium' : 'small', spot, { sound: 'lay', mine: true, colours: ['liner', 'bed', 'bone'] });
         // Dust all along it, following the track as it pops up.
         for (let i = 0; i < c.edges.length; i += 4 * Math.max(1, Math.ceil(n / 24))) { const a = c.edges[i], at = i / 4; setTimeout(() => this.scene.view.cfar < 110 && this.scene.effects.scrap(nx(a), nz(a) * STEP, ny(a), 2, ['liner', 'bed']), Math.min(550, at * 22)); }
+      } else if (decor && c.k === 'stop') {
+        // A flower pot lands lighter than a depot: a soft tap and a few scraps, with no shake.
+        setTimeout(() => { feel.play('decor', 'tiny', spot, { sound: 'build', volume: 0.3, mine: true }); if (spot && this.scene.view.cfar < 110) this.scene.effects.scrap(spot.x, spot.y, spot.z, 3, ['liner', 'bone'], 0.6); }, 60);
       } else if (c.k === 'stop') setTimeout(() => feel.play('build', 'medium', spot, { sound: 'build', mine: true, colours: [mine, 'navy', 'liner'] }), 60);
       else if (c.k === 'signal') feel.play('flick', 'small', spot, { sound: 'flick', mine: true, colours: ['wood', mine] });
-      else if (c.k === 'remove') feel.play('remove', c.stops.length || c.edges.length > 12 ? 'medium' : 'small', spot, { sound: 'remove', mine: true, colours: ['bed', 'liner', 'grey'] });
+      else if (c.k === 'terrain') feel.play('build', c.w * c.h > 4 ? 'medium' : 'small', spot, { sound: c.how === 'down' ? 'remove' : 'lay', mine: true, colours: ['bed', 'grass', 'liner'] });
+      else if (c.k === 'remove') feel.play('remove', decor ? 'tiny' : c.stops.length || c.edges.length > 12 ? 'medium' : 'small', spot, { sound: 'remove', volume: decor ? 0.4 : 1, mine: true, colours: ['bed', 'liner', 'grey'] });
     }
     return p;
   }
   private spotOf(c: Command) {
+    if (c.k === 'terrain') { const x = c.x + (c.w >> 1), y = c.y + (c.h >> 1); return { x, y: this.world.ground.high(x, y) * STEP, z: y }; }
     const t = this.world.track, n = c.k === 'build' ? c.edges[c.edges.length - 4] : c.k === 'stop' ? c.node : c.k === 'signal' ? Math.floor(c.at / 8) : c.k === 'remove' ? (c.stops.length ? t.stops.get(c.stops[0])?.node : c.edges.length ? t.edges.get(c.edges[0])?.a : c.signals.length ? Math.floor(c.signals[0] / 8) : undefined) : undefined;
     return n === undefined ? undefined : { x: nx(n), y: nz(n) * STEP, z: ny(n) };
   }
@@ -158,7 +169,7 @@ export class Game {
     if (this.busyView) {
       const most = Math.max(1.2, ...s.trains.use.values());
       const cold = rgb('teal'), warm = rgb('gold'), hot = rgb('brick');
-      s.track.tape(k => { const v = Math.sqrt((s.trains.use.get(k) ?? 0) / most); const [a, b, q] = v < 0.5 ? [cold, warm, v * 2] : [warm, hot, v * 2 - 1]; return a.map((c, i) => c + (b[i] - c) * q); }, 0.34);
+      s.track.tape(k => { const v = Math.sqrt((s.trains.use.get(k) ?? 0) / most); const [a, b, q] = v < 0.5 ? [cold, warm, v * 2] : [warm, hot, v * 2 - 1]; return a.map((c, i) => c + (b[i] - c) * q); });
     } else if (t.tool === 'signals') {
       // Neighbouring stretches never get the same colour.
       const got = new Map<number, number>();
@@ -174,7 +185,7 @@ export class Game {
         }
         return rgb(TAPES[c]);
       };
-      s.track.tape(colour, 0.3);
+      s.track.tape(colour);
     } else s.track.tape();
   }
 
@@ -182,6 +193,7 @@ export class Game {
   private news() {
     const { world: w, feel, scene } = this;
     w.on('track', () => { if (this.tools.tool === 'signals' || this.busyView) this.stale = true; if (this.tools.tool !== 'look') scene.track.xray(true); });
+    w.on('land', () => this.tools.stale_());
     w.on('town', t => { if (this.known.has(t.id)) return; this.known.add(t.id); this.arrive(t); });
     w.on('sheet', ({ sheet, fresh }) => {
       if (!fresh) return;
@@ -213,7 +225,10 @@ export class Game {
       } else if (e.k === 'milestone') {
         const m = MILESTONE[e.id];
         if (m && e.player === w.you) this.hud.sticker(m);
-        else if (m) this.toast(`${w.players.get(e.player)?.name ?? 'Someone'} earned a sticker: ${m.family.name}`);
+        else if (m) this.toast(`${w.players.get(e.player)?.name ?? 'Someone'} reached a milestone: ${m.family.name}`);
+      } else if (e.k === 'researched') {
+        const s = STATION[e.what];
+        if (s && e.player === w.you) { this.hud.toast(`${s.name} is yours`, false, () => this.hud.research()); feel.play('researched', 'small', undefined, { sound: 'done', mine: false, burst: { x: innerWidth / 2, y: innerHeight * 0.22 } }); }
       } else if (e.k === 'jam') {
         const t = e.trains.map(i => w.trains.get(i)).find(q => q && w.mine(q));
         if (t) this.hud.toast(`${e.trains.length} trains are waiting for each other in a ring`, true, () => { this.choose({ k: 'train', id: t.id }); this.flyTo({ k: 'train', id: t.id }); });
@@ -304,7 +319,7 @@ export class Game {
   act(a: string, back = false) {
     const t = this.tools;
     switch (a) {
-      case 'track': case 'signals': case 'structures': case 'wires': case 'decor': case 'copy': case 'remove': t.pick(t.tool === a ? 'look' : a); if (t.tool !== 'look') this.busyView = false; this.overlay(); break;
+      case 'track': case 'signals': case 'structures': case 'wires': case 'decor': case 'copy': case 'remove': case 'land': t.pick(t.tool === a ? 'look' : a); if (t.tool !== 'look') this.busyView = false; this.overlay(); break;
       case 'raise': if (t.turns) t.spin(back ? -1 : 1); else t.raise(back ? -1 : 1); break;
       case 'lower': if (!t.turns) t.raise(-1); break;
       case 'kind': t.next(back ? -1 : 1); break;

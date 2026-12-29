@@ -4,6 +4,7 @@ import { forget, keep, newId, pickFile, remember, worlds, type Kept } from '../s
 import { button, div, el, icon, pic, span } from './dom.ts';
 import { newsPage, settingsPage, versionTag } from './hud.ts';
 import { picture } from './icons.ts';
+import { phrase } from './phrases.ts';
 
 interface Ways { alone(k: Partial<Kept> & { name: string; seed?: number; cheats?: boolean }): Promise<void>; away(address: string, password?: string): Promise<void> }
 export const player = () => ({ name: remember('name') || 'Player', livery: Math.max(0, Math.min(LIVERIES.length - 1, Number(remember('livery')) || 0)) });
@@ -14,11 +15,15 @@ export class Menu {
   readonly root = div('menu');
   private card = div('menu-card');
   private note = div('menu-note');
+  private tagline = div('tagline');
+  private fps = div('menu-fps');
   private ways: Ways;
   private server?: { world: string; host: string };
-  constructor(ways: Ways) { this.ways = ways; this.root.append(div('title-side', el('h1', {}, span('one', 'Paper'), span('two', 'Trains')), div('tagline', 'A railway on the kitchen table')), this.card, this.note, versionTag(() => this.put(el('h2', {}, 'What’s new'), newsPage(), this.back()))); }
+  constructor(ways: Ways) { this.ways = ways; this.root.append(div('title-side', el('h1', {}, span('one', 'Paper'), span('two', 'Trains')), this.tagline), this.card, this.note, this.fps, versionTag(() => this.put(el('h2', {}, 'What’s new'), newsPage(), this.back()))); }
   hide() { this.root.hidden = true; }
-  async show() { this.root.hidden = false; this.say(); await this.home(); }
+  /** The frame rate behind the menu, when it's being shown. */
+  rate(fps?: number) { const text = fps ? `${fps} fps` : ''; if (this.fps.textContent !== text) this.fps.textContent = text; this.fps.hidden = !text; }
+  async show() { this.tagline.textContent = phrase(); this.root.hidden = false; this.rate(); this.say(); await this.home(); }
   /** The pictures on the buttons are ready. */
   pictured() { for (const i of this.card.querySelectorAll('img')) if (!i.getAttribute('src')) { const n = i.dataset.name; if (n) i.src = picture(n); } }
   say(text = '') { this.note.textContent = text; this.note.hidden = !text; }

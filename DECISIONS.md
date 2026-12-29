@@ -67,3 +67,74 @@ These weren't settled in the design, or differ from it. Most are quick to change
 - "Have X trains" counts trains owned. Decorations count while they stand. Distance is the track run while carrying goods, at 100 m a square.
 - Saves from before keep everything they had unlocked, and are given points for milestones they have already met.
 - Stickers are blank until there are pictures. The names they need are in `src/client/stickers/README.md`.
+
+## Shaping the ground (0.15)
+
+- A square is level at any height, so depots, substations and decorations may stand on any square with a height to itself, hills included.
+- Terraforming is a research of its own. Raising or lowering costs by the square and the step, and filling water costs more. The prices are `TERRAIN` in `src/sim/data.ts`, and the research's cost is in `src/sim/progress.ts`.
+- Nothing that stands on the ground or runs over or through it is ever disturbed: a drag that takes in track, a building or a town is refused, with the reason. So routes, slopes and fuel never change under a train.
+- Trees and rocks ride up and down with their square. Water that's raised or levelled is filled in for good, and ground can't be dug below the table.
+- The outermost squares of a sheet can't be shaped, because hills are cut out sheet by sheet.
+- A sheet keeps only the heights that were changed (`shaped`); the rest is still worked out from the seed.
+
+## Claiming, Prestige and research time
+
+- A reached milestone waits until it's claimed, and its unlocks arrive with the claim. The popup has a Claim button, the Milestones button counts what's waiting, and "Claim all" takes the lot.
+- Research points are called Prestige on screen. The code still calls them `points`.
+- One research at a time, at 15 seconds of game time per Prestige (`SECONDS_PER_PRESTIGE`): half a minute for the first upgrades, seven and a half minutes for electric. It can't be cancelled. It carries on while its owner is away, and stops while the world is paused.
+- Saves from before keep everything. What they had already reached is handed over without claiming.
+- Art is picked up by file name from `src/client/stickers`, `src/client/art/research` and `src/client/art/celebrate`.
+
+## Menu, camera, outlines and options (0.16)
+- The phrase under the title is picked from src/client/ui/phrases.ts.
+- The follow camera is a critically damped spring, worked out exactly for the time passed, and never lets the train get far from the middle.
+- The frames for placing and removing are src/client/render/outline.ts. Swap public/textures/cardboard.webp (repeats) to change their look.
+- Resolution is a percentage of the screen's own, capped at 1.75 dots to a pixel. Cards and words aren't affected.
+- The picture behind the menu no longer counts towards automatic graphics quality.
+
+## Surfaces on buildings
+
+- Sixteen swatches from the supplied sheet are cut to one repeat each and packed 4 by 4, 224px in a 256px cell with wrapped gutters (public/textures/surfaces.webp and surfaces_normal.webp).
+- Paper.surf(name, tinted) covers the next faces, laid flat on each face at world scale. Tinted keeps the colour chosen and takes only light and shade from the swatch.
+- Relief strength 0.7, off on Low. No extra draw calls: it's one vertex attribute and two textures in the building shader.
+
+## Parted models beside the track (0.20)
+
+- The depot, fuel stops, siding, yard, waypoint, substation, wire poles and signals are lists of named parts with pivots, in src/client/render/crafted.ts. Nothing new is animated yet.
+- They stand on plain card. Signals, poles and the waypoint have only a small foot, so nothing crowds the track. Player colour is on roofs, rims, bands, signs, crane cab, flag and signal caps.
+- From far off they drop their small pieces.
+
+## Track, bridges and gates from the concept sheet
+
+- render/railway.ts builds them.
+- Rails stay at their old height, so trains, the path string and signal colours sit as before (the coloured paper moved down onto the sleepers).
+- Gravel and stone use the building swatches. Far off, track is two flat strips. Fixings under rails are left out on Low.
+- Signal variations are picked from the track square, so everyone sees the same ones.
+
+## Parted engines and wagons (0.22)
+
+- Engines are in src/client/render/engines.ts and wagons in wagons.ts, as named parts like crafted.ts.
+- Each still takes one square, and smoke, headlamp and wire heights are unchanged. Big steam carries its coal inside its own square.
+- Wheels turn, side rods go round with them (`MOVE.crank`) and roof fans spin. Doors, flaps, tags, the lid and the roof arm are separate parts that don’t move yet.
+- A wagon’s look comes from its train and its place in it (`looks`): some are turned end for end, and most carry small fittings. No extra drawing calls.
+
+## Trees, rocks and decorations (0.23)
+
+- They are in src/client/render/scenery.ts.
+- Which sort and shade grows on a square, and which version of a decoration stands there, follow from the square, so everyone sees the same. Autumn trees are about one broad tree in thirty.
+- Bushes and birches are only drawing. They change nothing about where you can build.
+- New decorations: fence 10, fountain 60, statue 80, bandstand 100, clock tower 120. Ferns and reeds keep their simple look, with painted cut-outs stood in them.
+- The fountain’s water and the clock’s hands are separate parts that don’t move yet.
+
+## Towns and industries in named parts (0.24)
+
+- They are in src/client/render/town.ts, made like crafted.ts.
+- Footprints and what moves are unchanged. No card smoke on chimneys: the game makes its own.
+- Each building has three small variations and houses six streets, picked from where it stands, so everyone sees the same ones. Signals pick their own.
+- Batches of about the same height share one material (`share` in paper.ts). Without this the variations cost about 4 ms a frame in a crowded view. Never change a shared material.
+- From far off, every tree and bush shape now has its own simple far version. Only the first of each sort had one before, so most were drawn in full. A 25 sheet table went from 4.1 to 0.9 million triangles.
+
+## The older models are gone, and the string is round (0.25)
+
+- The models from before 0.20 to 0.24 and their three Old choices were removed once the new ones had been seen in game. A saved Old setting is ignored. Git history has them.
+- The path string is a round cord lying on the sleepers. Its twist, hairs and nicked outline are drawn by its own shader (render/string.ts), so it needs no picture and stays sharp close up. Ten sides and a piece every 0.14 squares keep long routes cheap.

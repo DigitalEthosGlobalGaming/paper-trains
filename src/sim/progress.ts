@@ -1,8 +1,9 @@
 /**
- * Everything a player earns: milestones, research points and the research map. All the numbers to tune are here.
+ * Everything a player earns: milestones, Prestige and the research map. All the numbers to tune are here.
  *
- * Milestones hand out the pieces that keep a railway moving, and research points. Points are spent on the map, on engines,
- * on cards for routines, and on upgrades that every train of the player's gets.
+ * A milestone that's been reached waits to be claimed. Claiming it hands over the pieces that keep a railway moving, and
+ * Prestige. Prestige is spent on research: engines, cards for routines, and upgrades that every train of the player's gets.
+ * Research takes a while. In the code, Prestige is `points`.
  */
 import { GOOD_IDS, GOODS, type GoodId } from './data.ts';
 
@@ -16,10 +17,10 @@ export function scale(level: number): number {
 }
 /** Levels of each delivery milestone. */
 export const DELIVER_LEVELS = 8;
-/** Research points for reaching a level of a delivery milestone. */
+/** Prestige for reaching a level of a delivery milestone. */
 export const deliverPoints = (level: number) => level + 1;
 
-/** One step: how much it needs, the research points it gives, and what it unlocks. */
+/** One step: how much it needs, the Prestige it gives, and what it unlocks. */
 type Step = [need: number, points: number, unlocks?: string[]];
 export type Goal = 'deliver' | 'first' | 'kinds' | 'trains' | 'earn' | 'decor' | 'distance';
 export interface Family { id: string; name: string; goal: Goal; good?: GoodId; steps: Step[] }
@@ -98,13 +99,14 @@ export const boost = (has: readonly string[], u: Upgrade) => 1 + UPGRADES[u].by 
 /** A card for routines. */
 export interface Card { name: string; does: string; looks: string }
 
-export type LineId = 'engines' | 'cards' | Upgrade;
+export type LineId = 'engines' | 'cards' | 'land' | Upgrade;
 export const LINES: Record<LineId, { name: string; colour: string }> = {
   engines: { name: 'Engines', colour: '#a34d2a' },
   speed: { name: 'Top speed', colour: '#3f6f80' },
   accel: { name: 'Pulling away', colour: '#c98f2e' },
   load: { name: 'Bigger loads', colour: '#54793d' },
   cards: { name: 'Routine cards', colour: '#6c4b93' },
+  land: { name: 'The land', colour: '#8a5a3a' },
 };
 /** A station on the research map. `x` counts stops along the map and `y` lines down it. */
 export interface Station { id: string; line: LineId; name: string; does: string; cost: number; needs: string[]; gives: string[]; picture: string; x: number; y: number; card?: Card }
@@ -125,9 +127,15 @@ export const STATIONS: Station[] = [
   card('closest', 3, ['waypoint'], 2, 4, { name: 'The closest', does: 'Goes to the nearest place for something, without you naming it.', looks: "go(closest('coal'))" }),
   card('most', 5, ['closest'], 3, 4, { name: 'Most waiting, most wanted', does: 'Goes wherever there’s most to pick up, or wherever it’s needed most.', looks: "go(most_waiting('coal'))" }),
   card('let', 6, ['most'], 4, 4, { name: 'Remember and While', does: 'Keeps a place by name for later, and goes round cards for as long as something is true.', looks: "let place = closest('coal')" }, ['let', 'while']),
+  { id: 'terraform', line: 'land', name: 'Terraforming', does: 'Raise, lower and level the ground.', cost: 15, needs: [], gives: ['terraform'], picture: 'terraform', x: 1, y: 5 },
 ];
 export const STATION: Record<string, Station> = Object.fromEntries(STATIONS.map(s => [s.id, s]));
 export const owns = (has: readonly string[], s: Station) => s.gives.every(g => has.includes(g));
+/** How long research takes, in seconds of the game, for each Prestige it costs. One thing is researched at a time. */
+export const SECONDS_PER_PRESTIGE = 15;
+export const researchSeconds = (s: Station) => s.cost * SECONDS_PER_PRESTIGE;
+/** What a player is researching, and the times on the world's clock it began and will be done. */
+export interface Researching { what: string; from: number; till: number }
 /** Whether the stations before it have been reached. */
 export const open = (has: readonly string[], s: Station) => s.needs.every(n => owns(has, STATION[n]));
 
@@ -142,7 +150,7 @@ export const LOCKS: Record<string, string> = Object.fromEntries([
 export const EVERYTHING = [...new Set([...MILESTONES.flatMap(m => m.unlocks), ...STATIONS.filter(s => !(s.line in UPGRADES)).flatMap(s => s.gives)])];
 /** Short names for what a milestone hands over. */
 export const UNLOCKS: Record<string, string> = { fuel: 'Coal stop', block: 'Block signals', if: 'If card', siding: 'Sidings', copy: 'Copying routines', each: 'For each card', when: 'Whenever card', chain: 'Chain signals', priority: 'Priority signals', yard: 'Storage yards' };
-export const rewardText = (m: Milestone) => [...m.unlocks.map(u => UNLOCKS[u] ?? u), m.points ? `${m.points} ${m.points === 1 ? 'point' : 'points'}` : ''].filter(Boolean).join(', ');
+export const rewardText = (m: Milestone) => [...m.unlocks.map(u => UNLOCKS[u] ?? u), m.points ? `${m.points} Prestige` : ''].filter(Boolean).join(', ');
 
 /** What the milestones of older saves had unlocked, so that nobody loses anything. */
 export const OLD_UNLOCKS: Record<string, string[]> = {

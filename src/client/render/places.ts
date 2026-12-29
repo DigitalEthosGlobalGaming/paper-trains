@@ -4,20 +4,24 @@ import { flat, PIC, upright } from './art.ts';
 
 /** The painted cut-outs stood in each planted decoration: which picture, where, and how big. */
 const PLANTED: Partial<Record<DecorId, [cell: number, x: number, z: number, size: number][]>> = {
-  flowers: [[PIC.flower, -0.17, -0.05, 0.42], [PIC.flower + 1, 0.18, -0.1, 0.4], [PIC.flower + 2, 0.02, 0.16, 0.44], [PIC.flower + 3, 0.16, 0.14, 0.36], [PIC.flower + 4, -0.14, 0.18, 0.34]],
   ferns: [[PIC.fern, -0.12, -0.04, 0.62], [PIC.fern + 1, 0.16, 0.08, 0.52], [PIC.fern, 0, 0.18, 0.4]],
   reeds: [[PIC.reed, -0.12, -0.02, 0.72], [PIC.reed + 1, 0.14, 0.04, 0.62], [PIC.reed, 0.02, 0.17, 0.5]],
 };
 import { BUILDINGS, FUEL_STOP, GOODS, LIVERIES, LOAD, SHEET, YARD, type BuildingId, type DecorId, type GoodId, type SignalKind } from '../../sim/data.ts';
-import { cellOf, DX, DY, goingDir, goingNode, hash, nx, ny, nz, step } from '../../sim/grid.ts';
+import { cell, cellOf, DX, DY, goingDir, goingNode, hash, nx, ny, nz, step } from '../../sim/grid.ts';
 import type { Town } from '../../sim/sim.ts';
 import type { Signal, Stop } from '../../sim/track.ts';
 import type { World } from '../state/world.ts';
 import type { Effects } from './effects.ts';
 import { STEP, type Growth } from './ground.ts';
-import { BARREL, BUILDING_MODELS, BUNTING, CARGO_MODELS, CRATE, DECOR_MODELS, DEPOT, FUEL, GATE_MODEL, PLATFORM, SIDING, SIGNALS, SUBSTATION_MODEL, WAYPOINT, YARD_MODEL, type Recipe } from './models.ts';
+import { BARREL, BUNTING, CARGO_MODELS, CRATE, type Recipe } from './models.ts';
 import { Batch, fold, paperMaterial, rgb, swaying, type Colour } from './paper.ts';
+import { version } from './crafted.ts';
+import { building, platform, structure, type Structure } from './structures.ts';
+import { decoration, type Scrub } from './scenery.ts';
 import type { TrainView } from './trains.ts';
+import { BAR, BOARD, gate, signalAt } from './railway.ts';
+import { whole } from './crafted.ts';
 
 const S = SHEET.size;
 const SPEED: Partial<Record<BuildingId, number>> = { sawmill: 5, coalpit: 1.4, mill: 0.9, engineworks: 0.8, powerstation: 3, toolworks: 4.5, derrick: 1.5, forester: 5, farm: 1.6, steelworks: 0.9, bakery: 2, refinery: 5, furnitureworks: 1.2, ironmine: 1 };
@@ -35,7 +39,7 @@ export class PlaceView {
   private tints = LIVERIES.map(l => rgb(l as Colour));
   private world: World; private trains: TrainView; private effects: Effects;
   private grows = new Map<string, Growth[]>();
-  private growers: Record<Growth['kind'], T.InstancedMesh[]> = { tree: [], pine: [], rock: [], plant: [], litter: [] };
+  private growers: Record<Scrub | 'plant' | 'litter', T.InstancedMesh[]> = { tree: [], pine: [], birch: [], autumn: [], bush: [], bloom: [], rock: [], plant: [], litter: [] };
   /** How much of the small stuff to draw, from none to all of it. */
   set cover(v: number) { if (v !== this.share) { this.share = v; this.rough = true; } }
   private share = 1;
@@ -57,17 +61,31 @@ export class PlaceView {
   /** While this is set, whatever's drawn is a layer of light over the real thing. */
   private lit?: T.MeshStandardMaterial;
   private lights = Object.fromEntries((['gold', 'brick'] as const).map(k => { const c = new T.Color().setRGB(...(rgb(k) as [number, number, number])); return [k, new T.MeshStandardMaterial({ vertexColors: true, color: '#000', emissive: c, emissiveIntensity: 1.25, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 })]; })) as Record<'gold' | 'brick', T.MeshStandardMaterial>;
-  private batch(name: string, make: () => Recipe): Batch {
+  private batch(name: string, make: () => Recipe, far = 0): Batch {
     if (this.lit) {
       const k = `${name}*${this.glow.colour}`;
       let b = this.batches.get(k);
-      if (!b) { this.batches.set(k, (b = new Batch(fold(make()), 2, { shadow: false, material: this.lit }))); b.mesh.receiveShadow = false; b.mesh.renderOrder = 2; this.group.add(b.mesh); }
+      if (!b) { this.batches.set(k, (b = new Batch(fold(make(), far), 2, { shadow: false, material: this.lit }))); b.mesh.receiveShadow = false; b.mesh.renderOrder = 2; this.group.add(b.mesh); }
       (b.mesh.material as T.Material).opacity = this.glow.soft ? 0.3 + 0.05 * Math.sin(this.clock * 4) : 0.56 + 0.18 * Math.sin(this.clock * 7);
       return b;
     }
     let b = this.batches.get(name);
-    if (!b) { this.batches.set(name, (b = new Batch(fold(make()), 8))); this.group.add(b.mesh); }
+    if (!b) { this.batches.set(name, (b = new Batch(fold(make(), far), 8, { share: true }))); this.group.add(b.mesh); }
     return b;
+  }
+  /** One of the things beside the track. They drop their small pieces when seen from far off. */
+  private built(id: Structure, distance: number, node?: number): Batch {
+    const { name, make } = structure(id, node === undefined ? 0 : version(nx(node), ny(node))), far = distance > 48 ? 1 : 0;
+    return this.batch(far ? `${name}~` : name, () => make, far);
+  }
+  /** A town's building or platform, with its small pieces left off when seen from far off. */
+  private townBatch({ name, make }: { name: string; make: Recipe }, distance: number): Batch {
+    const far = distance > 48 ? 1 : 0;
+    return this.batch(far ? `${name}~` : name, () => make, far);
+  }
+  private signalled(kind: SignalKind, node: number, distance: number): Batch {
+    const { name, make } = signalAt(kind, node), far = distance > 48 ? 1 : 0;
+    return this.batch(far ? `${name}~` : name, () => make, far);
   }
   /** Something has just been put up. */
   pop(name: string, after = 0) { this.born.set(name, this.clock + after); }
@@ -97,10 +115,16 @@ export class PlaceView {
   private sprouting = new Map<string, number>();
   /** Whether a sheet is still turning over, so nothing stands on it yet. */
   waiting: (sx: number, sy: number) => boolean = () => false;
-  /** The models trees and rocks are made of, once they've loaded. */
-  seed(kind: 'tree' | 'pine' | 'rock', geometries: T.BufferGeometry[], simpler?: (g: T.BufferGeometry) => T.BufferGeometry) {
-    const bend = { tree: 0.05, pine: 0.038, rock: 0 }[kind], wind = bend ? swaying(bend) : undefined;
-    for (const g of geometries) { const m = new T.InstancedMesh(g, wind?.material ?? paperMaterial(), 256); if (wind) m.customDepthMaterial = wind.depth; m.count = 0; m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; m.userData = { near: g, far: simpler?.(g) ?? g }; this.growers[kind].push(m); this.group.add(m); }
+  /** The shapes trees, bushes and rocks are made of, replacing any before. A kind left out isn't drawn. */
+  seed(sets: Partial<Record<Scrub, { near: T.BufferGeometry[]; far: T.BufferGeometry[]; bend: number }>>) {
+    for (const kind of ['tree', 'pine', 'birch', 'autumn', 'bush', 'bloom', 'rock'] as const) {
+      for (const m of this.growers[kind]) { this.group.remove(m); m.dispose(); }
+      this.growers[kind] = [];
+      const set = sets[kind];
+      if (!set) continue;
+      const wind = set.bend ? swaying(set.bend) : undefined, material = wind?.material ?? paperMaterial();
+      set.near.forEach((g, i) => { const m = new T.InstancedMesh(g, material, 256); if (wind) m.customDepthMaterial = wind.depth; m.count = 0; m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; m.userData = { near: g, far: set.far[i % set.far.length] ?? g }; this.growers[kind].push(m); this.group.add(m); });
+    }
     this.rough = true;
   }
   /** The cut-outs that stand and lie about. */
@@ -118,20 +142,22 @@ export class PlaceView {
       const since = this.sprouting.has(k) ? this.clock - this.sprouting.get(k)! : 9;
       for (const g of l) {
         if (Math.abs(g.x - cx) > reach || Math.abs(g.z - cz) > reach) continue;
-        if (g.kind === 'rock' && distance > 190 * this.fine) continue;
+        if ((g.kind === 'rock' || g.kind === 'bush') && distance > 190 * this.fine) continue;
         const small = g.kind === 'plant' || g.kind === 'litter';
         // Grass, reeds and ferns are seen from further than flowers and what has fallen.
         if (small && (g.rank! > this.share || distance > (g.kind === 'plant' && g.look < PIC.clover && (g.look < PIC.flower || g.look >= PIC.fern) ? 90 : 62) * this.fine)) continue;
         const beside = near(Math.floor(g.at / 16384), g.at % 16384);
         // Track clears its own square, and trees beside it are pruned.
         if (beside === 2 || w.track.levels.has(g.at) || w.track.cells.has(g.at)) continue;
-        const all = this.growers[g.kind];
+        // Some trees turn out to be birches, and a few have turned for autumn. Without those shapes, they're as they were.
+        const vary = g.vary ?? 1, sort = g.kind === 'tree' && this.growers.birch.length ? (vary < 0.035 ? 'autumn' : vary < 0.18 ? 'birch' : 'tree') : g.kind === 'bush' && vary < 0.22 ? 'bloom' : g.kind;
+        const all = this.growers[sort];
         if (!all.length) continue;
         const mesh = all[(g.kind === 'litter' ? g.look - PIC.leaves : g.look) % all.length], i = n.get(mesh)!;
         if (i >= mesh.instanceMatrix.count) { const bigger = new T.InstancedBufferAttribute(new Float32Array(mesh.instanceMatrix.count * 32), 16); (bigger.array as Float32Array).set(mesh.instanceMatrix.array); mesh.instanceMatrix = bigger; }
         let s = g.size * (beside ? 0.72 : 1);
         if (since < 1.2) { const t = Math.min(1, Math.max(0, (since - Math.abs(g.x - (sx + 0.5) * S) / S * 1.3) / 0.45)); if (!t) continue; s *= 1 + 2.4 * (t - 1) ** 3 + 1.4 * (t - 1) ** 2; }
-        m.compose(p.set(g.x, g.y, g.z), q.setFromAxisAngle(up, g.kind === 'plant' ? 0 : g.turn), z.set(s, s, s));
+        m.compose(p.set(g.x, g.y, g.z), q.setFromAxisAngle(up, g.kind === 'plant' ? 0 : g.turn), z.set(s, s * (g.vary === undefined ? 1 : 0.9 + ((g.vary * 37) % 1) * 0.22), s));
         mesh.setMatrixAt(i, m);
         n.set(mesh, i + 1);
       }
@@ -156,15 +182,15 @@ export class PlaceView {
     for (const l of this.leaving) { l.t += dt / 0.28; this.flat = Math.max(0.01, 0.42 * (1 - l.t) ** 2); if (l.t < 1) this.stop(l.s, dt, lod); this.flat = undefined; }
     if (this.leaving.length) this.leaving = this.leaving.filter(l => l.t < 1);
     this.flicked.length = 0;
-    if (lod < 130) for (const s of w.track.signals.values()) { const n = goingNode(s.at); if (seen(nx(n), ny(n))) this.signal(s, dt); }
+    if (lod < 130) for (const s of w.track.signals.values()) { const n = goingNode(s.at); if (seen(nx(n), ny(n))) this.signal(s, dt, lod); }
     this.lit = this.lights[this.glow.colour];
-    for (const i of this.glow.towns) { const t = w.towns.get(i); if (t) this.town(t, 0, 999); }
+    for (const i of this.glow.towns) { const t = w.towns.get(i); if (t) this.town(t, 0, lod, true); }
     for (const i of this.glow.stops) { const s = w.track.stops.get(i); if (s) this.stop(s, 0, lod); }
-    for (const i of this.glow.signals) { const s = w.track.signals.get(i); if (s) this.signal(s, 0); }
+    for (const i of this.glow.signals) { const s = w.track.signals.get(i); if (s) this.signal(s, 0, lod); }
     this.lit = undefined;
     for (const s of w.sheets.values()) if (!s.open && seen((s.sx + 0.5) * S, (s.sy + 0.5) * S, S / 2)) {
       // What's on the other side, cut out and laid flat.
-      this.batch(`${s.hint}0`, () => BUILDING_MODELS[s.hint](0)).push((s.sx + 0.5) * S - 0.5, 0.02, (s.sy + 0.5) * S + 5, 0, this.tints[0], 0, 1, 1, 1, 0, -Math.PI / 2, 6.5, 6.5, 0.25);
+      this.townBatch(building(s.hint, 0), lod).push((s.sx + 0.5) * S - 0.5, 0.02, (s.sy + 0.5) * S + 5, 0, this.tints[0], 0, 1, 1, 1, 0, -Math.PI / 2, 6.5, 6.5, 0.25);
     }
     for (const b of this.batches.values()) b.done();
     for (const m of this.planted.values()) m.instanceMatrix.needsUpdate = true;
@@ -183,20 +209,21 @@ export class PlaceView {
   }
   private matrix = new T.Matrix4();
 
-  private town(t: Town, dt: number, distance: number) {
+  private town(t: Town, dt: number, distance: number, chosen = false) {
     const w = this.world;
     t.buildings.forEach((b, i) => {
       const name = `b${t.id}.${i}`, look = b.id === 'houses' ? b.look : 0, on = t.runs[i] ?? true;
       const p = this.phase(name, on, SPEED[b.id] ?? 1, dt);
-      this.batch(b.id + look, () => BUILDING_MODELS[b.id](look)).push(b.x + (b.w - 1) / 2, 0, b.y + (b.h - 1) / 2, (b.turn * Math.PI) / 2, this.tints[0], p.p, p.on, 1, this.popped(name, 1.1));
+      this.townBatch(building(b.id, look, version(b.x, b.y)), distance).push(b.x + (b.w - 1) / 2, 0, b.y + (b.h - 1) / 2, (b.turn * Math.PI) / 2, this.tints[0], p.p, p.on, 1, this.popped(name, 1.1));
       if (on && distance < 90 && Math.random() < dt * 1.3) this.fume(b.id, b.x + (b.w - 1) / 2, b.y + (b.h - 1) / 2, b.turn);
     });
     // The island between the platforms runs along x, or down the board.
     const x0 = t.along ? t.x : t.x - t.length / 2, z0 = t.along ? t.y - t.length / 2 : t.y, yaw = t.along ? Math.PI / 2 : 0, up = this.popped(`p${t.id}`, 1.1);
-    this.batch(`platform${t.length}`, () => PLATFORM(t.length)).push(x0, 0, z0, yaw, this.tints[0], 0, 1, 1, up);
+    this.townBatch(platform(t.length, version(t.x, t.y)), distance).push(x0, 0, z0, yaw, this.tints[0], 0, 1, 1, up);
     const shelves = Object.keys(t.shelf) as GoodId[];
     if (shelves.length && shelves.every(g => { const f = w.flow(t, 'shelf', g); return f.n > f.cap * 0.25; })) this.batch(`bunting${t.length}`, () => BUNTING(t.length)).push(x0, 0.16, z0, yaw, this.tints[0], 0, 1, 1, up);
-    if (distance > 120) return;
+    // Lit up to be chosen, it's only the buildings that glow.
+    if (chosen || distance > 120) return;
     // Goods pile up in the open, in a row from one end.
     const goods = Object.keys(t.wait) as GoodId[];
     let slot = 0;
@@ -213,38 +240,59 @@ export class PlaceView {
     }
   }
   private fume(b: BuildingId, x: number, z: number, turn: number) {
-    const at: Partial<Record<BuildingId, [number, number, number]>> = { steelworks: [-0.5, 2.3, -0.55], bakery: [0.68, 1.8, -0.45], powerstation: [-0.62, 1.8, -0.05], refinery: [-0.4, 2.2, -0.5], engineworks: [-0.35, 1.4, -0.1] };
+    const at: Partial<Record<BuildingId, [number, number, number]>> = { steelworks: [-0.5, 2.3, -0.64], bakery: [-0.64, 1.8, -0.1], powerstation: [-0.62, 1.8, -0.05], refinery: [-0.4, 2.2, -0.5], engineworks: [-0.35, 1.4, -0.1] };
     const p = at[b];
     if (!p) return;
     const a = (turn * Math.PI) / 2, c = Math.cos(a), s = Math.sin(a);
     this.effects.puff(x + p[0] * c - p[2] * s, p[1], z + p[0] * s + p[2] * c, b === 'powerstation' ? 0.34 : 0.16);
   }
 
+  private gate(s: Stop, x: number, z: number, tint: readonly number[], up: number, distance: number) {
+    const yaw = s.dir ? Math.PI / 2 : 0;
+    const far = distance > 48 ? 1 : 0, look = Math.floor(hash(nx(s.node), ny(s.node), 23) * 3);
+    this.batch(`gate+${s.length}.${look}${far ? '~' : ''}`, () => whole(gate(s.length, look)), far).push(x, 0, z, yaw, tint, 0, 1, 1, up);
+    // The order for the sheet beyond, as bars that fill: one to a good, on both faces of each arch.
+    const sheet = [...this.world.sheets.values()].find(q => cell(q.sx, q.sy) === s.of);
+    if (!sheet || sheet.open || this.lit) return;
+    const c = Math.cos(yaw), n = Math.sin(yaw);
+    sheet.order.forEach(([g, want], row) => {
+      const part = Math.min(1, (sheet.got[g] ?? 0) / want), y = BOARD.rows[sheet.order.length === 1 ? 0 : row] - (sheet.order.length === 1 ? 0.046 : 0);
+      for (const along of BOARD.at(s.length)) for (const face of [-1, 1]) {
+        // Each fills from the left of whoever is looking at it.
+        const u = along + face * BOARD.face, v = face * BOARD.wide / 2;
+        const put = (size: number, colour: readonly number[], out: number) => this.batch('gatebar', () => BAR).push(x + (u + face * out) * c - v * n, y, z + (u + face * out) * n + v * c, yaw + (face > 0 ? Math.PI : 0), colour, 0, 1, 1, up, 0, 0, 1, 1, size * BOARD.wide);
+        put(1, rgb('#a8946f'), 0);
+        if (part > 0) put(part, rgb(GOODS[g].colour as Colour), 0.008);
+      }
+    });
+  }
+
   private stop(s: Stop, dt: number, distance: number) {
     if (this.hidden.has(s.id)) return;
     const w = this.world, tint = this.tints[w.livery(s.owner)], name = `s${s.kind}${s.node}`, up = this.popped(name);
     const x = nx(s.node), z = ny(s.node), y = nz(s.node) * STEP;
-    if (s.kind === 'gate') { this.batch(`gate${s.length}`, () => GATE_MODEL(s.length)).push(x, 0, z, s.dir ? Math.PI / 2 : 0, tint, 0, 1, 1, up); return; }
+    if (s.kind === 'gate') { this.gate(s, x, z, tint, up, distance); return; }
     const c = step(s.node, s.dir), sx = nx(c), sz = ny(c), yaw = Math.atan2(DY[s.dir], DX[s.dir]), here = this.trains;
     // Buildings beside the track look back at it: their -z side is the track's.
     const facing = yaw - Math.PI / 2;
     switch (s.kind) {
       case 'decor': {
         const look = s.look ?? 'flowers';
-        this.batch(look, () => DECOR_MODELS[look]).push(x, y, z, yaw, tint, 0, 1, 1, up);
+        const { name: model, make, parted } = decoration(look, s.node), small = parted && distance > 48 ? 1 : 0;
+        this.batch(small ? `${model}~` : model, () => make, small).push(x, y, z, yaw, tint, 0, 1, 1, up);
         // Lit up to be chosen, it's only the folded part that glows.
-        if (!this.lit) for (const [cell, dx, dz, size] of PLANTED[look] ?? []) this.sprig(cell, x + dx, y + 0.08, z + dz, size * up);
+        if (!this.lit && !parted) for (const [cell, dx, dz, size] of PLANTED[look] ?? []) this.sprig(cell, x + dx, y + 0.08, z + dz, size * up);
         return;
       }
-      case 'depot': this.batch('depot', () => DEPOT).push(x, 0, z, yaw, tint, 0, 1, 1, up); return;
-      case 'fuel': { const f = (s.held ?? 0) / FUEL_STOP.holds; this.batch(`fuel${s.fuel}`, () => FUEL[s.fuel ?? 'coal']).push(sx, y, sz, facing, tint, 0, 1, f, up); return; }
-      case 'siding': this.batch('siding', () => SIDING).push(sx, y, sz, facing, tint, 0, 1, 1, up); return;
-      case 'yard': { const n = (s.lots ?? []).reduce((a, l) => a + l.n, 0), p = this.phase(name, distance < 60 && [...here.drawn.keys()].some(id => w.trains.get(id)?.here === s.id), 1.2, dt); this.batch('yard', () => YARD_MODEL).push(sx, y, sz, facing, tint, Math.sin(p.p) * 0.9, 1, n ? Math.max(0.05, n / YARD.holds) : 0, up); return; }
-      case 'waypoint': this.batch('waypoint', () => WAYPOINT).push(x + 0.52 * (s.dir & 1 ? 0.7 : 1), y, z - 0.52, 0, tint, this.clock * 2, 1, 1, up); return;
-      case 'substation': { let live = false; for (let i = -2; i <= 2 && !live; i++) for (let j = -2; j <= 2; j++) for (const l of w.track.levels.get(cellOf(s.node) + i * 16384 + j) ?? []) for (const e of w.track.adj.get((cellOf(s.node) + i * 16384 + j) * 16 + l) ?? []) if (e && w.powered.has(e.k)) live = true; const p = this.phase(name, live, 5, dt); this.batch('substation', () => SUBSTATION_MODEL).push(x, 0, z, 0, tint, p.p, p.on, 1, up); }
+      case 'depot': this.built('depot', distance, s.node).push(x, y, z, yaw, tint, 0, 1, 1, up); return;
+      case 'fuel': { const f = (s.held ?? 0) / FUEL_STOP.holds; this.built(s.fuel ?? 'coal', distance, s.node).push(sx, y, sz, facing, tint, 0, 1, f, up); return; }
+      case 'siding': this.built('siding', distance, s.node).push(sx, y, sz, facing, tint, 0, 1, 1, up); return;
+      case 'yard': { const n = (s.lots ?? []).reduce((a, l) => a + l.n, 0), p = this.phase(name, distance < 60 && [...here.drawn.keys()].some(id => w.trains.get(id)?.here === s.id), 1.2, dt); this.built('yard', distance, s.node).push(sx, y, sz, facing, tint, Math.sin(p.p) * 0.9, 1, n ? Math.max(0.05, n / YARD.holds) : 0, up); return; }
+      case 'waypoint': this.built('waypoint', distance, s.node).push(x + 0.52 * (s.dir & 1 ? 0.7 : 1), y, z - 0.52, 0, tint, this.clock * 2, 1, 1, up); return;
+      case 'substation': { let live = false; for (let i = -2; i <= 2 && !live; i++) for (let j = -2; j <= 2; j++) for (const l of w.track.levels.get(cellOf(s.node) + i * 16384 + j) ?? []) for (const e of w.track.adj.get((cellOf(s.node) + i * 16384 + j) * 16 + l) ?? []) if (e && w.powered.has(e.k)) live = true; const p = this.phase(name, live, 5, dt); this.built('substation', distance, s.node).push(x, y, z, 0, tint, p.p, p.on, 1, up); }
     }
   }
-  private signal(s: Signal, dt: number) {
+  private signal(s: Signal, dt: number, distance: number) {
     const w = this.world, n = goingNode(s.at), d = goingDir(s.at), b = w.track.edgeAt(n, d)?.block;
     const go = !b || !this.trains.busy.has(b) || this.trains.granted.has(s.at) ? 1 : 0;
     let a = this.arms.get(s.at);
@@ -256,7 +304,7 @@ export class PlaceView {
     const yaw = Math.atan2(DY[d], DX[d]) + Math.PI / 2, out = 0.5;
     // The arm bounces a little as it lands.
     const show = a <= 0 || a >= 1 ? a : a + Math.sin(a * Math.PI * 2) * 0.06;
-    this.batch(`signal${s.kind}`, () => SIGNALS[s.kind as SignalKind]).push(nx(n) + Math.cos(yaw) * out, nz(n) * STEP, ny(n) + Math.sin(yaw) * out, yaw, this.tints[w.livery(s.owner)], 0, show, 1, this.popped(`g${s.at}`, 0.6));
+    this.signalled(s.kind as SignalKind, n, distance).push(nx(n) + Math.cos(yaw) * out, nz(n) * STEP, ny(n) + Math.sin(yaw) * out, yaw, this.tints[w.livery(s.owner)], 0, show, 1, this.popped(`g${s.at}`, 0.6));
   }
 }
 export { BUILDINGS, LOAD };

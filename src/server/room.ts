@@ -190,7 +190,7 @@ export class Room {
     if (full || this.quiet >= 0.1) this.quiet = 0;
   }
 
-  private sheet(s: Sheet): WireSheet { const a = this.sim.asks(s); return { sx: s.sx, sy: s.sy, open: s.open, biome: s.biome, paid: s.paid, got: { ...s.got }, clear: s.open ? s.clear : [], hint: s.hint, ...a }; }
+  private sheet(s: Sheet): WireSheet { const a = this.sim.asks(s); return { sx: s.sx, sy: s.sy, open: s.open, biome: s.biome, paid: s.paid, got: { ...s.got }, clear: s.open ? s.clear : [], hint: s.hint, ...(s.shaped ? { shaped: { ...s.shaped } } : {}), ...a }; }
   private train(t: Train, w: number): WireTrain {
     const o: WireTrain = { id: t.id };
     if (w & NEW.info) o.i = { owner: t.owner, name: t.name, engine: t.engine, cars: t.cars.map(c => c.kind), routine: t.routine };

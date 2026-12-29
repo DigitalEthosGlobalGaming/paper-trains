@@ -4,7 +4,9 @@ import { cell, noise } from './grid.ts';
 export const GRASS = 0, WATER = 1, FOREST = 2, ROCK = 3;
 /** A rectangle kept flat and open: x, y, width, height. */
 export type Rect = [number, number, number, number];
-export interface Land { kind: Uint8Array; high: Uint8Array }
+export interface Land { kind: Uint8Array; high: Uint8Array; /** Squares a player has shaped. */ shaped?: Uint8Array }
+/** What players have done to a sheet's ground: the height of each square they've shaped, by its place on the sheet. */
+export type Shaped = Record<number, number>;
 const S = SHEET.size;
 
 /** The land on one sheet. The same seed and clear spots always give the same land, so it's never sent or saved. */
@@ -43,6 +45,19 @@ export function makeLand(seed: number, sx: number, sy: number, clear: Rect[], bi
       }
   }
   return { kind, high };
+}
+
+/** A sheet's land as it is now: what it was made with, and then whatever has been done to it. Shaped water is dry. */
+export function landOf(seed: number, s: { sx: number; sy: number; clear: Rect[]; biome: number; shaped?: Shaped }): Land {
+  const l = makeLand(seed, s.sx, s.sy, s.clear, s.biome);
+  if (!s.shaped) return l;
+  l.shaped = new Uint8Array(S * S);
+  for (const [k, h] of Object.entries(s.shaped)) {
+    const at = Number(k);
+    l.shaped[at] = 1; l.high[at] = h;
+    if (l.kind[at] === WATER) l.kind[at] = GRASS;
+  }
+  return l;
 }
 
 /** The land that's face up. */

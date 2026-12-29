@@ -451,3 +451,28 @@ i.point { width: 11px; height: 11px; background: #3f6f80; border: 2px solid var(
 .station-about .looks { justify-self: start; }
 .station-about .yours { font-weight: 900; color: #1f6b4a; }
 @keyframes beckon { from { opacity: .35; } }
+
+/* The settings: headings within a page, and the graphics page standing aside so that changes can be seen as they're made. */
+.settings .fields h3.group { grid-column: 1 / -1; margin: 10px 0 0; padding-bottom: 3px; border-bottom: 2px dashed #3a2a2040; text-transform: uppercase; letter-spacing: .08em; }
+.settings .fields h3.group:first-child { margin-top: 0; }
+.stage-cards:has(.settings[data-page='Graphics']) { background: none; place-items: center end; }
+.stage-cards .paper-card.wide:has(.settings[data-page='Graphics']) { width: min(430px, 100%); }
+.menu.live:has(.settings[data-page='Graphics']) { background: none; }
+.menu:has(.settings[data-page='Graphics']) .title-side { visibility: hidden; }
+.settings[data-page='Graphics'] .field input[type='range'] { width: 120px; }
+.menu-fps { position: absolute; right: 10px; bottom: 10px; background: #1e2432cc; color: var(--cream); padding: 2px 10px; font-size: 12px; border-radius: 3px; }
+
+/* ---- Claiming, and Prestige */
+.prestige { width: 18px; height: 18px; flex: none; vertical-align: -3px; margin: 0 3px; object-fit: contain; }
+i.prestige.drawn { display: inline-block; border-radius: 50%; border: 2px solid var(--ink); background: radial-gradient(#fff1c2 0 22%, #e0b34e 26% 58%, #54793d 62%); }
+.purse .points .prestige { margin-left: 0; }
+.place.waiting { border-style: solid; border-color: #c98f2e; background: #f6dfa899; animation: waiting 1.2s ease-in-out infinite alternate; }
+@keyframes waiting { from { box-shadow: 0 0 0 0 #d29a3600; } to { box-shadow: 0 0 10px 3px #d29a36aa; } }
+.place.waiting:not(.got) .sticker img { filter: none; }
+.claim-all { grid-column: 1 / -1; justify-self: center; }
+.unwrap .what .btn { pointer-events: auto; margin-top: 6px; }
+.metro .station .rim { fill: none; stroke-width: 2.5; }
+.metro .station .ring { fill: none; stroke-width: 2; }
+.metro .station .glass { fill: #c98f2e; stroke: var(--ink); stroke-width: 1.5; }
+.station-about .note { font-size: 12px; color: var(--soft); }
+.station-about .building { display: grid; gap: 4px; width: 160px; font-weight: 900; text-align: center; }

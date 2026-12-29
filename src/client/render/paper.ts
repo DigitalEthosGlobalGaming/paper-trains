@@ -3,6 +3,7 @@
  * unevenness. One mesh can hold wheels that turn, arms that tip and cargo that fills up, all moved by the graphics card.
  */
 import * as T from 'three';
+import { SURFACE_MAP, SURFACE_MEANS, SURFACE_NORMAL, SURFACE_PARS, SURFACES, type Surface } from './surfaces.ts';
 
 export const C = {
   grass: '#73935a', grassD: '#4f774f', margin: '#547d54',
@@ -18,9 +19,14 @@ export function rgb(c: Colour): [number, number, number] {
   return v;
 }
 /** How a part moves. Turning goes with the phase, and tipping rocks to and fro. */
-export const MOVE = { none: 0, spinX: 1, spinY: 2, spinZ: 3, rockZ: 4, rockX: 5, bob: 6, arm: 7, slide: 8 };
+export const MOVE = { none: 0, spinX: 1, spinY: 2, spinZ: 3, rockZ: 4, rockX: 5, bob: 6, arm: 7, slide: 8, crank: 9 };
+/** How far out from a wheel's middle its crank pin is. */
+export const CRANK = 0.042;
 type V = [number, number, number];
 type Skin = 'paper' | 'kraft' | 'flute';
+/** A swatch, and whether it takes the colour it's put on. */
+export type Skinned = readonly [Surface, boolean?];
+const WHITE: [number, number, number] = [1, 1, 1];
 const PX = 330;
 const chance = (a: number, b: number, c: number) => { const x = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453; return x - Math.floor(x); };
 
@@ -36,12 +42,19 @@ export class Paper {
   private move: [number, number, number, number] = [0, 0, 0, 0];
   private shown = 0;
   private bright = 1;
+  private surface?: { id: number; wide: number; high: number; tinted: boolean };
+  private sf: number[] = [];
   height = 0;
   constructor(detail = 0) { this.detail = detail; }
 
   /** The colour for whatever comes next. `livery` takes the owner's. */
-  col(c: Colour | 'livery', bright = 1) { this.bright = bright; if (c === 'livery') { this.own = 1; this.colour = [0.6, 0.6, 0.6]; } else { this.own = 0; this.colour = rgb(c); } return this; }
+  col(c: Colour | 'livery', bright = 1) { this.surface = undefined; this.bright = bright; if (c === 'livery') { this.own = 1; this.colour = [0.6, 0.6, 0.6]; } else { this.own = 0; this.colour = rgb(c); } return this; }
   use(s: Skin) { this.skin = s; return this; }
+  /**
+   * Covers what comes next in brick, tiles or the like, until the next colour. It comes in the swatch's own colours, or
+   * `tinted`, in the colour just chosen.
+   */
+  surf(name: Surface | undefined, tinted = false) { this.surface = name ? { ...SURFACES[name], tinted: tinted || this.own === 1 } : undefined; return this; }
   /** Only drawn close up. */
   fine(f: () => void) { if (!this.detail) f(); return this; }
   at(x: number, y: number, z: number, f: () => void, yaw = 0, pitch = 0, roll = 0, s = 1) {
@@ -78,10 +91,19 @@ export class Paper {
       // Darker towards the ground and underneath, as if light had to find its way in.
       const shade = tint * (0.8 + 0.2 * Math.min(1, Math.max(0, v.y) / 0.5)) * (n.y < -0.5 ? 0.7 : 1);
       this.p.push(v.x, v.y, v.z); this.n.push(n.x, n.y, n.z); this.u.push(uu, vv);
-      this.c.push((this.colour[0] / 0.7486) * shade, (this.colour[1] / 0.7486) * shade, (this.colour[2] / 0.7486) * shade);
+      // The paper grain darkens a colour, so it's made up for here. Swatches take it as it is, or bring their own.
+      const s = this.surface, k = s ? 1 : 1 / 0.7486, col = s && !s.tinted ? WHITE : this.colour;
+      this.c.push(col[0] * k * shade, col[1] * k * shade, col[2] * k * shade);
+      if (s) this.sf.push((s.id + 1) * (s.tinted ? -1 : 1), uu, vv); else this.sf.push(0, 0, 0);
       this.mv.push(...this.move); this.ex.push(this.own, this.shown, this.glows);
       this.height = Math.max(this.height, v.y);
     };
+    if (this.surface) {
+      // Laid flat on the face: along it, then up it, or up the slope of a roof.
+      const { wide, high } = this.surface, flat = Math.abs(n.y) > 0.95, t = flat ? new T.Vector3(1, 0, 0) : new T.Vector3(0, 1, 0).cross(n).normalize(), up = n.clone().cross(t);
+      for (let i = 1; i < q.length - 1; i++) for (const v of [q[0], q[i], q[i + 1]]) put(v, v.dot(t) / wide, v.dot(up) / high);
+      return this;
+    }
     if (this.skin === 'flute') {
       const t = new T.Vector3(0, 1, 0).cross(n); if (t.lengthSq() < 0.01) t.set(1, 0, 0); t.normalize();
       const hi = Math.max(...q.map(v => v.y)), lo = Math.min(...q.map(v => v.y));
@@ -150,10 +172,10 @@ export class Paper {
   /** A cut-out seen from the end. */
   endways(o: [number, number][], x0: number, x1: number) { return this.loft([o.map(([z, y]) => [x0, y, z] as V), o.map(([z, y]) => [x1, y, z] as V)]); }
   /** A gable house: walls, then a folded roof that hangs over a little. The ridge runs along x. */
-  house(w: number, h: number, d: number, roof: number, walls: Colour, tiles: Colour | 'livery', x = 0, y = 0, z = 0) {
-    this.col(walls).endways([[z - d / 2, y], [z + d / 2, y], [z + d / 2, y + h], [z, y + h + roof], [z - d / 2, y + h]], x - w / 2, x + w / 2);
+  house(w: number, h: number, d: number, roof: number, walls: Colour, tiles: Colour | 'livery', x = 0, y = 0, z = 0, wall?: Skinned, tile?: Skinned) {
+    this.col(walls).surf(wall?.[0], wall?.[1]).endways([[z - d / 2, y], [z + d / 2, y], [z + d / 2, y + h], [z, y + h + roof], [z - d / 2, y + h]], x - w / 2, x + w / 2);
     const o = 0.07, t = 0.05, s = roof / (d / 2);
-    this.col(tiles);
+    this.col(tiles).surf(tile?.[0], tile?.[1]);
     for (const e of [-1, 1]) this.endways([[z, y + h + roof + t], [z, y + h + roof], [z + e * (d / 2 + o), y + h - o * s], [z + e * (d / 2 + o), y + h - o * s + t]], x - w / 2 - o, x + w / 2 + o);
     return this;
   }
@@ -168,7 +190,7 @@ export class Paper {
   build(): T.BufferGeometry {
     const g = new T.BufferGeometry();
     const set = (name: string, l: number[], k: number) => g.setAttribute(name, new T.BufferAttribute(new Float32Array(l), k));
-    set('position', this.p, 3); set('normal', this.n, 3); set('uv', this.u, 2); set('color', this.c, 3); set('aMove', this.mv, 4); set('aMore', this.ex, 3);
+    set('position', this.p, 3); set('normal', this.n, 3); set('uv', this.u, 2); set('color', this.c, 3); set('aSurf', this.sf, 3); set('aMove', this.mv, 4); set('aMore', this.ex, 3);
     g.userData.height = this.height;
     return g;
   }
@@ -210,7 +232,9 @@ vec3 paperMove(vec3 p) {
   if (k > .5) {
     p = paperTurn() * (p - aMove.xyz) + aMove.xyz;
     if (k > 5.5 && k < 6.5) p.y += sin(iAnim.x) * .07 * iAnim.y - .09 * (1. - iAnim.y);
-    if (k > 7.5) p.x += sin(iAnim.x) * .16 * iAnim.y;
+    if (k > 7.5 && k < 8.5) p.x += sin(iAnim.x) * .16 * iAnim.y;
+    // A rod on the wheels' crank pins: it goes round with them and stays level.
+    if (k > 8.5) p.xy += vec2(cos(iAnim.x) - 1., -sin(iAnim.x)) * ${CRANK.toFixed(3)};
     if (k < 3.5) p.y -= .1 * (1. - iAnim.y);
   }
   if (aMore.y > iAnim.z) p = vec3(0.);
@@ -249,12 +273,26 @@ export function swaying(bend: number): { material: T.MeshStandardMaterial; depth
   sway(material, bend); sway(depth, bend);
   return { material, depth };
 }
+/** How strongly swatches stand out. Nothing, and it isn't worked out. */
+export const relief = { value: 0.7 };
+let surfaces: { uSurf: { value: T.Texture }; uSurfRelief: { value: T.Texture }; uRelief: typeof relief; uMean: { value: number[] } } | undefined;
+export const swatches = () => {
+  if (surfaces) return surfaces;
+  const load = (path: string, srgb: boolean) => { const t = texture(path, srgb); t.flipY = true; t.wrapS = t.wrapT = T.ClampToEdgeWrapping; return { value: t }; };
+  return (surfaces = { uSurf: load('textures/surfaces.webp', true), uSurfRelief: load('textures/surfaces_normal.webp', false), uRelief: relief, uMean: { value: SURFACE_MEANS } });
+};
 export const maps = { color: undefined as unknown as T.Texture, normal: undefined as unknown as T.Texture };
 let paper: T.MeshStandardMaterial | undefined;
 function weave(m: T.Material, tall: { value: number }, colour: boolean) {
   m.onBeforeCompile = s => {
     s.uniforms.uTall = tall;
     s.uniforms.uNight = night;
+    // Not for lamp glass and the like, which have no grain to stand in for, and couldn't work out a relief.
+    if (colour && (m as T.MeshStandardMaterial).normalMap) {
+      Object.assign(s.uniforms, swatches());
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aSurf; varying vec3 vSurf;').replace('#include <begin_vertex>', 'vSurf = aSurf;\n#include <begin_vertex>');
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${SURFACE_PARS}`).replace('#include <map_fragment>', SURFACE_MAP).replace('#include <normal_fragment_maps>', SURFACE_NORMAL);
+    }
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${MOVES}`).replace('#include <begin_vertex>', 'vec3 transformed = paperMove(position);');
     if (colour) s.vertexShader = s.vertexShader
       .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = paperTurn() * normal;')
@@ -273,18 +311,26 @@ export function paperMaterial() {
 }
 const NO_TINT: [number, number, number] = [0.6, 0.6, 0.6];
 
+/** Materials for batches that can share them, by height. */
+const shared = new Map<number, { m: T.MeshStandardMaterial; d: T.MeshDepthMaterial }>();
+
 /** Many copies of one thing, each with its own place, colour and state. */
 export class Batch {
   readonly mesh: T.InstancedMesh;
   private cap: number;
   private mat: Float32Array; private tint: Float32Array; private anim: Float32Array;
   count = 0;
-  constructor(g: T.BufferGeometry, cap = 16, options: { shadow?: boolean; material?: T.MeshStandardMaterial } = {}) {
+  constructor(g: T.BufferGeometry, cap = 16, options: { shadow?: boolean; material?: T.MeshStandardMaterial; share?: boolean } = {}) {
     this.cap = cap;
-    const tall = { value: Math.max(0.3, g.userData.height || 1) };
-    const m = (options.material ?? paperMaterial()).clone();
-    weave(m, tall, true);
-    m.customProgramCacheKey = () => 'paper';
+    // Switching material costs far more than drawing a few copies, so things of about the same height share one. The
+    // height is only used to squash a thing as it pops up. Never change a shared material.
+    const high = Math.max(0.3, g.userData.height || 1), tall = { value: options.share ? Math.ceil(high * 4) / 4 : high };
+    const kept = options.share ? shared.get(tall.value) : undefined;
+    const m = kept?.m ?? (options.material ?? paperMaterial()).clone();
+    if (!kept) {
+      weave(m, tall, true);
+      m.customProgramCacheKey = () => (m.normalMap ? 'paper' : 'glass');
+    }
     const geo = g.clone();
     this.mesh = new T.InstancedMesh(geo, m, cap);
     this.mat = this.mesh.instanceMatrix.array as Float32Array;
@@ -295,9 +341,13 @@ export class Batch {
     this.mesh.visible = false;
     if (options.shadow !== false) {
       this.mesh.castShadow = true;
-      const d = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking });
-      weave(d, tall, false);
-      d.customProgramCacheKey = () => 'paperdepth';
+      let d = kept?.d;
+      if (!d) {
+        d = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking });
+        weave(d, tall, false);
+        d.customProgramCacheKey = () => 'paperdepth';
+        if (options.share) shared.set(tall.value, { m, d });
+      }
       this.mesh.customDepthMaterial = d;
     }
     this.mesh.receiveShadow = true;
@@ -349,7 +399,7 @@ export class Batch {
     if (only === 'anim') return;
     send(this.mesh.instanceMatrix, 16); send(g.getAttribute('iTint') as T.BufferAttribute, 3);
   }
-  dispose() { this.mesh.geometry.dispose(); (this.mesh.material as T.Material).dispose(); this.mesh.dispose(); }
+  dispose() { this.mesh.geometry.dispose(); if (![...shared.values()].some(s => s.m === this.mesh.material)) (this.mesh.material as T.Material).dispose(); this.mesh.dispose(); }
 }
 /** Draws a recipe at one level of detail. */
 export function fold(f: (p: Paper) => void, detail = 0) { const p = new Paper(detail); f(p); return p.build(); }
