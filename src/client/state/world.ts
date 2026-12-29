@@ -2,14 +2,15 @@
  * What this screen knows of the world. It mirrors the server's track, towns and trains, shows the player's own building
  * before the server has heard of it, and takes it back if the server says no.
  */
+import { newPast, remember, type Past } from '../../sim/history.ts';
 import { effort } from '../../sim/hills.ts';
 import { COSTS, SHEET, type EngineId, type GoodId, type SignalKind, type StopKind, type WagonId, ENGINES } from '../../sim/data.ts';
 import { back, cell, cellOf, cx, cy, going, nx, ny, step } from '../../sim/grid.ts';
 import { endOf, still, type Motion } from '../../sim/motion.ts';
-import { planShape, planSignal, planStop, planTrack, standsOn, stopCost, type Plan } from '../../sim/rules.ts';
+import { planShape, planSignal, planStop, planTrack, squaresOf, stopCost, type Plan } from '../../sim/rules.ts';
 import { flowAt, holds, type Command, type GameEvent, type Path, type Player, type Town, type Train } from '../../sim/sim.ts';
 import { Ground, landOf, type Land } from '../../sim/terrain.ts';
-import { isPlatform, Track, type Edge, type Signal, type Stop } from '../../sim/track.ts';
+import { canRemove, isPlatform, Track, type Edge, type Signal, type Stop } from '../../sim/track.ts';
 import { unpackEdge, unpackMotion, unpackPath, type Delta, type ToClient, type ToServer, type WireSheet, type WireTrain } from '../../net/protocol.ts';
 import type { Link } from '../net/link.ts';
 import { Playhead } from './playhead.ts';
@@ -29,6 +30,8 @@ export interface Happenings {
   track: Set<number>;
   stop: Stop | { id: number };
   town: Town;
+  /** A town has just built a house: its `i`th building. */
+  grew: { town: Town; i: number };
   sheet: { sheet: WireSheet; fresh: boolean };
   /** The ground of an open sheet has been shaped, or put back. */
   land: { sx: number; sy: number };
@@ -73,6 +76,7 @@ export class World {
   towns = new Map<number, Town>();
   trains = new Map<number, Seen>();
   players = new Map<number, Player>();
+  past: Past = newPast();
   powered = new Set<number>();
   /** The moment being drawn. */
   now = 0;
@@ -147,7 +151,7 @@ export class World {
         // The island between a town's platforms.
         if (town?.stops[0] === s.id) l.push(cell(x + (a ? i : 1), y + (a ? 1 : i)));
       }
-    } else { const c = standsOn(s); if (c !== undefined) l.push(c); }
+    } else l.push(...squaresOf(s));
     for (const c of l) if (on) t.cells.set(c, s.id); else if (t.cells.get(c) === s.id) t.cells.delete(c);
   }
   private putStop(s: Stop) { if (this.track.stops.has(s.id)) { Object.assign(this.track.stops.get(s.id)!, s); } else { this.track.addStop(s); } this.cells(s, true); }
@@ -169,8 +173,10 @@ export class World {
     for (const x of d.towns ?? []) {
       const known = this.towns.get(x.id);
       this.towns.set(x.id, x);
-      if (!known) for (const b of x.buildings) for (let i = 0; i < b.w; i++) for (let j = 0; j < b.h; j++) t.cells.set(cell(b.x + i, b.y + j), -1 - x.id);
+      const had = known?.buildings.length ?? 0;
+      for (const b of x.buildings.slice(had)) for (let i = 0; i < b.w; i++) for (let j = 0; j < b.h; j++) t.cells.set(cell(b.x + i, b.y + j), -1 - x.id);
       this.tell('town', x);
+      if (known) for (let i = had; i < x.buildings.length; i++) this.tell('grew', { town: x, i });
     }
     for (const w of d.edges ?? []) {
       const e = unpackEdge(w), was = t.edges.get(e.k);
@@ -187,6 +193,8 @@ export class World {
     this.join();
     for (const p of d.players ?? []) this.players.set(p.id, p);
     if (d.players) this.tell('players', undefined);
+    if (d.past) this.past = d.past;
+    for (const m of d.minutes ?? []) remember(this.past, m);
     if (d.powered) { this.powered = new Set(d.powered); this.tell('power', undefined); }
     for (const w of d.trains ?? []) this.train(w, first);
     for (const id of d.noTrains ?? []) { const x = this.trains.get(id); if (x) { this.trains.delete(id); this.tell('gone', x); } }
@@ -241,7 +249,7 @@ export class World {
     this.now = this.clock.advance(at);
     if (away) {
       // What happened meanwhile isn't acted out. Only the news worth reading is kept.
-      this.coming = this.coming.filter(e => e.t > this.now || e.k === 'milestone' || e.k === 'researched' || e.k === 'jam');
+      this.coming = this.coming.filter(e => e.t > this.now || e.k === 'milestone' || e.k === 'researched' || e.k === 'jam' || e.k === 'filled');
       this.tell('resumed', undefined);
     }
     if (this.coming.length) {
@@ -292,7 +300,7 @@ export class World {
       p.signals.push({ s, was: t.signals.get(c.at) });
       t.setSignal(s);
     } else if (c.k === 'stop') {
-      const why = planStop(this.board, c.kind, c.node, c.dir);
+      const why = planStop(this.board, c.kind, c.node, c.dir, c.look);
       if (why) return why;
       p.cost = stopCost(c.kind, c.look);
       if (p.cost > this.money) return poor;
@@ -312,7 +320,7 @@ export class World {
       p.cost = plan.cost;
       p.ground = plan.squares;
     } else if (c.k === 'remove') {
-      const stops = c.stops.map(i => t.stops.get(i)).filter(s => s && s.owner === this.you) as Stop[];
+      const stops = c.stops.map(i => t.stops.get(i)).filter(s => s && canRemove(s, this.you)) as Stop[];
       if (stops.some(s => s.kind === 'depot' || [...this.trains.values()].some(x => x.here === s.id))) return; // The server knows best.
       for (const k of c.edges) {
         const e = t.edges.get(k);

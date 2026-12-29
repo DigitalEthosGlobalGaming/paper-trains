@@ -82,16 +82,16 @@ const side = (s: 1 | -1, arch: Colour): Part => ({
     }
   },
 });
-/** A barn door, hung on the front corner and standing open. */
+/** A barn door, hung on the front corner. It's drawn standing open, and swings shut when no train wants through. */
 const door = (s: 1 | -1, open: number): Part => ({
-  name: s < 0 ? 'door-left' : 'door-right', pivot: [0.49, 0.05, s * 0.5],
+  name: s < 0 ? 'door-left' : 'door-right', pivot: [0.49, 0.05, s * 0.5], move: MOVE.swingY + s * (Math.PI / 2 + open),
   draw: p => p.at(0.49, 0.05, s * 0.5, () => {
-    p.col('wood').surf('planking', true).box(0.43, 0.88, 0.04, 0.215, 0, 0);
+    p.col('wood').surf('planking', true).box(0.495, 0.88, 0.04, 0.248, 0, 0);
     p.col('woodD');
     for (const k of [-1, 1]) {
       const z = k * 0.024;
-      for (const y of [0.02, 0.42, 0.82]) p.box(0.43, 0.05, 0.012, 0.215, y, z);
-      p.fine(() => { p.box(0.045, 0.88, 0.012, 0.025, 0, z).box(0.045, 0.88, 0.012, 0.405, 0, z); stick(p, [0.04, 0.07, z], [0.39, 0.42, z], 0.04, 0.012); stick(p, [0.04, 0.82, z], [0.39, 0.47, z], 0.04, 0.012); });
+      for (const y of [0.02, 0.42, 0.82]) p.box(0.495, 0.05, 0.012, 0.248, y, z);
+      p.fine(() => { p.box(0.045, 0.88, 0.012, 0.025, 0, z).box(0.045, 0.88, 0.012, 0.47, 0, z); stick(p, [0.04, 0.07, z], [0.455, 0.42, z], 0.04, 0.012); stick(p, [0.04, 0.82, z], [0.455, 0.47, z], 0.04, 0.012); });
     }
   }, -s * open),
 });
@@ -183,7 +183,7 @@ const coal = (v: number): Model => [
     }),
   },
   {
-    name: 'chute', pivot: [0, 0.74, -0.2],
+    name: 'chute', pivot: [0, 0.74, -0.2], move: MOVE.swingX + 0.55,
     draw: p => {
       const from: V = [0, 0.74, -0.2], to: V = [0, 0.53, -0.63];
       p.col('slate'); stick(p, from, to, 0.2, 0.025);
@@ -244,7 +244,7 @@ const diesel = (v: number): Model => {
     },
   },
   {
-    name: 'hose', pivot: [m * 0.34, 0.34, -0.27],
+    name: 'hose', pivot: [m * 0.34, 0.34, -0.27], move: MOVE.outX - 0.6,
     draw: p => { p.col('ink'); cord(p, ([[0.33, 0.34, -0.27], [0.4, 0.22, -0.3], [0.42, 0.12, -0.39], [0.37, 0.14, -0.47], [0.31, 0.3, -0.5], [0.29, 0.5, -0.5]] as V[]).map(([x, y, z]): V => [m * x, y, z]), 0.028); },
   },
   {
@@ -341,7 +341,8 @@ const yard = (v: number): Model => [
       p.fine(() => { p.col('wood'); stick(p, [0.1, 0.98, 0.03], [0.2, 1.18, 0.05], 0.022); stick(p, [0.2, 1.18, 0.05], [0.28, 1.16, 0.05], 0.022); stick(p, [-0.04, 1.3, 0.06], [-0.2, 1.05, 0.06], 0.018); });
     },
   },
-  { name: 'cable', parent: 'arm', pivot: [0.49, 1.33, 0.06], draw: p => { p.col('ink').box(0.014, 0.42, 0.014, 0.49, 0.91, 0.06); } },
+  // Hung from the arm, it goes round with the crane, so it has the crane's pivot.
+  { name: 'cable', parent: 'arm', move: MOVE.hoist, pivot: [-0.02, 0.77, 0.06], draw: p => { p.col('ink').box(0.014, 0.42, 0.014, 0.49, 0.91, 0.06); } },
   {
     name: 'hook', parent: 'cable', pivot: [0.49, 0.91, 0.06],
     draw: p => {
@@ -349,6 +350,7 @@ const yard = (v: number): Model => [
       p.col('steel'); cord(p, [[0.49, 0.83, 0.06], [0.49, 0.77, 0.06], [0.53, 0.74, 0.06], [0.55, 0.78, 0.06]], 0.022);
     },
   },
+  { name: 'load', parent: 'hook', move: MOVE.load, pivot: [-0.02, 0.77, 0.06], draw: p => { crate(p, 0.53, 0.57, 0.06, 0.17, 'brass', 'woodD', 0.1); } },
   {
     name: 'pallet', pivot: [0.05, 0.04, -0.3],
     draw: p => {

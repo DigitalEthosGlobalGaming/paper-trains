@@ -2,9 +2,9 @@
 import * as T from 'three';
 import { COSTS, DECOR_IDS, PAY, SHEET, TERRAIN, type DecorId, type SignalKind, type StopKind } from '../../sim/data.ts';
 import { back, cell, cellOf, DX, DY, going, goingDir, goingNode, node, nx, ny, nz, step, turn } from '../../sim/grid.ts';
-import { findWay, meets, planShape, planSignal, planStop, planTrack, standsOn, stopCost, type Shaping } from '../../sim/rules.ts';
+import { findWay, meets, planShape, planSignal, planStop, planTrack, sizeOf, squaresOf, standsOn, stopCost, type Shaping } from '../../sim/rules.ts';
 import type { Command } from '../../sim/sim.ts';
-import { isPlatform, type Stop } from '../../sim/track.ts';
+import { canRemove, isPlatform, type Stop } from '../../sim/track.ts';
 import type { Game } from '../game.ts';
 import { STEP, Soup } from '../render/ground.ts';
 import { CHEVRON, type Recipe } from '../render/models.ts';
@@ -227,7 +227,7 @@ export class Tools {
     const box = (x0: number, z0: number, x1: number, z1: number, high: number, what: { town?: number; gate?: Stop }, base = 0) => { const d = scene.view.hits(px, py, x0, base - 0.1, z0, x1, base + high, z1); if (d !== undefined && d < least) { least = d; best = what; } };
     for (const t of w.towns.values()) {
       if (Math.abs(t.x - at.x) > 24 || Math.abs(t.y - at.z) > 24) continue;
-      for (const b of t.buildings) box(b.x - 0.4, b.y - 0.4, b.x + b.w - 0.6, b.y + b.h - 0.6, b.id === 'houses' ? 0.9 : 1.3, { town: t.id });
+      for (const b of t.buildings) box(b.x - 0.4, b.y - 0.4, b.x + b.w - 0.6, b.y + b.h - 0.6, b.id === 'houses' || b.id === 'cottage' ? 0.9 : 1.3, { town: t.id });
       // The station down the middle, between its two platforms.
       const x = t.along ? t.x : t.x - t.length / 2, z = t.along ? t.y - t.length / 2 : t.y;
       if (t.along) box(x - 0.5, z - 0.2, x + 0.5, z + t.length + 0.2, 1, { town: t.id }); else box(x - 0.2, z - 0.5, x + t.length + 0.2, z + 0.5, 1, { town: t.id });
@@ -342,6 +342,9 @@ export class Tools {
     const w = this.game.world, [kind, fuel, name, , lock]: [Built | 'decor', 'coal' | 'diesel' | undefined, string, string, string] = look ? ['decor', undefined, look, '', ''] : this.structure, me = LIVERIES[w.livery(w.you)] as Colour;
     this.shape();
     let n = node(x, z, w.ground.high(x, z)), d = this.spun ?? 0;
+    // Something bigger than a square is held by its middle.
+    const [wide, deep] = sizeOf(look, d);
+    if (look) n = node(x - ((wide - 1) >> 1), z - ((deep - 1) >> 1), w.ground.high(x, z));
     if (kind === 'depot') {
       // Its doors open on to track that's beside it, if there is any.
       if (this.spun === undefined) { const near = [0, 2, 4, 6].filter(q => w.track.adj.has(step(n, q))); d = near.find(q => (w.track.adj.get(step(n, q)) ?? []).some((e, i) => e && turn(q, i) <= 1)) ?? near[0] ?? this.shown; }
@@ -355,11 +358,11 @@ export class Tools {
       if (this.sides && free.length) d = free[(((free.indexOf(d) + this.sides) % free.length) + free.length) % free.length];
     }
     this.shown = d;
-    const why = !this.game.unlocked(lock) ? this.game.lockText(lock) : planStop(w.board, kind, n, d), cost = stopCost(kind, look), poor = cost > w.money, bad = !!why || poor;
-    const c = standsOn({ kind, node: n, dir: d }), bx = c === undefined ? nx(n) : Math.floor(c / 16384) - 8192, bz = c === undefined ? ny(n) : (c % 16384) - 8192, y = nz(n) * STEP;
+    const why = !this.game.unlocked(lock) ? this.game.lockText(lock) : planStop(w.board, kind, n, d, look), cost = stopCost(kind, look), poor = cost > w.money, bad = !!why || poor;
+    const c = standsOn({ kind, node: n, dir: d }), mx = (wide - 1) / 2, mz = (deep - 1) / 2, bx = (c === undefined ? nx(n) : Math.floor(c / 16384) - 8192) + mx, bz = (c === undefined ? ny(n) : (c % 16384) - 8192) + mz, y = nz(n) * STEP;
     const yaw = Math.atan2(DY[d], DX[d]) - (kind === 'depot' || kind === 'decor' ? 0 : kind === 'substation' || kind === 'waypoint' ? Math.atan2(DY[d], DX[d]) : Math.PI / 2);
     (look ? this.model(decoration(look, n).name, decoration(look, n).make) : this.stand(kind as Built, n, fuel)).push(kind === 'waypoint' ? bx + 0.52 : bx, y + 0.03, kind === 'waypoint' ? bz - 0.52 : bz, yaw, rgb(bad ? 'brick' : me), 0, 1, 1, 1);
-    this.box(bx, y, bz);
+    this.box(bx, y, bz, wide, deep);
     this.hint = { text: why ?? (poor ? 'Not enough money' : ''), cost, bad, at: { x: bx, y: y + 1.8, z: bz } };
     if (!bad) this.plan = { k: 'stop', kind, node: n, dir: d, fuel, ...(look ? { look } : {}) };
   }
@@ -399,7 +402,7 @@ export class Tools {
     let sum = 0;
     if (one) {
       const o = w.track.cells.get(cell(x, z)), s = o !== undefined && o > 0 ? w.track.stops.get(o) : [...(w.track.levels.get(cell(x, z)) ?? [])].map(l => w.track.stopAt.get(node(x, z, l))?.find(q => q.kind === 'waypoint')).find(Boolean);
-      if (s && !isPlatform(s) && s.owner === w.you) { stops.push(s.id); sum += s.cost; }
+      if (s && !isPlatform(s) && canRemove(s, w.you)) { stops.push(s.id); sum += s.cost; }
       else {
         const n = this.nearest(this.at!, () => true), sign = this.signalNear();
         // A signal goes before the track it stands on.
@@ -415,7 +418,7 @@ export class Tools {
     } else {
       for (const e of w.track.edges.values()) if (e.owner === w.you && inside(e.a) && inside(e.b)) { edges.push(e.k); sum += e.cost; }
       for (const s of w.track.signals.values()) if (s.owner === w.you && inside(goingNode(s.at))) { signals.push(s.at); sum += COSTS.signal[s.kind]; }
-      for (const s of w.track.stops.values()) if (s.owner === w.you && inside(s.node)) { stops.push(s.id); sum += s.cost; }
+      for (const s of w.track.stops.values()) if (canRemove(s, w.you) && (inside(s.node) || (s.kind === 'decor' && squaresOf(s).some(c => inside(node(Math.floor(c / 16384) - 8192, (c % 16384) - 8192, 0)))))) { stops.push(s.id); sum += s.cost; }
     }
     if (!edges.length && !signals.length && !stops.length) { this.shape(); this.hint = this.corner && !one ? { text: 'There’s nothing of yours there', bad: true, at: { x, y: 0.9, z } } : undefined; return; }
     this.shape(TrackView.ghost(edges.slice(0, 1500).flatMap(k => { const e = w.track.edges.get(k)!; return [e.a, e.d, e.dz, 0]; }), false));

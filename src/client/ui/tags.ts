@@ -76,8 +76,10 @@ export class Tags {
         const wants = (Object.keys(t.shelf) as GoodId[]).map(g => { const f = w.flow(t, 'shelf', g); return { g, part: f.cap ? f.n / f.cap : 1 }; }), has = (Object.keys(t.wait) as GoodId[]).map(g => ({ g, n: Math.floor(w.flow(t, 'wait', g).n) }));
         const all = show === 'always' || (show === 'near' && v.cfar < 95), few = show !== 'never' && v.cfar < 330;
         const l = all ? wants : few ? wants.filter(x => x.part < 0.12).slice(0, v.cfar > 210 ? 2 : 4) : [];
-        fill(tag.e, `${t.name}${all}${l.map(x => x.g + Math.round(x.part * 12))}${stock ? has.map(x => x.g + x.n) : ''}`, () => [
+        const asked = show === 'never' ? [] : (t.orders ?? []).filter(o => o.till > w.now);
+        fill(tag.e, `${asked.map(o => o.good + o.got).join()}${t.name}${all}${l.map(x => x.g + Math.round(x.part * 12))}${stock ? has.map(x => x.g + x.n) : ''}`, () => [
           span('name', t.name),
+          asked.length > 0 && div('pinned', ...asked.map(o => span('n', pic(picture(o.good), `Special order: ${GOODS[o.good].name}`), `${Math.floor(o.got)}/${o.n}`))),
           l.length > 0 && div('orders', ...l.map(x => { const b = el('i'); b.style.height = `${Math.round(Math.min(1, x.part) * 100)}%`; return div(`order${x.part < 0.12 ? ' droop' : x.part > 0.85 ? ' full' : ''}`, b, pic(picture(x.g), GOODS[x.g].name)); })),
           stock && has.length > 0 && div('has', ...has.map(x => span('n', pic(picture(x.g), GOODS[x.g].name), String(x.n)))),
         ]);

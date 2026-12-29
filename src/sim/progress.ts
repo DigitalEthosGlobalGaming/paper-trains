@@ -95,8 +95,18 @@ export function levelOf(has: readonly string[], u: Upgrade) {
   while (has.includes(`${u}${n + 1}`)) n++;
   return n;
 }
+/**
+ * A line that runs out carries on for ever in smaller steps: the first is half a usual one and each after it nine tenths
+ * of the last, so that all of them together never add more than five usual steps. Each costs a quarter more than the last.
+ */
+export const ENDLESS = { first: 0.5, fade: 0.9, dearer: 1.25 };
+/** What the first `n` steps of an upgrade add up to. */
+export function gain(u: Upgrade, n: number) {
+  const { by, levels } = UPGRADES[u], over = Math.max(0, n - levels);
+  return by * Math.min(n, levels) + (by * ENDLESS.first * (1 - ENDLESS.fade ** over)) / (1 - ENDLESS.fade);
+}
 /** What the upgrades multiply a train's speed, pull or wagons by. */
-export const boost = (has: readonly string[], u: Upgrade) => 1 + UPGRADES[u].by * levelOf(has, u);
+export const boost = (has: readonly string[], u: Upgrade) => 1 + gain(u, levelOf(has, u));
 
 /** A card for routines. */
 export interface Card { name: string; does: string; looks: string }
@@ -116,6 +126,13 @@ const engine = (id: string, name: string, does: string, cost: number, needs: str
 const card = (id: string, cost: number, needs: string[], x: number, y: number, c: Card, gives = [id]): Station => ({ id, line: 'cards', name: c.name, does: c.does, cost, needs, gives, picture: 'routine', x, y, card: c });
 const track = (u: Upgrade, y: number): Station[] => Array.from({ length: UPGRADES[u].levels }, (_, i) => ({ id: `${u}${i + 1}`, line: u, name: `${UPGRADES[u].name} ${i + 1}`, does: UPGRADES[u].does, cost: upgradeCost(u, i + 1), needs: i ? [`${u}${i}`] : [], gives: [`${u}${i + 1}`], picture: UPGRADES[u].picture, x: i + 1, y }));
 
+/** A step past the end of an upgrade line, made when it's asked for. */
+function further(u: Upgrade, level: number): Station {
+  const line = UPGRADES[u], over = level - line.levels, step = Math.round((gain(u, level) - gain(u, level - 1)) * 1000) / 10;
+  const does = line.does.replace(/\d+%/, step >= 0.1 ? `${step}%` : 'a tiny bit');
+  return { id: `${u}${level}`, line: u, name: `${line.name} ${level}`, does, cost: Math.round(upgradeCost(u, line.levels) * ENDLESS.dearer ** over), needs: [`${u}${level - 1}`], gives: [`${u}${level}`], picture: line.picture, x: line.levels + 1, y: ['speed', 'accel', 'load'].indexOf(u) + 1 };
+}
+
 export const STATIONS: Station[] = [
   engine('steam2', 'Big steam', 'Faster than the little one, and pulls 7 wagons.', 4, [], 1, 0),
   engine('diesel', 'Diesel', 'Fast, and goes a long way on a tank. Burns diesel.', 12, ['steam2'], 3, 0),
@@ -132,14 +149,23 @@ export const STATIONS: Station[] = [
   { id: 'terraform', line: 'land', name: 'Terraforming', does: 'Raise, lower and level the ground.', cost: 15, needs: [], gives: ['terraform'], picture: 'terraform', x: 1, y: 5 },
 ];
 export const STATION: Record<string, Station> = Object.fromEntries(STATIONS.map(s => [s.id, s]));
+/** The station of that name, including the ones past the end of a line. */
+export function station(id: string): Station | undefined {
+  if (Object.hasOwn(STATION, id)) return STATION[id];
+  const m = /^(speed|accel|load)([1-9]\d{0,3})$/.exec(id);
+  return m && Number(m[2]) > UPGRADES[m[1] as Upgrade].levels ? further(m[1] as Upgrade, Number(m[2])) : undefined;
+}
+/** The stations to show: all the fixed ones, and the next step past the end of each upgrade line. */
+export const shown = (has: readonly string[]): Station[] => [...STATIONS, ...(Object.keys(UPGRADES) as Upgrade[]).map(u => further(u, Math.max(UPGRADES[u].levels, levelOf(has, u)) + 1))];
 export const owns = (has: readonly string[], s: Station) => s.gives.every(g => has.includes(g));
 /** How long research takes, in seconds of the game, for each Prestige it costs. One thing is researched at a time. */
 export const SECONDS_PER_PRESTIGE = 15;
-export const researchSeconds = (s: Station) => s.cost * SECONDS_PER_PRESTIGE;
+export const LONGEST_RESEARCH = 30 * 60;
+export const researchSeconds = (s: Station) => Math.min(LONGEST_RESEARCH, s.cost * SECONDS_PER_PRESTIGE);
 /** What a player is researching, and the times on the world's clock it began and will be done. */
 export interface Researching { what: string; from: number; till: number }
 /** Whether the stations before it have been reached. */
-export const open = (has: readonly string[], s: Station) => s.needs.every(n => owns(has, STATION[n]));
+export const open = (has: readonly string[], s: Station) => s.needs.every(n => owns(has, station(n)!));
 
 // ---- Locks
 

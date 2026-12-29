@@ -112,6 +112,14 @@ const NAVY: Home = { roof: 'navy', walls: 'cream', door: 'navy' };
 const GREEN: Home = { roof: 'leaf', walls: 'board', door: 'brass' };
 const BRICK: Home = { roof: 'brick', walls: 'liner', door: 'leafD' };
 const TEAL: Home = { roof: 'teal', walls: 'bone', door: 'brick' };
+/** A town's newer homes come one at a time, each on its own plot. */
+const HOUSES = [RED, SAGE, SLATE, GOLD, NAVY, GREEN, BRICK, TEAL];
+export const HOMES = HOUSES.length;
+const newHouse = (look: number): Model => [
+  lot(2, 2),
+  part('home', [0, G, -0.1], p => { cottage(p, 0, -0.1, HOUSES[look % HOMES], 0, look % 2 ? -1 : 1); p.fine(() => p.use('kraft').col('liner').surf('cobbles', true).box(0.24, 0.012, 0.6, look % 2 ? -0.04 : 0.04, G, 0.56).use('paper')); }),
+];
+
 /** Six streets of the same two kinds of home, so that a town doesn't look copied. */
 export const STREETS = 6;
 const streets: Draw[] = [
@@ -177,8 +185,10 @@ const farm = (v: number): Model => {
       p.fine(() => { p.col('bone'); for (const z of [-0.805, 0.405]) for (const e of [-1, 1]) { stick(p, [x + e * 0.6, G + 0.635, z], [x + e * 0.37, G + 1.035, z], 0.035, 0.02); stick(p, [x + e * 0.37, G + 1.035, z], [x, G + 1.2, z], 0.035, 0.02); } });
       win(p, x, G + 0.72, 0.33, 0.13, 0.13); win(p, x + 0.525, G + 0.24, -0.4, 0.13, 0.14, Math.PI / 2); win(p, x + 0.525, G + 0.24, 0, 0.13, 0.14, Math.PI / 2);
     }),
-    part('barn-door-left', [-0.99, G, 0.33], p => barnDoor(p, -0.875)),
-    part('barn-door-right', [-0.53, G, 0.33], p => barnDoor(p, -0.645)),
+    // The dark inside, seen when the doors swing out while the farm's at work.
+    part('barn-way', [-0.76, G, 0.32], p => p.col('soot').box(0.45, 0.49, 0.004, -0.76, G, 0.321)),
+    part('barn-door-left', [-0.99, G, 0.33], p => barnDoor(p, -0.875), { move: MOVE.outY - 1.5 }),
+    part('barn-door-right', [-0.53, G, 0.33], p => barnDoor(p, -0.645), { move: MOVE.outY + 1.5 }),
     part('fence', [0, G, 0.8], p => p.fine(() => { fence(p, -1.38, 0.82, -0.12, 0.82); fence(p, 0.18, 0.84, 1.4, 0.84); fence(p, 1.4, -0.82, 1.4, 0.84); fence(p, -1.38, 0.3, -1.38, 0.82); fence(p, -0.1, -0.82, 1.4, -0.82); })),
     ...rows,
     ...(v === 1 ? [part('hay-bales', [-0.9, G, 0.58], p => { for (const [x, y, z, a] of [[-1.05, 0, 0.56, 0.15], [-0.74, 0, 0.6, -0.1], [-0.9, 0.17, 0.58, 0.05]]) p.at(x, G + y, z, () => { p.col('gold').box(0.28, 0.17, 0.2); p.fine(() => { p.col('wood'); for (const e of [-0.07, 0.07]) p.box(0.018, 0.176, 0.206, e, 0); }); }, a); })]
@@ -606,7 +616,7 @@ const powerstation = (v: number): Model => [
   part('pipes', [0.1, G, 0.6], p => { p.col('grey'); cord(p, [[-0.05, G, 0.6], [-0.05, G + 0.22, 0.6], [0.22, G + 0.22, 0.56], [0.22, G + 0.22, 0.35]], 0.08); }),
 ];
 
-export const TOWN: Record<BuildingId, (v: number) => Model> = { houses, post, farm, mill, bakery, sawmill, forester, coalpit, ironmine, steelworks, furnitureworks, toolworks, derrick, refinery, engineworks, powerstation };
+export const TOWN: Record<BuildingId, (v: number) => Model> = { houses, cottage: newHouse, post, farm, mill, bakery, sawmill, forester, coalpit, ironmine, steelworks, furnitureworks, toolworks, derrick, refinery, engineworks, powerstation };
 
 // ---- The platform
 

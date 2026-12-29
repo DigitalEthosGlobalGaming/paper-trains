@@ -19,7 +19,19 @@ export function rgb(c: Colour): [number, number, number] {
   return v;
 }
 /** How a part moves. Turning goes with the phase, and tipping rocks to and fro. */
-export const MOVE = { none: 0, spinX: 1, spinY: 2, spinZ: 3, rockZ: 4, rockX: 5, bob: 6, arm: 7, slide: 8, crank: 9 };
+export const MOVE = {
+  none: 0, spinX: 1, spinY: 2, spinZ: 3, rockZ: 4, rockX: 5, bob: 6, arm: 7, slide: 8, crank: 9,
+  /** Spins with the phase, and lets what hangs below the arm down by `on`. `load` is only there while it's down at all. */
+  hoist: 11, load: 12,
+  /** Add the angle: turned that far from how it's drawn when `on` is 0, and as drawn at 1. */
+  swingY: 100, swingX: 200,
+  /** Add the angle: as drawn when `on` is 0, and turned that far at 1. */
+  outY: 300, outX: 400,
+  /** Add how far, as a fraction: stretches up and down from the pivot with the phase. */
+  pulse: 500,
+  /** A clock hand on the face looking +z, +x, -z or -x (add 0 to 3). The phase is the hour, from 0 to 24. */
+  hour: 600, minute: 610,
+};
 /** How far out from a wheel's middle its crank pin is. */
 export const CRANK = 0.042;
 type V = [number, number, number];
@@ -219,6 +231,17 @@ mat3 aboutZ(float a) { float c = cos(a), s = sin(a); return mat3(c, s, 0., -s, c
 mat3 paperTurn() {
   float k = aMove.w, a = iAnim.x, on = iAnim.y;
   if (k < .5) return mat3(1.);
+  if (k > 10.5 && k < 12.5) return aboutY(a);
+  if (k > 90. && k < 110.) return aboutY((k - 100.) * (1. - on));
+  if (k > 190. && k < 210.) return aboutX((k - 200.) * (1. - on));
+  if (k > 290. && k < 310.) return aboutY((k - 300.) * on);
+  if (k > 390. && k < 410.) return aboutX((k - 400.) * on);
+  if (k > 599.) {
+    // Clockwise, seen from in front of the face.
+    float minute = step(609.5, k), side = k - 600. - 10. * minute;
+    float turn = (minute > .5 ? fract(a) : a / 12.) * 6.28318531;
+    return side < .5 ? aboutZ(-turn) : side < 1.5 ? aboutX(-turn) : side < 2.5 ? aboutZ(turn) : aboutX(turn);
+  }
   if (k < 1.5) return aboutX(a);
   if (k < 2.5) return aboutY(a);
   if (k < 3.5) return aboutZ(-a);
@@ -230,11 +253,15 @@ mat3 paperTurn() {
 vec3 paperMove(vec3 p) {
   float k = aMove.w;
   if (k > .5) {
+    float y = p.y;
     p = paperTurn() * (p - aMove.xyz) + aMove.xyz;
+    if (k > 10.5 && k < 12.5 && y < 1.2) p.y -= .5 * iAnim.y;
+    if (k > 11.5 && k < 12.5 && iAnim.y < .03) p = vec3(0.);
+    if (k > 499. && k < 502.) p.y = aMove.y + (p.y - aMove.y) * (1. + (k - 500.) * sin(iAnim.x * 5. + aMove.y * 17. + p.x * 9.));
     if (k > 5.5 && k < 6.5) p.y += sin(iAnim.x) * .07 * iAnim.y - .09 * (1. - iAnim.y);
     if (k > 7.5 && k < 8.5) p.x += sin(iAnim.x) * .16 * iAnim.y;
     // A rod on the wheels' crank pins: it goes round with them and stays level.
-    if (k > 8.5) p.xy += vec2(cos(iAnim.x) - 1., -sin(iAnim.x)) * ${CRANK.toFixed(3)};
+    if (k > 8.5 && k < 9.5) p.xy += vec2(cos(iAnim.x) - 1., -sin(iAnim.x)) * ${CRANK.toFixed(3)};
     if (k < 3.5) p.y -= .1 * (1. - iAnim.y);
   }
   if (aMore.y > iAnim.z) p = vec3(0.);

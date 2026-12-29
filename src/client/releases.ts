@@ -5,6 +5,21 @@
 export interface Release { version: string; date: string; name: string; notes: string[] }
 export const RELEASES: Release[] = [
   {
+    version: '0.28', date: '29 December 2026', name: 'Growing towns',
+    notes: [
+      'Charts now follow each good: what’s made, used, delivered and earned, over 10 minutes, an hour, 10 hours or all time.',
+      'A Track use button shows how busy each piece of track is, with a colour key. V still does it too.',
+      'Towns you keep supplied build new houses, and then want a little more.',
+      'Now and then a town pins up a special order. Fill it for a bonus, and the town puts up something pretty.',
+      'Upgrades no longer run out. Past the end of a line they carry on in smaller steps.',
+      'Little lives: people walk from their houses to the platform and board your coaches, sheep graze by the farms and ducks paddle on the ponds.',
+      'Buildings work: depot doors open for trains, coal chutes tip, the yard crane lifts crates, fountains flow and clock towers tell the time.',
+      'Nine new decorations: street lantern, lantern string, campfire, market stall, bench and flowers, well, scarecrow, hot air balloon and picnic table.',
+      'Some of the new ones take up more than one square. Press the turn key to turn them.',
+      'Lamps light much more at night, and the new lanterns, campfire and stall glow in their own colours.',
+    ],
+  },
+  {
     version: '0.27', date: '29 December 2026', name: 'Signal box',
     notes: [
       'Trains are no longer swapped for arrows when you zoom out. They’re drawn bigger instead, so you can spot them all.',

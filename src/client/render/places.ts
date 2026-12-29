@@ -18,6 +18,8 @@ import { BARREL, BUNTING, CARGO_MODELS, CRATE, type Recipe } from './models.ts';
 import { Batch, fold, paperMaterial, rgb, swaying, type Colour } from './paper.ts';
 import { version } from './crafted.ts';
 import { building, platform, structure, type Structure } from './structures.ts';
+import { DAY } from './sky.ts';
+import { sizeOf } from '../../sim/rules.ts';
 import { decoration, type Scrub } from './scenery.ts';
 import type { TrainView } from './trains.ts';
 import { BAR, BOARD, gate, signalAt } from './railway.ts';
@@ -52,6 +54,10 @@ export class PlaceView {
   /** How much of the grass, flowers and fallen things is left this far off. They thin out in quarters, not all at once. */
   private smallFade(distance: number) { return Math.ceil(Math.min(1, Math.max(0, (100 - distance / this.fine) / 30)) * 4) / 4; }
   private rough = true;
+  /** Stops with a train filling up, or loading or unloading, and depots with one coming or going. */
+  private fuelling = new Set<number>(); private working = new Set<number>(); private passing = new Set<number>();
+  /** The hour in the game, from 0 to 24. */
+  private hour = 12;
   /** Signals that have just changed, for the sound of it. */
   flicked: [number, number][] = [];
   hidden = new Set<number>();
@@ -61,6 +67,8 @@ export class PlaceView {
     this.world = world; this.trains = trains; this.effects = effects;
     world.on('track', () => { this.rough = true; });
     world.on('stop', () => { this.rough = true; });
+    // Grass and bushes make way for a new house.
+    world.on('grew', () => { this.rough = true; });
   }
   /** Things lit up because they're about to be chosen, or taken away. */
   readonly glow = { soft: false, colour: 'gold' as 'gold' | 'brick', stops: new Set<number>(), signals: new Set<number>(), towns: new Set<number>() };
@@ -183,6 +191,10 @@ export class PlaceView {
     const step = this.zoomStep(distance);
     if (this.rough || step !== g.step || Math.hypot(cx - g.x, cz - g.z) > 9 || distance > g.far * 1.12 || distance < g.far * 0.6) { this.rough = false; this.grown = { x: cx, z: cz, far: distance, step }; this.regrow(cx, cz, distance); }
     const { world: w } = this, reach = Math.max(40, distance * 1.4) + 8, seen = (x: number, z: number, r = 0) => Math.abs(x - cx) < reach + r && Math.abs(z - cz) < reach + r;
+    this.busyStops();
+    // Six in the morning comes up at 0, and seven at night at 0.65.
+    const day = (((w.now / DAY + 0.14) % 1) + 1) % 1;
+    this.hour = (day < 0.65 ? 6 + (day / 0.65) * 13 : 19 + ((day - 0.65) / 0.35) * 11) % 24;
     for (const b of this.batches.values()) b.clear();
     for (const m of this.planted.values()) m.count = 0;
     for (const t of w.towns.values()) if (seen(t.x, t.y, 10) && !this.waiting(t.sx, t.sy)) this.town(t, dt, lod);
@@ -204,6 +216,24 @@ export class PlaceView {
     for (const m of this.planted.values()) m.instanceMatrix.needsUpdate = true;
   }
 
+  /** Finds which stops the trains are keeping busy. It only looks: nothing in the world is changed. */
+  private busyStops() {
+    const { world: w } = this, depots = new Map<number, number>();
+    this.fuelling.clear(); this.working.clear(); this.passing.clear();
+    for (const s of w.track.stops.values()) if (s.kind === 'depot') depots.set(cellOf(s.node), s.id);
+    for (const t of w.trains.values()) {
+      if (t.stored) continue;
+      if (t.state === 'refuelling') this.fuelling.add(t.here);
+      if (t.state === 'loading' || t.state === 'unloading') this.working.add(t.here);
+      const m = this.trains.drawn.get(t.id), p = t.path;
+      if (!depots.size || !m) continue;
+      // Leaving, until its tail is clear. Arriving, once its front is nearly there.
+      const from = depots.get(cellOf(p.n[0])), to = depots.get(cellOf(p.n[p.n.length - 1]));
+      if (from !== undefined && m.s - this.trains.size(t) < 2) this.passing.add(from);
+      if (to !== undefined && p.c[p.c.length - 1] - m.s < 2.5 && p.n.length > 1) this.passing.add(to);
+    }
+  }
+
   private planted = new Map<number, T.InstancedMesh>();
   private sprig(cell: number, x: number, y: number, z: number, size: number) {
     let m = this.planted.get(cell);
@@ -220,7 +250,7 @@ export class PlaceView {
   private town(t: Town, dt: number, distance: number, chosen = false) {
     const w = this.world;
     t.buildings.forEach((b, i) => {
-      const name = `b${t.id}.${i}`, look = b.id === 'houses' ? b.look : 0, on = t.runs[i] ?? true;
+      const name = `b${t.id}.${i}`, look = b.id === 'houses' || b.id === 'cottage' ? b.look : 0, on = t.runs[i] ?? true;
       const p = this.phase(name, on, SPEED[b.id] ?? 1, dt);
       this.townBatch(building(b.id, look, version(b.x, b.y)), distance).push(b.x + (b.w - 1) / 2, 0, b.y + (b.h - 1) / 2, (b.turn * Math.PI) / 2, this.tints[0], p.p, p.on, 1, this.popped(name, 1.1));
       if (on && distance < 90 && Math.random() < dt * 1.3) this.fume(b.id, b.x + (b.w - 1) / 2, b.y + (b.h - 1) / 2, b.turn);
@@ -280,22 +310,24 @@ export class PlaceView {
     const w = this.world, tint = this.tints[w.livery(s.owner)], name = `s${s.kind}${s.node}`, up = this.popped(name);
     const x = nx(s.node), z = ny(s.node), y = nz(s.node) * STEP;
     if (s.kind === 'gate') { this.gate(s, x, z, tint, up, distance); return; }
-    const c = step(s.node, s.dir), sx = nx(c), sz = ny(c), yaw = Math.atan2(DY[s.dir], DX[s.dir]), here = this.trains;
+    const c = step(s.node, s.dir), sx = nx(c), sz = ny(c), yaw = Math.atan2(DY[s.dir], DX[s.dir]);
     // Buildings beside the track look back at it: their -z side is the track's.
     const facing = yaw - Math.PI / 2;
     switch (s.kind) {
       case 'decor': {
         const look = s.look ?? 'flowers';
         const { name: model, make, parted } = decoration(look, s.node), small = parted && distance > 48 ? 1 : 0;
-        this.batch(small ? `${model}~` : model, () => make, small).push(x, y, z, yaw, tint, 0, 1, 1, up);
+        const phase = look === 'clock' ? this.hour : look === 'fountain' || look === 'campfire' ? this.clock * (look === 'campfire' ? 1.7 : 1) + x : 0;
+        const [wide, deep] = sizeOf(look, s.dir);
+        this.batch(small ? `${model}~` : model, () => make, small).push(x + (wide - 1) / 2, y, z + (deep - 1) / 2, yaw, tint, phase, 1, 1, up);
         // Lit up to be chosen, it's only the folded part that glows.
         if (!this.lit && !parted) for (const [cell, dx, dz, size] of PLANTED[look] ?? []) this.sprig(cell, x + dx, y + 0.08, z + dz, size * up);
         return;
       }
-      case 'depot': this.built('depot', distance, s.node).push(x, y, z, yaw, tint, 0, 1, 1, up); return;
-      case 'fuel': { const f = (s.held ?? 0) / FUEL_STOP.holds; this.built(s.fuel ?? 'coal', distance, s.node).push(sx, y, sz, facing, tint, 0, 1, f, up); return; }
+      case 'depot': this.built('depot', distance, s.node).push(x, y, z, yaw, tint, 0, this.phase(name, this.passing.has(s.id), 1, dt).on, 1, up); return;
+      case 'fuel': { const f = (s.held ?? 0) / FUEL_STOP.holds; this.built(s.fuel ?? 'coal', distance, s.node).push(sx, y, sz, facing, tint, 0, this.phase(name, this.fuelling.has(s.id), 1, dt).on, f, up); return; }
       case 'siding': this.built('siding', distance, s.node).push(sx, y, sz, facing, tint, 0, 1, 1, up); return;
-      case 'yard': { const n = (s.lots ?? []).reduce((a, l) => a + l.n, 0), p = this.phase(name, distance < 60 && [...here.drawn.keys()].some(id => w.trains.get(id)?.here === s.id), 1.2, dt); this.built('yard', distance, s.node).push(sx, y, sz, facing, tint, Math.sin(p.p) * 0.9, 1, n ? Math.max(0.05, n / YARD.holds) : 0, up); return; }
+      case 'yard': { const n = (s.lots ?? []).reduce((a, l) => a + l.n, 0), p = this.phase(name, distance < 60 && this.working.has(s.id), 1.2, dt), swing = Math.sin(p.p), down = Math.min(1, Math.max(0, (Math.abs(swing) - 0.7) / 0.28)) * p.on; this.built('yard', distance, s.node).push(sx, y, sz, facing, tint, swing * 0.9, down, n ? Math.max(0.05, n / YARD.holds) : 0, up); return; }
       case 'waypoint': this.built('waypoint', distance, s.node).push(x + 0.52 * (s.dir & 1 ? 0.7 : 1), y, z - 0.52, 0, tint, this.clock * 2, 1, 1, up); return;
       case 'substation': { let live = false; for (let i = -2; i <= 2 && !live; i++) for (let j = -2; j <= 2; j++) for (const l of w.track.levels.get(cellOf(s.node) + i * 16384 + j) ?? []) for (const e of w.track.adj.get((cellOf(s.node) + i * 16384 + j) * 16 + l) ?? []) if (e && w.powered.has(e.k)) live = true; const p = this.phase(name, live, 5, dt); this.built('substation', distance, s.node).push(x, y, z, 0, tint, p.p, p.on, 1, up); }
     }

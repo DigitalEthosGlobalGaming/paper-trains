@@ -2,7 +2,7 @@
 import { CRAFTED, VARIED, VERSIONS, whole } from './crafted.ts';
 import type { BuildingId } from '../../sim/data.ts';
 import type { Recipe } from './models.ts';
-import { platform as partedPlatform, STREETS, TOWN } from './town.ts';
+import { platform as partedPlatform, HOMES, STREETS, TOWN } from './town.ts';
 
 export type Structure = 'depot' | 'coal' | 'diesel' | 'siding' | 'yard' | 'waypoint' | 'substation' | 'block' | 'chain' | 'priority';
 const made = new Map<string, Recipe>();
@@ -18,7 +18,7 @@ export function structure(id: Structure, v = 0): { name: string; make: Recipe } 
 /** A town's building. `look` is the one the world gave it, and `v` which small variation it is. */
 export function building(id: BuildingId, look: number, v = 0): { name: string; make: Recipe } {
   // There are twice as many streets as the world has looks.
-  const l = id === 'houses' ? (look + 3 * (v & 1)) % STREETS : v % VERSIONS;
+  const l = id === 'houses' ? (look + 3 * (v & 1)) % STREETS : id === 'cottage' ? (look + v) % HOMES : v % VERSIONS;
   return once(`${id}${l}+`, () => whole(TOWN[id](l)));
 }
 export const platform = (length: number, v = 0) => once(`platform${length}.${v % VERSIONS}+`, () => whole(partedPlatform(length, v % VERSIONS)));

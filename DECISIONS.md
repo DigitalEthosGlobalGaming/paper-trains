@@ -153,3 +153,15 @@ These weren't settled in the design, or differ from it. Most are quick to change
 ## Clearer routine conditions (0.27)
 - Every choice on a card shows a down arrow, and the first one in a condition says what the condition is about (this replaces the "..." button). Adding "or" / "and" asks what the new part is about, so it no longer arrives as another 30 seconds.
 - `here` in a condition means the station the train is at, unless the routine has used `let` to give the word another meaning.
+
+## Gameplay in 0.28
+- The stats window keeps each minute for an hour, then ten-minute and hour totals, so the save stays small. It's the same for everyone in co-op, and starts empty in older worlds.
+- A town grows one house at a time, up to 8, after enough minutes of being brought goods of any kind. A poor minute only pauses it. Houses need two squares by two of level ground with a clear square all round, so they never land on anything built (`src/sim/growth.ts`, numbers in `GROWTH`).
+- Special orders only ask for goods another town makes and someone has carried before, at most 2 open per town. The bonus is split by who delivered. What the town puts up can be removed by anyone.
+- Upgrade lines carry on past their ends: half a step, then nine tenths of the last each time, so speed tops out 25% and pulling away and loads 50% above the end of the line. Prices rise 1.25x a step and research never takes more than 30 minutes.
+
+## Little lives, working buildings and bigger decorations (0.28)
+
+- People, sheep and ducks are drawn only, in `render/lives.ts`. They read the world and never change it, so they differ from screen to screen.
+- A decoration’s size comes from its look (`DECOR` in data.ts), so nothing new is saved and decorations already placed stay one square. `squaresFree` in rules.ts is the one check for whether squares are open.
+- A decoration gives light by having a line in `GLOWS` in render/decor.ts.

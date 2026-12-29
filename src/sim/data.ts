@@ -7,13 +7,20 @@ export type WagonId = 'coach' | 'mailvan' | 'hopper' | 'flat' | 'boxcar' | 'tank
 export type EngineId = 'steam1' | 'steam2' | 'diesel' | 'diesel2' | 'electric';
 export type SignalKind = 'block' | 'chain' | 'priority';
 export type StopKind = 'platform' | 'gate' | 'depot' | 'fuel' | 'siding' | 'yard' | 'waypoint' | 'substation' | 'decor';
-export type DecorId = 'flowers' | 'ferns' | 'reeds' | 'bench' | 'lamp' | 'fence' | 'fountain' | 'statue' | 'bandstand' | 'clock';
+export type DecorId = 'flowers' | 'ferns' | 'reeds' | 'bench' | 'lamp' | 'fence' | 'fountain' | 'statue' | 'bandstand' | 'clock'
+  | 'lantern' | 'lanterns' | 'campfire' | 'stall' | 'seat' | 'well' | 'scarecrow' | 'balloon' | 'picnic';
 /** Things that are only there to look nice. */
-export const DECOR: Record<DecorId, { name: string; cost: number }> = {
+/** `size` is how many squares it stands on, across and deep, when that's more than one. */
+export const DECOR: Record<DecorId, { name: string; cost: number; size?: [number, number] }> = {
   flowers: { name: 'Flowers', cost: 10 }, ferns: { name: 'Ferns', cost: 10 }, reeds: { name: 'Reeds', cost: 10 }, bench: { name: 'Bench', cost: 20 }, lamp: { name: 'Lamp', cost: 30 },
   fence: { name: 'Fence', cost: 10 }, fountain: { name: 'Fountain', cost: 60 }, statue: { name: 'Statue', cost: 80 }, bandstand: { name: 'Bandstand', cost: 100 }, clock: { name: 'Clock tower', cost: 120 },
+  lantern: { name: 'Street lantern', cost: 40 }, scarecrow: { name: 'Scarecrow', cost: 30 }, campfire: { name: 'Campfire', cost: 50 }, well: { name: 'Well', cost: 70 },
+  seat: { name: 'Bench and flowers', cost: 40, size: [2, 1] }, lanterns: { name: 'Lantern string', cost: 80, size: [3, 1] }, picnic: { name: 'Picnic table', cost: 90, size: [2, 2] },
+  stall: { name: 'Market stall', cost: 120, size: [2, 2] }, balloon: { name: 'Hot air balloon', cost: 250, size: [3, 3] },
 };
 export const DECOR_IDS = Object.keys(DECOR) as DecorId[];
+/** What a town may put up when its special order is filled. */
+export const PRIZES: DecorId[] = ['flowers', 'bench', 'lamp', 'fountain', 'statue', 'bandstand', 'clock'];
 
 export interface Good {
   name: string;
@@ -101,9 +108,11 @@ export interface Building {
 }
 export type BuildingId =
   | 'houses' | 'post' | 'coalpit' | 'forester' | 'sawmill' | 'farm' | 'mill' | 'bakery' | 'ironmine' | 'steelworks'
-  | 'furnitureworks' | 'toolworks' | 'derrick' | 'refinery' | 'engineworks' | 'powerstation';
+  | 'furnitureworks' | 'toolworks' | 'derrick' | 'refinery' | 'engineworks' | 'powerstation' | 'cottage';
 export const BUILDINGS: Record<BuildingId, Building> = {
   houses: { name: 'Houses', inputs: [['passengers', 30, 'wants'], ['bread', 10, 'wants'], ['furniture', 6, 'wants'], ['mail', 7, 'wants']], outputs: [['passengers', 26]], ring: 0, size: [4, 2] },
+  /** Added one at a time as a town grows. Its ring keeps it out of the trades a new sheet is given. */
+  cottage: { name: 'New house', inputs: [['passengers', 8, 'wants'], ['bread', 3, 'wants'], ['furniture', 2, 'wants'], ['mail', 2, 'wants']], outputs: [['passengers', 7]], ring: 99, size: [2, 2] },
   post: { name: 'Post office', inputs: [], outputs: [['mail', 14]], ring: 0, size: [2, 2] },
   coalpit: { name: 'Coal pit', inputs: [['tools', 3, 'boost']], outputs: [['coal', 40]], ring: 0, size: [2, 2] },
   forester: { name: 'Forester', inputs: [], outputs: [['logs', 36]], ring: 0, size: [2, 2] },
@@ -128,9 +137,17 @@ export const TOWN = {
   /** Minutes of production that can wait at a platform. */
   waiting: 4,
   boost: 1.5,
-  /** Whether what a town wants grows as it's kept supplied. The design leaves this open, so it's off. */
-  growth: 0,
 };
+/**
+ * A town that's kept supplied builds a house at a time, and never loses one. A minute is a good one when trains bring
+ * `need` goods of any kind, plus `each` for every house already added. What's over carries on for a while.
+ */
+export const GROWTH = { need: 15, each: 3, /** Good minutes for the first house. */ minutes: 5, /** Added for each one after. */ longer: 2, most: 8 };
+/**
+ * Now and then a town with track to it pins up a special order. Filling it pays a bonus on top of the usual money and puts
+ * something pretty up in the town. Leaving it costs nothing. Times are in seconds.
+ */
+export const ORDERS = { every: 360, first: 120, lasts: 900, most: 2, sizes: [20, 30, 40], decor: 2 };
 export const PAY = {
   /** Most a fast trip is multiplied by. */
   fresh: 1.5,

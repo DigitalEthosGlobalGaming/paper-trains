@@ -4,6 +4,65 @@ Measured on 29 December 2026 on an i5-12600K with 64 GB, Node 24.16, on fast cor
 
 Run them again with `npm run bench` (about 11 minutes), or `npm run bench -- --only 200x1000` for one world.
 
+## Version 0.28 against 0.27, and the speed fixes that followed
+
+All run one after the other on the same computer. "Fixed" is 0.28 with the changes below. The pictures were drawn on an RTX 3060 Ti.
+
+### Server
+
+| Towns and trains | Flat-out speed: 0.27 → 0.28 → fixed | Slowest 1% of steps: 0.28 → fixed | Main thread at normal speed: 0.28 → fixed |
+| --- | --- | --- | --- |
+| 24 and 120 | 428x → 394x → 683x | 0.31 → 0.22 ms | 0.6% → 0.4% |
+| 100 and 500 | 150x → 137x → 208x | 0.59 → 0.48 ms | 1.4% → 1.3% |
+| 200 and 1,000 | 63x → 60x → 109x | 1.08 → 0.78 ms | 2.7% → 1.9% |
+| 200 and 1,000, choosing routes | 53x → 52x → 86x | 1.29 → 1.00 ms | 3.1% → 2.2% |
+| 200 and 2,500 (jammed) | 270x → 245x → 334x | 0.41 → 0.29 ms | 1.2% → 1.1% |
+| 400 and 2,000 | 28x → 27x → 50x | 2.7 → 1.6 ms | 5.0% → 3.4% |
+| 800 and 4,000 | 15x → 14x → 26x | 4.5 → 3.4 ms | 8.6% → 5.7% |
+| 1,600 and 8,000 | 6.9x → 6.5x → 13x | 9.3 → 6.4 ms | 18% → 9.6% |
+
+- **0.28 costs about 5% of server speed** over 0.27. Trains also earn 5 to 7% more in these worlds, so they are not doing quite the same work.
+- **0.27 was already much slower than 0.6** (15x against 27x at 800 towns). Most of the time went on two things: working out fuel on hills, and counting every train and signal for the milestones each time a train unloaded.
+- **The fixes change no results.** A saved 800-town world run on for two minutes came out byte for byte the same, events included.
+- **Sent to each player:** about 10% more in 0.28 than 0.27 (1.14 MB a second against 1.01 at 1,600 towns), as towns have new houses to describe. Not changed.
+- **Longest single step:** with 1,600 towns, 19 ms in 0.27, 62 ms in 0.28 and 51 ms fixed. It is the once-a-minute step when hundreds of towns build a house at once, which these made-up worlds do and real ones mostly won't.
+
+### What was fixed
+
+- `hills.ts`: the fuel rate of each piece of a sloped path is worked out once.
+- `sim.ts` and `track.ts`: trains, signals and decorations are counted as they come and go, and finished milestones are looked up in a set.
+- `growth.ts`: the plot for a new house is found without sorting every square round the town.
+- `trains.ts` (screen): the busy-track record fades once a second, not every frame (about 0.35 ms a frame on a big map).
+
+### Picture
+
+1920 by 1080 at High quality, 100 towns and 500 trains with 400 decorations round one town. Frames a second, the middle of three runs.
+
+| View | 0.27 | 0.28, same scene | Fixed, same scene | Fixed, new decorations and grown towns |
+| --- | --- | --- | --- | --- |
+| Town, day | 110 | 112 | 109 | 111 |
+| Town, night | 122 | 143 | 118 | 121 |
+| Zoomed out, day | 193 | 191 | 196 | 167 |
+| Zoomed out, night | 154 | 152 | 159 | 145 |
+| Whole map, day | 159 | 158 | 178 | 153 |
+| Whole map, night | 133 | 131 | 141 | 145 |
+
+- **No slowdown from 0.28 worth fixing.** Readings for the same build swung by 20% or more between runs (the night town view ran from 115 to 165), so only larger differences mean anything.
+- **All views stayed well over 60.** All builds, 0.27 included, have regular frames of about 22 ms. The cause was not found.
+
+### Long games
+
+Eight hours of game, 100 towns and 500 trains.
+
+| | 0.27 | 0.28 |
+| --- | --- | --- |
+| Save size | 3.5 MB | 4.1 MB |
+| Memory used by the world | 18 MB | 21 to 24 MB |
+
+Most of the extra is the new houses. The history behind the charts was 20 KB after 8 hours, and can reach about 115 KB after 100 hours with every good.
+
+---
+
 ## Version 0.6 against 0.3
 
 Both were run again, one after the other. The server code in 0.8 is the same as in 0.6.

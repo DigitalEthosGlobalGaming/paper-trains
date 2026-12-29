@@ -89,7 +89,7 @@ export function chooseIndustries(ring: number, count: number, made: Map<Building
     let best: BuildingId = 'forester', most = -1;
     for (const id of Object.keys(BUILDINGS) as BuildingId[]) {
       const b = BUILDINGS[id];
-      if (id === 'houses' || id === 'post' || b.ring > ring || out.includes(id)) continue;
+      if (id === 'houses' || id === 'cottage' || id === 'post' || b.ring > ring || out.includes(id)) continue;
       if (b.inputs.some(([g, , use]) => use === 'needs' && !can.has(g))) continue;
       const score = (0.5 + hash(seed, i, BUILDINGS[id].name.length * 7 + b.ring)) / (1 + (have.get(id) ?? 0) * 1.6) + b.ring * 0.08;
       if (score > most) [best, most] = [id, score];

@@ -3,6 +3,8 @@ import { back, cell, cellOf, going, goingDir, goingNode, Heap, len, node, nx, ny
 
 /** Track belonging to a town, which nobody can change. */
 export const TOWN_OWNED = -1;
+/** Whether a player may take a stop away: their own, and any decoration a town has put up. */
+export const canRemove = (s: { owner: number; kind: string }, player: number) => s.owner === player || (s.owner === TOWN_OWNED && s.kind === 'decor');
 
 export interface Edge {
   /** `going(a, d)`. Its name everywhere. */
@@ -99,6 +101,9 @@ export class Track {
   degree(n: number) { let c = 0; const a = this.adj.get(n); if (a) for (const e of a) if (e) c++; return c; }
   hasSignal(n: number) { return this.signalled.has(n); }
   private signalled = new Map<number, number>();
+  /** How many signals and decorations each owner has standing. */
+  signalsOf = new Map<number, number>(); decorOf = new Map<number, number>();
+  private counted(of: Map<number, number>, owner: number, by: 1 | -1) { of.set(owner, (of.get(owner) ?? 0) + by); }
   /** Whether a train may leave `n` in direction `d`: a signal on one side only makes track one-way. */
   canPass(n: number, d: number) { return !this.signalled.has(n) || this.signals.has(going(n, d)); }
 
@@ -139,17 +144,26 @@ export class Track {
   }
   setSignal(s: Signal) {
     const n = goingNode(s.at);
-    if (!this.signals.has(s.at)) this.signalled.set(n, (this.signalled.get(n) ?? 0) + 1);
+    const was = this.signals.get(s.at);
+    if (was) this.counted(this.signalsOf, was.owner, -1);
+    else this.signalled.set(n, (this.signalled.get(n) ?? 0) + 1);
+    this.counted(this.signalsOf, s.owner, 1);
     this.signals.set(s.at, s);
     this.touched.add(n);
   }
   removeSignal(at: number) {
-    if (!this.signals.delete(at)) return;
+    const was = this.signals.get(at);
+    if (!was) return;
+    this.signals.delete(at);
+    this.counted(this.signalsOf, was.owner, -1);
     const n = goingNode(at), left = this.signalled.get(n)! - 1;
     if (left) this.signalled.set(n, left); else this.signalled.delete(n);
     this.touched.add(n);
   }
   addStop(s: Stop) {
+    const was = this.stops.get(s.id);
+    if (was?.kind === 'decor') this.counted(this.decorOf, was.owner, -1);
+    if (s.kind === 'decor') this.counted(this.decorOf, s.owner, 1);
     this.stops.set(s.id, s);
     for (const n of this.nodesOf(s)) {
       const l = this.stopAt.get(n);
@@ -161,6 +175,7 @@ export class Track {
     const s = this.stops.get(id);
     if (!s) return;
     this.stops.delete(id);
+    if (s.kind === 'decor') this.counted(this.decorOf, s.owner, -1);
     for (const n of this.nodesOf(s)) {
       const l = this.stopAt.get(n)!.filter(x => x.id !== id);
       if (l.length) this.stopAt.set(n, l); else this.stopAt.delete(n);

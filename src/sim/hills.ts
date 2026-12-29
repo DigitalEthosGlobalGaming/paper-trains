@@ -47,14 +47,25 @@ export const slow = (g: number, load: number) => (g > 0 ? Math.max(HILLS.slowest
 /** Squares' worth of fuel used by one square of track that climbs `dz` steps over its length `l`. */
 const rate = (dz: number, l: number) => 1 + ((dz > 0 ? HILLS.burn : HILLS.coast) * dz) / l;
 
+/** The rate of each segment of a sloped path, worked out once. Paths never change once made. */
+const rates = new WeakMap<number[], Float64Array>();
+function ratesOf(p: Path) {
+  let r = rates.get(p.n);
+  if (!r) {
+    rates.set(p.n, (r = new Float64Array(p.d.length)));
+    for (let i = 0; i < p.d.length; i++) r[i] = rate(nz(p.n[i + 1]) - nz(p.n[i]), len(p.d[i]));
+  }
+  return r;
+}
 /** Squares' worth of fuel used between two places on a path. */
 export function effort(p: Path, from: number, to: number): number {
   if (to < from) return -effort(p, to, from);
   let sum = to - from;
   if (!sloped(p)) return sum;
+  const r = ratesOf(p);
   for (let i = at(p, from); i < p.d.length && p.c[i] < to; i++) {
     const over = Math.min(to, p.c[i + 1]) - Math.max(from, p.c[i]);
-    if (over > 0) sum += over * (rate(nz(p.n[i + 1]) - nz(p.n[i]), len(p.d[i])) - 1);
+    if (over > 0) sum += over * (r[i] - 1);
   }
   return sum;
 }
@@ -62,10 +73,11 @@ export function effort(p: Path, from: number, to: number): number {
 export function reach(p: Path, from: number, fuel: number): number {
   if (!sloped(p)) return from + fuel;
   let s = from, left = fuel;
+  const rs = ratesOf(p);
   for (let i = at(p, from); i < p.d.length; i++) {
     const far = p.c[i + 1] - s;
     if (far <= 0) continue;
-    const r = rate(nz(p.n[i + 1]) - nz(p.n[i]), len(p.d[i]));
+    const r = rs[i];
     if (far * r >= left) return s + left / r;
     left -= far * r;
     s = p.c[i + 1];

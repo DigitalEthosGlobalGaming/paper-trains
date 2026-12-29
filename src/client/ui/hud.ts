@@ -1,4 +1,5 @@
 /** Everything around the edge of the screen: money and warnings, the building tray, lists, books and settings. */
+import { statsPage } from './stats.ts';
 import { TERRAIN, BUILDINGS, DECOR, DECOR_IDS, ENGINE_IDS, ENGINES, GOOD_IDS, GOODS, LIVERIES, WAGON_IDS, WAGONS, type BuildingId } from '../../sim/data.ts';
 import { open, owns, rewardText, STATIONS, type Milestone } from '../../sim/progress.ts';
 import { prestigeIcon } from './art.ts';
@@ -28,7 +29,7 @@ export class Hud {
   readonly left = div('top-left');
   private purse = span('sum'); private points = span('points'); private rate = span('rate'); private warnings = div('warnings');
   private tray = div('tray'); private options = div('options');
-  private toasts = div('toasts'); private saying = div('saying'); private log = div('log'); private big = div('big');
+  private toasts = div('toasts'); private saying = div('saying'); private busyKey = div('use-key'); private busyButton!: HTMLButtonElement; private log = div('log'); private big = div('big');
   private speed = div('speed');
   private stage = div('stage-cards');
   private shown = 0; private bump = 0;
@@ -44,10 +45,11 @@ export class Hud {
 
   constructor(game: Game) {
     this.game = game;
-    this.saying.hidden = this.stage.hidden = true;
+    this.saying.hidden = this.stage.hidden = this.busyKey.hidden = true;
+    this.busyKey.append(div('head', el('h3', {}, 'Track use'), button('', () => game.act('busy'), icon('close'), { title: 'Close', 'aria-label': 'Close' })), div('ramp'), div('ends', span('', 'Quiet'), span('', 'Busy')), div('note', 'Fills in as trains run.'));
     const top = (name: string, label: string, act: () => void, image: Node) => { const b = button('', act, 'btn light top', { title: label, 'aria-label': label }); b.append(image, span('', name)); return b; };
     const right = div('top-right',
-      top('Trains', 'Train list', () => game.act('trains'), pic(picture('steam1'))), top('Charts', 'Charts', () => game.act('charts'), bars()), top('Research', 'Research map', () => game.act('research'), svg('M4 6h6l5 6h5M4 18h6l5-6M4 6v.1M4 18v.1M20 12v.1')), top('Milestones', 'Milestones', () => game.act('book'), svg('M12 3l2.7 5.9 6.3.7-4.7 4.3 1.3 6.3L12 17l-5.6 3.2 1.3-6.3L3 9.600l6.300-.7z')), top('Menu', 'Menu', () => this.menu(), svg('M4 6h16M4 12h16M4 18h16')));
+      top('Trains', 'Train list', () => game.act('trains'), pic(picture('steam1'))), top('Charts', 'Charts', () => game.act('charts'), bars()), (this.busyButton = top('Track use', 'Show how busy each piece of track is (V)', () => game.act('busy'), svg('M7 3L4 21M17 3l3 18M6 8h12M5 13h14M4.5 18h15'))), top('Research', 'Research map', () => game.act('research'), svg('M4 6h6l5 6h5M4 18h6l5-6M4 6v.1M4 18v.1M20 12v.1')), top('Milestones', 'Milestones', () => game.act('book'), svg('M12 3l2.7 5.9 6.3.7-4.7 4.3 1.3 6.3L12 17l-5.6 3.2 1.3-6.3L3 9.600l6.300-.7z')), top('Menu', 'Menu', () => this.menu(), svg('M4 6h16M4 12h16M4 18h16')));
     this.left.append(div('purse', pic(picture('coin')), this.purse, this.rate, this.points), this.warnings);
     for (const [t, name, image] of TRAY) {
       const b = button('', () => game.act(t), `slot-btn${t === 'remove' ? ' brick' : ''}`, { 'data-tool': t, title: name });
@@ -61,7 +63,7 @@ export class Hud {
     this.input.onkeydown = e => { e.stopPropagation(); if (e.key === 'Escape') this.input.blur(); };
     const talk = this.talk = div('talk', this.log, form);
     talk.hidden = !game.mates;
-    this.root.append(this.left, right, talk, div('bottom', this.options, this.tray), versionTag(() => this.news()), this.saying, this.toasts, this.speed, this.big, this.stage);
+    this.root.append(this.left, right, talk, div('bottom', this.options, this.tray), versionTag(() => this.news()), this.saying, this.busyKey, this.toasts, this.speed, this.big, this.stage);
     onSetting(() => { this.root.style.setProperty('zoom', String(setting('uiScale') / 100)); for (const b of this.tray.querySelectorAll<HTMLElement>('[data-tool]')) b.querySelector('.key')!.textContent = keyName(keyOf(b.dataset.tool!)); });
     this.shown = game.world.money;
     this.refresh();
@@ -78,6 +80,11 @@ export class Hud {
     setTimeout(() => { e.classList.add('gone'); setTimeout(() => e.remove(), 300); }, act ? 9000 : 3600);
   }
   /** Something that stays until it's over. */
+  /** The key to the track use colours, up for as long as they are. */
+  busy(on: boolean) {
+    this.busyButton.setAttribute('aria-pressed', String(on));
+    this.busyKey.hidden = !on;
+  }
   say(text?: string) { this.saying.hidden = !text; this.saying.textContent = text ?? ''; }
   chat(who: number, text: string) {
     const p = this.game.world.players.get(who), e = div('line', span('who', p?.name ?? 'Someone'), text);
@@ -253,14 +260,8 @@ export class Hud {
     if (giving === undefined) search.focus();
   }
   charts() {
-    const a = div('chart'), b = div('chart'), table = div('totals');
-    this.put('charts', 'How it’s going', [el('h3', {}, 'Money made each minute'), a, el('h3', {}, 'Goods delivered each minute'), b, el('h3', {}, 'Delivered so far'), table], () => {
-      const me = this.game.world.me;
-      fill(a, me.income.join(), () => [chart(me.income.slice(-30), '')]);
-      fill(b, me.moved.join(), () => [chart(me.moved.slice(-30), 'delivered')]);
-      const got = GOOD_IDS.filter(g => me.got[g]);
-      fill(table, JSON.stringify(me.got), () => got.length ? got.map(g => span('n', pic(picture(g)), `${GOODS[g].name} `, el('b', {}, money(me.got[g]!)))) : [span('', 'Nothing yet.')]);
-    });
+    const page = statsPage(this.game.world);
+    this.put('charts', 'How it’s going', [page.body], page.live, 'broad');
   }
   book() {
     const page = bookPage(this.game.world);
@@ -305,24 +306,6 @@ const NS = 'http://www.w3.org/2000/svg';
 const make = (k: string, a: Record<string, string | number>, ...kids: Node[]) => { const e = document.createElementNS(NS, k); for (const [n, v] of Object.entries(a)) e.setAttribute(n, String(v)); e.append(...kids); return e; };
 const svg = (d: string) => make('svg', { viewBox: '0 0 24 24', class: 'drawn' }, make('path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': 3, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
 const bars = () => svg('M5 20V12M12 20V4M19 20v-6');
-/** One bar a minute, newest on the right. The bar for this minute is still growing, so it's paler. */
-function chart(l: number[], unit: string): Node {
-  const W = 520, H = 120, pad = 44, most = Math.max(10, ...l), least = Math.min(0, ...l), nice = (v: number) => { const p = 10 ** Math.floor(Math.log10(v)); return Math.ceil(v / p) * p; }, top = nice(most), low = least < 0 ? -nice(-least) : 0;
-  const y = (v: number) => 8 + (1 - (v - low) / (top - low)) * (H - 16), step = (W - pad) / 30, wide = Math.min(12, step - 2);
-  const s = make('svg', { viewBox: `0 0 ${W} ${H + 16}`, class: 'bars', role: 'img', 'aria-label': `${l.length} minutes, now ${Math.round(l.at(-1) ?? 0)}` });
-  for (const v of [top, (top + low) / 2, 0, ...(y(low) - y(0) > 12 ? [low] : [])]) { s.append(make('line', { x1: pad, x2: W, y1: y(v), y2: y(v), class: v === 0 ? 'zero' : 'grid' })); const t = make('text', { x: pad - 6, y: y(v) + 4, 'text-anchor': 'end' }); t.textContent = money(v); s.append(t); }
-  const tip = make('text', { class: 'value', 'text-anchor': 'middle' });
-  l.forEach((v, i) => {
-    const x = W - (l.length - i) * step + (step - wide) / 2, a = y(Math.max(0, v)), b = y(Math.min(0, v)), h = Math.max(1.5, b - a), r = Math.min(4, h);
-    const d = v >= 0 ? `M${x} ${b}V${a + r}q0 ${-r} ${r} ${-r}h${wide - 2 * r}q${r} 0 ${r} ${r}V${b}z` : `M${x} ${a}V${b - r}q0 ${r} ${r} ${r}h${wide - 2 * r}q${r} 0 ${r} ${-r}V${a}z`;
-    const ago = l.length - 1 - i, m = make('path', { d, class: `bar${v < 0 ? ' down' : ''}${ago ? '' : ' now'}` }), hit = make('rect', { x: x - 1, y: 0, width: step, height: H, fill: 'transparent' });
-    const on = () => { tip.textContent = `${money(v)}${unit ? ` ${unit}` : ''}, ${ago ? `${ago} min ago` : 'this minute'}`; tip.setAttribute('x', String(Math.max(pad + 70, Math.min(W - 70, x)))); tip.setAttribute('y', String(H + 12)); m.classList.add('on'); };
-    hit.addEventListener('pointerenter', on); hit.addEventListener('pointerleave', () => { m.classList.remove('on'); tip.textContent = ''; });
-    s.append(m, hit);
-  });
-  s.append(tip);
-  return s;
-}
 const KEY_GROUPS = (id: string) => (['left', 'right', 'up', 'down', 'turnLeft', 'turnRight', 'home'].includes(id) ? 'Camera' : ['trains', 'charts', 'book', 'research', 'busy', 'ping', 'chat'].includes(id) ? 'Cards and company' : 'Building');
 /** The settings card, which the main menu shows too. */
 export function settingsPage(hud?: { binding: boolean }): HTMLElement {

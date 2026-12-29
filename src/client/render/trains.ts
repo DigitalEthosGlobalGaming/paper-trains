@@ -225,7 +225,14 @@ export class TrainView {
     }
   }
   /** Lets the record of busy track fade, about ten minutes at a time. */
-  forget(dt: number) { const k = Math.exp(-dt / 400); for (const [e, v] of this.use) if (v * k < 0.02) this.use.delete(e); else this.use.set(e, v * k); }
+  forget(dt: number) {
+    // Once a second is plenty for something that fades over minutes, and the record can be long.
+    if ((this.faded += dt) < 1) return;
+    const k = Math.exp(-this.faded / 400);
+    this.faded = 0;
+    for (const [e, v] of this.use) if (v * k < 0.02) this.use.delete(e); else this.use.set(e, v * k);
+  }
+  private faded = 0;
 
   /** The train nearest the pointer, among those drawn close to it. */
   pick(px: number, py: number, project: (x: number, y: number, z: number) => [number, number, boolean], scale: number): number {

@@ -1,6 +1,6 @@
 /** One world being played: the table, what the pointer and keys do, and everything that happens on it. */
 import { BUILDINGS, ENGINES, GOODS, LIVERIES, SHEET, type EngineId, type GoodId } from '../sim/data.ts';
-import { LOCKS, MILESTONE, STATION } from '../sim/progress.ts';
+import { LOCKS, MILESTONE, station } from '../sim/progress.ts';
 import { cell, nx, ny, nz } from '../sim/grid.ts';
 import type { Command, Town } from '../sim/sim.ts';
 import type { Stop } from '../sim/track.ts';
@@ -15,7 +15,7 @@ import type { World } from './state/world.ts';
 import { Cards, type Chosen } from './ui/cards.ts';
 import { Desk } from './ui/desk.ts';
 import type { Need } from './ui/editor.ts';
-import { div } from './ui/dom.ts';
+import { div, money } from './ui/dom.ts';
 import { Guide } from './ui/guide.ts';
 import { Hud } from './ui/hud.ts';
 import type { Share } from './ui/invite.ts';
@@ -96,7 +96,7 @@ export class Game {
   // ---- What tools and cards ask for
   unlocked(lock: string) { return !lock || !LOCKS[lock] || this.world.has(lock); }
   lockText(k: string) {
-    const me = this.world.me, doing = me?.research && STATION[me.research.what];
+    const me = this.world.me, doing = me?.research && station(me.research.what);
     if (doing?.gives.includes(k)) return `${doing.name} is still being researched`;
     return LOCKS[k] ? `${LOCKS[k]} to unlock` : '';
   }
@@ -147,7 +147,7 @@ export class Game {
     const goods = (good: GoodId | '', there: object) => (good ? good in there : Object.keys(there).length > 0);
     for (const t of w.towns.values()) {
       if (need?.refuel || (need?.load !== undefined && !goods(need.load, t.wait)) || (need?.unload !== undefined && need.unload !== 'passengers' && !goods(need.unload, t.shelf))) continue;
-      out.push({ name: t.name, kind: t.buildings.find(b => b.id !== 'houses' && b.id !== 'post')?.id ?? t.buildings[0]?.id ?? 'houses' });
+      out.push({ name: t.name, kind: t.buildings.find(b => b.id !== 'houses' && b.id !== 'post' && b.id !== 'cottage')?.id ?? t.buildings[0]?.id ?? 'houses' });
     }
     for (const s of w.track.stops.values()) {
       if (!s.name || ['platform', 'substation'].includes(s.kind) || (s.owner !== w.you && s.kind !== 'gate') || out.some(o => o.name === s.name)) continue;
@@ -177,7 +177,7 @@ export class Game {
   }
 
   // ---- Tape along the track: which signals share a stretch, or how busy it is
-  overlay() { this.stale = true; }
+  overlay() { this.stale = true; this.hud.busy(this.busyView); }
   private tape() {
     const { tools: t, scene: s, world: w } = this;
     if (this.busyView) {
@@ -208,6 +208,11 @@ export class Game {
     const { world: w, feel, scene } = this;
     w.on('track', () => { if (this.tools.tool === 'signals' || this.busyView) this.stale = true; if (this.tools.tool !== 'look') scene.track.xray(true); });
     w.on('land', () => this.tools.stale_());
+    w.on('grew', ({ town, i }) => {
+      const b = town.buildings[i];
+      scene.places.pop(`b${town.id}.${i}`);
+      feel.play('land', 'small', { x: b.x + 0.5, z: b.y + 0.5 }, { sound: 'done', mine: false, colours: ['liner', 'grass', 'bone'] });
+    });
     w.on('town', t => { if (this.known.has(t.id)) return; this.known.add(t.id); this.arrive(t); });
     w.on('sheet', ({ sheet, fresh }) => {
       if (!fresh) return;
@@ -215,7 +220,7 @@ export class Game {
       this.host.sound.at('sheet', Math.max(0.35, Math.min(1, 120 / Math.max(60, Math.hypot(x - v.cx, z - v.cz)))));
       if (!setting<boolean>('calm') && !this.press) v.fly(x, z, Math.max(120, Math.min(v.far, 170)), 1.2);
       scene.popSheet(sheet.sx, sheet.sy, 1.45);
-      setTimeout(() => { feel.play('land', 'large', { x, z }, { mine: true, colours: ['liner', 'grass', 'bone', 'gold'] }); const l = [...w.towns.values()].filter(t => t.sx === sheet.sx && t.sy === sheet.sy); this.hud.ribbon(l.map(t => t.name).join(' and ') || 'A new sheet', l.flatMap(t => t.buildings.map(b => b.id)).filter((b, i, a) => b !== 'houses' && a.indexOf(b) === i)); }, 1450);
+      setTimeout(() => { feel.play('land', 'large', { x, z }, { mine: true, colours: ['liner', 'grass', 'bone', 'gold'] }); const l = [...w.towns.values()].filter(t => t.sx === sheet.sx && t.sy === sheet.sy); this.hud.ribbon(l.map(t => t.name).join(' and ') || 'A new sheet', l.flatMap(t => t.buildings.map(b => b.id)).filter((b, i, a) => b !== 'houses' && b !== 'cottage' && a.indexOf(b) === i)); }, 1450);
       if (this.chosen?.k === 'sheet' && this.chosen.id === `${sheet.sx},${sheet.sy}`) this.choose();
     });
     w.on('gone', t => { if (this.chosen?.k === 'train' && this.chosen.id === t.id) this.choose(); });
@@ -241,8 +246,14 @@ export class Game {
         if (m && e.player === w.you) this.hud.sticker(m);
         else if (m) this.toast(`${w.players.get(e.player)?.name ?? 'Someone'} reached a milestone: ${m.family.name}`);
       } else if (e.k === 'researched') {
-        const s = STATION[e.what];
+        const s = station(e.what);
         if (s && e.player === w.you) { this.hud.toast(`${s.name} is yours`, false, () => this.hud.research()); feel.play('researched', 'small', undefined, { sound: 'done', mine: false, burst: { x: innerWidth / 2, y: innerHeight * 0.22 } }); }
+      } else if (e.k === 'wanted') {
+        const t = w.towns.get(e.town);
+        if (t) { this.hud.toast(`${t.name} has a special order: ${e.n} ${GOODS[e.good].name.toLowerCase()}`, false, () => this.choose({ k: 'town', id: t.id })); feel.play('chat', 'tiny', { x: t.x, z: t.y }, { sound: 'chat', mine: false }); }
+      } else if (e.k === 'filled') {
+        const t = w.towns.get(e.town), mine = e.shares.find(([p]) => p === w.you);
+        if (t) { this.hud.toast(mine ? `${t.name} says thank you: a bonus of ${money(mine[1])}` : `${t.name}'s special order was filled`, false, () => this.flyTo({ k: 'town', id: t.id })); feel.play('researched', 'small', { x: t.x, z: t.y }, { sound: 'done', mine: !!mine }); }
       } else if (e.k === 'jam') {
         const t = e.trains.map(i => w.trains.get(i)).find(q => q && w.mine(q));
         if (t) this.hud.toast(`${e.trains.length} trains are waiting for each other in a ring`, true, () => { this.choose({ k: 'train', id: t.id }); this.flyTo({ k: 'train', id: t.id }); });
@@ -341,7 +352,7 @@ export class Game {
       case 'charts': this.hud.charts(); break;
       case 'book': this.hud.book(); break;
       case 'research': this.hud.research(); break;
-      case 'busy': this.busyView = !this.busyView; if (this.busyView) t.pick('look'); this.hud.say(this.busyView ? 'Busy track: blue is quiet, red has the most trains' : undefined); this.overlay(); break;
+      case 'busy': this.busyView = !this.busyView; if (this.busyView) t.pick('look'); this.overlay(); break;
       case 'home': this.whole(); break;
       case 'chat': if (this.mates) this.hud.type(); break;
       case 'ping': { const p = this.scene.view.pick(this.pointer.x, this.pointer.y, this.world.ground); if (p) this.world.say({ k: 'ping', x: p.x, y: p.z }); }

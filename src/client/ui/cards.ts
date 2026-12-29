@@ -1,10 +1,12 @@
 /** The card on the right, about whatever is chosen: a train, a depot, a building, a town or a sheet. */
+import { GROWTH } from '../../sim/data.ts';
+import { growMinutes, growNeed, houses } from '../../sim/growth.ts';
 import { BUILDINGS, DECOR, ENGINE_IDS, ENGINES, FUEL_STOP, GOODS, LIVERIES, MAX_WAGONS, PAY, WAGON_IDS, WAGONS, YARD, goodsFor, type EngineId, type GoodId, type WagonId } from '../../sim/data.ts';
 import { cell } from '../../sim/grid.ts';
 import { boost, inUnit, SQUARE_KM } from '../../sim/progress.ts';
 import { miles } from './book.ts';
 import { isFree, type Town } from '../../sim/sim.ts';
-import type { Stop } from '../../sim/track.ts';
+import { canRemove, TOWN_OWNED, type Stop } from '../../sim/track.ts';
 import type { Game } from '../game.ts';
 import type { Seen, World } from '../state/world.ts';
 import { bar, button, div, el, fill, icon, money, pic, span } from './dom.ts';
@@ -172,19 +174,27 @@ export class Cards {
       if (n.kind === 'yard') { const sum = new Map<string, number>(); for (const l of n.lots ?? []) sum.set(l.good, (sum.get(l.good) ?? 0) + l.n); fill(held, JSON.stringify([...sum]), () => (sum.size ? [...[...sum].map(([g, c]) => span('n', pic(picture(g)), `${Math.round(c)}`)), span('', `of ${YARD.holds}`)] : [span('', 'Nothing in it yet')])); }
     };
     const save = (name: string) => w.order({ k: 'rename', what: 'stop', id: s.id, name });
-    return this.frame(mine && s.kind !== 'substation' && s.kind !== 'decor' ? this.title(s.name, save) : s.look ? DECOR[s.look].name : s.name, picture(s.kind === 'fuel' ? `${s.fuel}stop` : s.look ?? s.kind), !mine && div('note', `${w.players.get(s.owner)?.name ?? 'Someone'} built this`), held, div('note', names[s.kind] ?? ''), mine && div('row', button('Remove', () => { void game.build({ k: 'remove', edges: [], signals: [], stops: [s.id] }); game.choose(); }, 'btn warn small')));
+    return this.frame(mine && s.kind !== 'substation' && s.kind !== 'decor' ? this.title(s.name, save) : s.look ? DECOR[s.look].name : s.name, picture(s.kind === 'fuel' ? `${s.fuel}stop` : s.look ?? s.kind), !mine && div('note', s.owner === TOWN_OWNED ? 'The town put this up to say thank you' : `${w.players.get(s.owner)?.name ?? 'Someone'} built this`), held, div('note', names[s.kind] ?? ''), canRemove(s, w.you) && div('row', button('Remove', () => { void game.build({ k: 'remove', edges: [], signals: [], stops: [s.id] }); game.choose(); }, 'btn warn small')));
   }
   private town(t?: Town) {
     if (!t) return;
-    const w = this.game.world, wants = div('goods'), has = div('goods'), work = div('works');
+    const w = this.game.world, wants = div('goods'), has = div('goods'), work = div('works'), house = div('goods'), asks = div('goods'), asked = el('h3', {}, 'Special orders');
     this.live = () => {
       const n = w.towns.get(t.id)!, row = (what: 'shelf' | 'wait') => (Object.keys(n[what]) as GoodId[]).map(g => ({ g, ...w.flow(n, what, g) }));
       const a = row('shelf'), b = row('wait');
       fill(wants, a.map(x => x.g + Math.floor(x.n)).join(), () => a.map(x => div('good', pic(picture(x.g)), span('name', GOODS[x.g].name), bar(x.cap ? x.n / x.cap : 1, x.n / x.cap > 0.88 ? 'full' : ''), span('n', x.cap - x.n < 1 ? 'Full' : `room for ${Math.floor(x.cap - x.n)}`))));
       fill(has, b.map(x => x.g + Math.floor(x.n)).join(), () => b.map(x => div('good', pic(picture(x.g)), span('name', GOODS[x.g].name), bar(x.cap ? x.n / x.cap : 0), span('n', `${Math.floor(x.n)} waiting`))));
-      fill(work, n.runs.join(), () => n.buildings.filter((x, i) => n.buildings.findIndex(y => y.id === x.id) === i).map(x => { const d = BUILDINGS[x.id], i = n.buildings.indexOf(x), needs = d.inputs.filter(q => q[2] === 'needs').map(q => GOODS[q[0]].name.toLowerCase()), more = d.inputs.filter(q => q[2] === 'boost').map(q => GOODS[q[0]].name.toLowerCase()); return div(`work${n.runs[i] === false ? ' still' : ''}`, pic(picture(x.id)), span('name', d.name), span('', [needs.length && `${n.runs[i] === false ? 'Stopped, needs' : 'Uses'} ${needs.join(' and ')}`, d.outputs.length && `makes ${d.outputs.map(q => GOODS[q[0]].name.toLowerCase()).join(', ')}`, more.length && `faster with ${more.join(', ')}`].filter(Boolean).join('. ').replace(/(^|\. )[a-z]/g, c => c.toUpperCase()))); }));
+      const up = (n.orders ?? []).filter(o => o.till > w.now);
+      asked.hidden = !up.length;
+      fill(asks, up.map(o => `${o.good}${o.got}${Math.ceil((o.till - w.now) / 60)}`).join(), () => up.flatMap(o => [div('good', pic(picture(o.good)), span('name', GOODS[o.good].name), bar(o.got / o.n), span('n', `${Math.floor(o.got)} of ${o.n}`)), div('note', `Bonus of ${money(o.bonus)}. ${Math.ceil((o.till - w.now) / 60)} minutes left.`)]));
+      const added = houses(n), most = added >= GROWTH.most, good = n.fed ?? 0, of = growMinutes(added), got = Math.floor(n.got ?? 0), need = growNeed(added);
+      fill(house, `${added}.${good}.${got}`, () => (most ? [div('note', `This town has built all ${GROWTH.most} of its new houses.`)] : [
+        div('good', pic(picture('houses')), span('name', 'This minute'), bar(got / need, got >= need ? 'full' : ''), span('n', `${Math.min(got, need)} of ${need} goods`)),
+        div('good', pic(picture('houses')), span('name', 'Good minutes'), bar(good / of), span('n', good >= of ? 'No room to build' : `${good} of ${of}`)),
+      ]));
+      fill(work, n.runs.join() + n.buildings.length, () => n.buildings.filter((x, i) => n.buildings.findIndex(y => y.id === x.id) === i).map(x => { const d = BUILDINGS[x.id], i = n.buildings.indexOf(x), needs = d.inputs.filter(q => q[2] === 'needs').map(q => GOODS[q[0]].name.toLowerCase()), more = d.inputs.filter(q => q[2] === 'boost').map(q => GOODS[q[0]].name.toLowerCase()); return div(`work${n.runs[i] === false ? ' still' : ''}`, pic(picture(x.id)), span('name', d.name), span('', [needs.length && `${n.runs[i] === false ? 'Stopped, needs' : 'Uses'} ${needs.join(' and ')}`, d.outputs.length && `makes ${d.outputs.map(q => GOODS[q[0]].name.toLowerCase()).join(', ')}`, more.length && `faster with ${more.join(', ')}`].filter(Boolean).join('. ').replace(/(^|\. )[a-z]/g, c => c.toUpperCase()))); }));
     };
-    return this.frame(t.name, picture(t.buildings.find(b => b.id !== 'houses')?.id ?? 'houses'), el('h3', {}, 'Wants'), wants, el('h3', {}, 'Has'), has, el('h3', {}, 'Buildings'), work);
+    return this.frame(t.name, picture(t.buildings.find(b => b.id !== 'houses' && b.id !== 'cottage')?.id ?? 'houses'), el('h3', {}, 'Wants'), wants, asked, asks, el('h3', {}, 'Has'), has, el('h3', {}, 'New house'), house, el('h3', {}, 'Buildings'), work);
   }
   private sheet(k: string) {
     const { game } = this, w = game.world, [sx, sy] = k.split(',').map(Number), body = div('goods'), acts = div('row'), gates = [...w.track.stops.values()].filter(s => s.kind === 'gate' && s.of === cell(sx, sy));

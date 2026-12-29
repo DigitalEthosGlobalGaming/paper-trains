@@ -15,6 +15,9 @@ import { Lights, TIERS, type Tier } from './lights.ts';
 import { breeze, night, paperMaterial, relief, rgb } from './paper.ts';
 import { skyAt, type Forced, type Sky } from './sky.ts';
 import { PlaceView } from './places.ts';
+import { LivesView } from './lives.ts';
+import { GLOWS } from './decor.ts';
+import { sizeOf } from '../../sim/rules.ts';
 import { Table, TABLE } from './table.ts';
 import { time, TrackView } from './track.ts';
 import { TrainView } from './trains.ts';
@@ -40,6 +43,7 @@ export class Scene {
   readonly trains: TrainView;
   readonly track: TrackView;
   readonly places: PlaceView;
+  readonly lives: LivesView;
   readonly table = new Table();
   /** Ghosts and markers that tools draw. */
   readonly marks = new T.Group();
@@ -79,12 +83,14 @@ export class Scene {
     this.places = new PlaceView(world, this.trains, this.effects);
     this.places.waiting = (sx, sy) => this.flipping(sx, sy);
     this.places.seed(SCENERY);
+    this.lives = new LivesView(world, this.trains);
+    this.lives.waiting = (sx, sy) => this.flipping(sx, sy);
     this.scene.background = new T.Color('#3a2a20');
     this.scene.fog = new T.Fog('#3a2a20', 400, 1200);
     const { sun, fill } = this;
     sun.castShadow = true; sun.shadow.radius = 3; sun.shadow.normalBias = 0.04; sun.shadow.bias = -0.0004;
-    this.scene.add(fill, sun, sun.target, this.table.group, this.track.group, this.places.group, this.trains.group, this.effects.group, this.lamps.group, this.back, this.fall.group, this.marks);
-    this.off = onSetting(() => { const g = graphics(), far = DETAIL[g.detail]; this.track.detail = this.trains.detail = this.places.detail = far; this.fall.light = g.wfx === 'low'; this.places.cover = g.plants === 'off' ? 0 : g.plants === 'low' ? 0.45 : 1; richGround.value = g.detail === 'low' ? 0 : 1; relief.value = g.detail === 'low' ? 0 : 0.7; this.lens.mist.layers = g.wfx === 'low' ? 4 : 10; this.lens.taps = g.ao === 'low' ? 6 : g.ao === 'ultra' ? 24 : 12; this.lens.fine = g.ao === 'ultra'; this.lamps.set(g.lights as Tier); this.lens.sharp = TIERS[g.lights as Tier].full; this.lens.bloom = g.glow && (g.lights === 'high' || g.lights === 'ultra'); this.back.visible = g.lights === 'high' || g.lights === 'ultra'; this.size[0] = 0; });
+    this.scene.add(fill, sun, sun.target, this.table.group, this.track.group, this.places.group, this.lives.group, this.trains.group, this.effects.group, this.lamps.group, this.back, this.fall.group, this.marks);
+    this.off = onSetting(() => { const g = graphics(), far = DETAIL[g.detail]; this.track.detail = this.trains.detail = this.places.detail = this.lives.detail = far; this.fall.light = g.wfx === 'low'; this.places.cover = g.plants === 'off' ? 0 : g.plants === 'low' ? 0.45 : 1; richGround.value = g.detail === 'low' ? 0 : 1; relief.value = g.detail === 'low' ? 0 : 0.7; this.lens.mist.layers = g.wfx === 'low' ? 4 : 10; this.lens.taps = g.ao === 'low' ? 6 : g.ao === 'ultra' ? 24 : 12; this.lens.fine = g.ao === 'ultra'; this.lamps.set(g.lights as Tier); this.lens.sharp = TIERS[g.lights as Tier].full; this.lens.bloom = g.glow && (g.lights === 'high' || g.lights === 'ultra'); this.back.visible = g.lights === 'high' || g.lights === 'ultra'; this.size[0] = 0; });
     world.on('sheet', ({ sheet, fresh }) => this.sheet(`${sheet.sx},${sheet.sy}`, fresh));
     world.on('land', ({ sx, sy }) => this.reshape(sx, sy));
     world.on('track', nodes => {
@@ -187,6 +193,7 @@ export class Scene {
     this.track.update(v.cx, v.cz, v.cfar);
     this.trains.update(dt, v.cx, v.cz, v.cfar, this.building);
     this.places.update(dt, v.cx, v.cz, v.cfar);
+    this.lives.update(dt, v.cx, v.cz, v.cfar);
     this.weather(dt);
     this.effects.update(dt);
     // Sheets out of sight aren't drawn.
@@ -253,7 +260,14 @@ export class Scene {
         for (const b of t.buildings) l.lamp(b.x + (b.w - 1) / 2, 0.09, b.y + (b.h - 1) / 2, Math.max(b.w, b.h) * 1.25, 0.6);
       }
       for (const s of w.track.stops.values()) if (s.kind === 'depot' && seen(nx(s.node), ny(s.node))) l.lamp(nx(s.node), nz(s.node) * STEP + 0.2, ny(s.node), 2.4);
-      for (const s of w.track.stops.values()) if (s.kind === 'decor' && s.look === 'lamp' && seen(nx(s.node), ny(s.node))) l.lamp(nx(s.node), nz(s.node) * STEP + 0.09, ny(s.node), 2.2, 1.05);
+      for (const s of w.track.stops.values()) {
+        const g = s.kind === 'decor' && s.look ? GLOWS[s.look] : undefined;
+        if (!g || !seen(nx(s.node), ny(s.node))) continue;
+        const [wide, deep] = sizeOf(s.look, s.dir), x = nx(s.node) + (wide - 1) / 2, z = ny(s.node) + (deep - 1) / 2, a = (s.dir * Math.PI) / 4, c = Math.cos(a), n = Math.sin(a);
+        // A fire is never quite steady.
+        const f = g.flicker && !setting<boolean>('calm') ? 1 + 0.09 * Math.sin(w.now * 11 + s.id) + 0.06 * Math.sin(w.now * 23 + s.id * 3) : 1;
+        for (const [u, v] of g.spots ?? [[0, 0]]) l.lamp(x + u * c - v * n, nz(s.node) * STEP + 0.09, z + u * n + v * c, g.wide * (0.9 + 0.1 * f), g.height, g.colour, g.strength * f);
+      }
       for (const m of this.trains.drawn.values()) if (!m.hidden && w.trains.has(m.id) && seen(m.x, m.z)) l.beam(m.id, m.lx, m.ly, m.lz, m.yaw, m.pitch);
     }
     l.end(dt, v.cx, v.cz, v.cfar);

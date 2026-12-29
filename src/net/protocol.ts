@@ -1,4 +1,5 @@
 /** What a server and a screen say to each other. The same messages go over a socket, or to a worker in the same page. */
+import type { Bucket, Past } from '../sim/history.ts';
 import type { GameEvent, Command, Player, Town, Train, Path } from '../sim/sim.ts';
 import type { Sheet } from '../sim/world.ts';
 import type { Edge, Signal, Stop } from '../sim/track.ts';
@@ -32,6 +33,9 @@ export interface Delta {
   towns?: Town[];
   sheets?: WireSheet[];
   players?: Player[];
+  /** The whole history, for someone arriving, and then each minute as it ends. */
+  past?: Past;
+  minutes?: Bucket[];
   trains?: WireTrain[];
   noTrains?: number[];
   powered?: number[];

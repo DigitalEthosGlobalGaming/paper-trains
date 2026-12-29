@@ -130,3 +130,22 @@ describe('research', () => {
     expect(back.points).toBeGreaterThan(0);
   });
 });
+
+describe('research past the end of a line', () => {
+  it('carries on in smaller steps, at a rising price, up to a ceiling', async () => {
+    const { station, boost, researchSeconds, shown, UPGRADES } = await import('../src/sim/progress.ts');
+    const has = (u: string, n: number) => Array.from({ length: n }, (_, i) => `${u}${i + 1}`);
+    expect(boost(has('speed', 10), 'speed')).toBeCloseTo(1.5);
+    expect(boost(has('speed', 11), 'speed')).toBeCloseTo(1.525);
+    expect(boost(has('speed', 500), 'speed')).toBeCloseTo(1.75);
+    expect(boost(has('load', 500), 'load')).toBeCloseTo(2.3);
+    const a = station('speed11')!, b = station('speed12')!;
+    expect(a.cost).toBeGreaterThan(station('speed10')!.cost);
+    expect(b.cost).toBeGreaterThan(a.cost);
+    expect(researchSeconds(station('speed40')!)).toBe(1800);
+    expect(station('speed0')).toBeUndefined();
+    expect(station('constructor')).toBeUndefined();
+    expect(shown(has('accel', 9)).some(s => s.id === 'accel10')).toBe(true);
+    expect(UPGRADES.accel.levels).toBe(8);
+  });
+});

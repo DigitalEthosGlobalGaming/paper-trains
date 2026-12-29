@@ -1,5 +1,5 @@
 /** The research map: a toy railway where every unlock is a station. Points are spent to run a line on to the next one. */
-import { LINES, open, owns, researchSeconds, STATION, STATIONS, type LineId, type Station } from '../../sim/progress.ts';
+import { LINES, open, owns, researchSeconds, shown, station, UPGRADES, type LineId, type Station } from '../../sim/progress.ts';
 import type { Game } from '../game.ts';
 import { art, prestigeIcon } from './art.ts';
 import { bar, button, div, el, fill, pic, span } from './dom.ts';
@@ -13,7 +13,7 @@ function draw(tag: string, a: Record<string, string | number> = {}, ...kids: (No
   e.append(...kids);
   return e;
 }
-const W = 1070, H = 490;
+const W = 1180, H = 490;
 const spot = (s: { x: number; y: number }): [number, number] => [180 + (s.x - 1) * 94, 50 + s.y * 80];
 const depot = (y: number): [number, number] => [122, 50 + y * 80];
 /** Where each line sets out from. */
@@ -23,7 +23,9 @@ function way([ax, ay]: [number, number], [bx, by]: [number, number]) {
   const d = Math.abs(by - ay);
   return d ? `M${ax} ${ay}H${Math.max(ax, bx - d - 14)}L${bx - 14} ${by}H${bx}` : `M${ax} ${ay}H${bx}`;
 }
-const before = (s: Station, need?: string): [number, number] => (need ? spot(STATION[need]) : depot(START[s.line]));
+/** Past the end of an upgrade line there's one spot, which shows whichever step is next. */
+const further = (s: Station) => s.line in UPGRADES && s.x > UPGRADES[s.line as keyof typeof UPGRADES].levels;
+const before = (s: Station, need?: string): [number, number] => (further(s) ? spot({ x: s.x - 1, y: s.y }) : need ? spot(station(need)!) : depot(START[s.line]));
 /** How long something takes, as a person would say it. */
 export function span_(seconds: number) {
   const s = Math.max(0, Math.ceil(seconds)), m = Math.floor(s / 60);
@@ -71,8 +73,8 @@ export class Research {
   constructor(game: Game) {
     this.game = game;
     this.body = div('research-map', this.points, this.map, this.about);
-    const has = game.world.me.has, ready = STATIONS.filter(s => !owns(has, s) && open(has, s)).sort((a, b) => a.cost - b.cost);
-    this.chosen = game.world.me.research?.what ?? (ready[0] ?? STATIONS[0]).id;
+    const has = game.world.me.has, ready = shown(has).filter(s => !owns(has, s) && open(has, s)).sort((a, b) => a.cost - b.cost);
+    this.chosen = game.world.me.research?.what ?? (ready[0] ?? shown(has)[0]).id;
   }
   private pick(id: string) { this.chosen = id; this.live(); }
   private async buy(s: Station) {
@@ -86,9 +88,10 @@ export class Research {
     const w = this.game.world, me = w.me, has = me.has, points = me.points, now = me.research;
     fill(this.points, String(points), () => [prestigeIcon(), span('', String(points)), span('note', 'Prestige')]);
     const state = (s: Station): State => (owns(has, s) ? 'owned' : now?.what === s.id ? 'building' : !open(has, s) ? 'down' : s.cost <= points ? 'ready' : 'near');
-    fill(this.map, `${STATIONS.map(state)}${this.chosen}`, () => {
+    const all = shown(has);
+    fill(this.map, `${all.map(s => s.id + state(s))}${this.chosen}`, () => {
       const lines: SVGElement[] = [], stations: SVGElement[] = [];
-      for (const s of STATIONS) {
+      for (const s of all) {
         const [x, y] = spot(s), at = state(s), colour = LINES[s.line].colour;
         for (const need of s.needs.length ? s.needs : [undefined]) lines.push(draw('path', { d: way(before(s, need), [x, y]), class: `rail ${at === 'owned' ? 'laid' : ''}`, stroke: colour }));
         const hidden = at === 'down', named = s.line === 'engines' || s.line === 'cards' || s.line === 'land';
@@ -104,20 +107,20 @@ export class Research {
       return [draw('svg', { viewBox: `0 0 ${W} ${H}` }, ...lines, ...names, ...(Object.keys(LINES) as LineId[]).map(l => draw('circle', { cx: depot(START[l])[0], cy: depot(START[l])[1], r: 7, fill: LINES[l].colour })), ...stations, this.train)];
     });
     // The engine is as far along the line to its station as the research is done.
-    const going = now && STATION[now.what], part = now ? Math.min(1, Math.max(0, (w.now - now.from) / (now.till - now.from))) : 0;
+    const going = now && station(now.what), part = now ? Math.min(1, Math.max(0, (w.now - now.from) / (now.till - now.from))) : 0;
     this.train.style.display = going ? '' : 'none';
     if (going) {
       const path = draw('path', { d: way(before(going, going.needs[0]), spot(going)) }) as SVGPathElement, p = path.getPointAtLength(path.getTotalLength() * part);
       this.train.setAttribute('transform', `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`);
     }
-    const s = STATION[this.chosen], at = state(s), left = now ? now.till - w.now : 0;
+    const s = station(this.chosen) ?? all[0], at = state(s), left = now ? now.till - w.now : 0;
     fill(this.about, `${s.id}${at}${points >= s.cost}${now ? `${now.what}${Math.ceil(left)}` : ''}`, () => {
       if (at === 'down') {
         const lock = art('padlock');
-        return [lock && pic(lock, '', 'pic big'), div('words', span('title', 'Further down the line'), span('', `Reach ${s.needs.filter(n => !owns(has, STATION[n])).map(n => (open(has, STATION[n]) ? STATION[n].name : 'the stations before it')).join(' and ')} first.`))];
+        return [lock && pic(lock, '', 'pic big'), div('words', span('title', 'Further down the line'), span('', `Reach ${s.needs.filter(n => !owns(has, station(n)!)).map(n => (open(has, station(n)!) ? station(n)!.name : 'the stations before it')).join(' and ')} first.`))];
       }
       const look = s.card ? wordsFor(s.card.looks) : undefined;
-      const words = div('words', span('title', s.name), span('', s.does), look && div(`looks ${look.family}`, look.text),
+      const words = div('words', span('title', s.name), span('', s.does), further(s) && span('note', 'This line carries on for ever, in smaller steps.'), look && div(`looks ${look.family}`, look.text),
         at === 'ready' || at === 'near' ? span('note', now ? `${going!.name} is being researched. One thing at a time.` : `Takes ${span_(researchSeconds(s))}.`) : undefined);
       let end: HTMLElement;
       if (at === 'owned') end = span('yours', 'Yours');

@@ -18,7 +18,7 @@ export const TIERS: Record<Tier, { real: number; cast: number; map: number; full
 /** How far a headlight reaches, and how wide it opens, either side of straight ahead. */
 const REACH = 9, SPREAD = 0.53, DIP = 0.18;
 const MOST = 600;
-const LAMP = new T.Color('#ffab55'), HEAD = new T.Color('#ffdc9c');
+const FLAT = new T.Color('#ffb257'), LAMP = new T.Color('#ffab55'), HEAD = new T.Color('#ffdc9c');
 
 interface Beam { id: number; x: number; y: number; z: number; dx: number; dy: number; dz: number; yaw: number; pitch: number; off: number; real: number }
 interface Slot { spot: T.SpotLight; id: number; w: number }
@@ -125,7 +125,7 @@ export class Lights {
     const round = picture(64, 64, (u, v) => (1 - Math.min(1, Math.hypot(u - 0.5, v - 0.5) * 2)) ** 1.6);
     // A cone that leaves the lamp narrow, spreads, and dies away.
     const beam = picture(64, 64, (u, v) => { const half = 0.08 + u * 0.42; return Math.max(0, 1 - (Math.abs(v - 0.5) / half) ** 2) * (1 - u) ** 1.2 * Math.min(1, u * 9); });
-    this.lamps = mesh(new T.PlaneGeometry(1, 1), round, '#ffb257');
+    this.lamps = mesh(new T.PlaneGeometry(1, 1), round, '#ffffff');
     this.cones = mesh(new T.PlaneGeometry(1, 1).translate(0.5, 0, 0), beam, '#ffe2a8');
 
     const box = new T.BoxGeometry(2, 2, 2);
@@ -137,7 +137,8 @@ export class Lights {
       vertexShader: VERTEX, fragmentShader: FRAGMENT,
       // Its far side, so that it still counts with the camera inside it.
       side: T.BackSide, depthTest: false, depthWrite: false, transparent: true,
-      blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneFactor,
+      // The brightest light wins where they overlap, so a map full of lamps is lit and not washed out.
+      blending: T.CustomBlending, blendEquation: T.MaxEquation, blendSrc: T.OneFactor, blendDst: T.OneFactor,
     });
     const all = new T.Mesh(this.geometry, this.material);
     all.frustumCulled = false;
@@ -184,12 +185,18 @@ export class Lights {
   private flat(mesh: T.InstancedMesh, i: number, x: number, y: number, z: number, yaw: number, pitch: number, long: number, wide: number) {
     mesh.setMatrixAt(i, this.m.compose(this.p.set(x, y, z), this.q.setFromEuler(this.e.set(0, -yaw, pitch, 'YZX')), this.s.set(long, 1, wide)));
   }
-  /** A lamp at a height, lighting about `wide` squares of ground at `ground`. */
-  lamp(x: number, ground: number, z: number, wide: number, height = 0.8) {
+  /** A lamp at a height, lighting about `wide` squares of ground at `ground`, in a colour of its own if it has one. */
+  lamp(x: number, ground: number, z: number, wide: number, height = 0.8, colour?: string, strength = 1) {
     if (!this.dark) return;
-    if (TIERS[this.tier].flat) { if (this.n.lamps < MOST) this.flat(this.lamps, this.n.lamps++, x, ground, z, 0, 0, wide, wide); }
-    else this.volume(x, ground + height, z, wide * 0.75 + height, 0, 0, 0, 1, LAMP, this.dark * 0.5, 0.2);
+    let c = LAMP, flat = FLAT;
+    if (colour) { let own = this.colours.get(colour); if (!own) this.colours.set(colour, (own = new T.Color(colour))); c = flat = own; }
+    if (TIERS[this.tier].flat) {
+      if (this.n.lamps >= MOST) return;
+      this.lamps.setColorAt(this.n.lamps, this.shade.copy(flat).multiplyScalar(strength));
+      this.flat(this.lamps, this.n.lamps++, x, ground, z, 0, 0, wide, wide);
+    } else this.volume(x, ground + height, z, wide * 0.75 + height, 0, 0, 0, 1, c, this.dark * 0.5 * strength, 0.2);
   }
+  private colours = new Map<string, T.Color>(); private shade = new T.Color();
   /** A headlight: where its lamp is, which way the engine points, and how steeply it's climbing. */
   beam(id: number, x: number, y: number, z: number, yaw: number, pitch: number) {
     if (!this.dark) return;
@@ -240,7 +247,7 @@ export class Lights {
     for (const b of this.beams) this.volume(b.x, b.y, b.z, REACH, b.dx, b.dy, b.dz, 1 - b.real, HEAD, this.dark * 2, 1.2);
     for (const a of [this.at, this.way, this.col]) { a.clearUpdateRanges(); a.addUpdateRange(0, this.n.volumes * 4); a.needsUpdate = true; }
     this.geometry.instanceCount = this.n.volumes;
-    for (const [m, n] of [[this.lamps, this.n.lamps], [this.cones, this.n.cones]] as const) { m.count = n; m.visible = n > 0; m.instanceMatrix.needsUpdate = true; }
+    for (const [m, n] of [[this.lamps, this.n.lamps], [this.cones, this.n.cones]] as const) { m.count = n; m.visible = n > 0; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
     (this.lamps.material as T.MeshBasicMaterial).opacity = this.dark * 0.55;
     (this.cones.material as T.MeshBasicMaterial).opacity = this.dark * 0.9;
   }

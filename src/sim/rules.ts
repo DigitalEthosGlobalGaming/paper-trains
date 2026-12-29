@@ -121,11 +121,28 @@ const flatAndFree = (b: Board, n: number): string | undefined => {
   if (b.track.cells.has(cell(x, y))) return 'There’s something here already';
   if (b.track.levels.has(cell(x, y))) return 'There’s track here';
 };
+/** How many squares a decoration covers along x and y, facing `dir`. */
+export function sizeOf(look: DecorId | undefined, dir: number): [number, number] {
+  const [w, d] = (look && DECOR[look].size) || [1, 1];
+  return dir & 2 ? [d, w] : [w, d];
+}
+/**
+ * Why something that stands on ground can't have these squares, if it can't. `n` is the corner with the least x and y,
+ * and every square has to be free and at its height. Anything that puts things on open ground asks here.
+ */
+export function squaresFree(b: Board, n: number, w = 1, d = 1): string | undefined {
+  for (let i = 0; i < w; i++) for (let j = 0; j < d; j++) { const bad = flatAndFree(b, node(nx(n) + i, ny(n) + j, nz(n))); if (bad) return bad; }
+}
 /** Checks a depot, fuel stop, siding, yard, waypoint or substation. `dir` is the way out, or the side to stand on. */
-export function planStop(b: Board, kind: StopKind, n: number, dir: number): string | undefined {
+export function planStop(b: Board, kind: StopKind, n: number, dir: number, look?: DecorId): string | undefined {
   const x = nx(n), y = ny(n);
   if (kind === 'platform' || kind === 'gate') return 'Towns build those';
-  if (kind === 'substation' || kind === 'decor') return flatAndFree(b, n);
+  if (kind === 'substation') return flatAndFree(b, n);
+  if (kind === 'decor') {
+    // Anything bigger than a square only turns by quarters.
+    if (look && DECOR[look].size && dir & 1) return 'It can’t face that way';
+    return squaresFree(b, n, ...sizeOf(look, dir));
+  }
   if (kind === 'depot') {
     if (dir & 1) return 'It can’t face that way';
     const bad = flatAndFree(b, n);
@@ -150,6 +167,14 @@ export function planStop(b: Board, kind: StopKind, n: number, dir: number): stri
 export const standsOn = (s: { kind: StopKind; node: number; dir: number }) =>
   s.kind === 'waypoint' || s.kind === 'platform' || s.kind === 'gate' ? undefined
     : s.kind === 'depot' || s.kind === 'substation' || s.kind === 'decor' ? cellOf(s.node) : cellOf(step(s.node, s.dir));
+/** Every square a stop's building covers. Big decorations have several, starting from their corner. */
+export function squaresOf(s: { kind: StopKind; node: number; dir: number; look?: DecorId }): number[] {
+  const first = standsOn(s);
+  if (first === undefined) return [];
+  const [w, d] = sizeOf(s.kind === 'decor' ? s.look : undefined, s.dir), out: number[] = [];
+  for (let i = 0; i < w; i++) for (let j = 0; j < d; j++) out.push(cell(nx(s.node) + i, ny(s.node) + j));
+  return w * d > 1 ? out : [first];
+}
 
 export type Shaping = 'up' | 'down' | 'level';
 export interface Area { x: number; y: number; w: number; h: number; how: Shaping; /** The height to level to. */ to?: number }

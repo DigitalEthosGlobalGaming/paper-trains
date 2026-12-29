@@ -8,8 +8,9 @@
 import * as T from 'three';
 import type { DecorId } from '../../sim/data.ts';
 import { whole, type Model, type Part } from './crafted.ts';
+import { MORE } from './decor.ts';
 import { DECOR_MODELS, type Recipe } from './models.ts';
-import { Paper, type Colour } from './paper.ts';
+import { MOVE, Paper, type Colour } from './paper.ts';
 
 type V = [number, number, number];
 const TAU = Math.PI * 2;
@@ -252,6 +253,9 @@ const FOUNTAIN: Model = [
   }, [0, 0.68, 0]),
 ];
 
+// The water never quite stands still.
+for (const [name, far] of [['bowl-water', 0.03], ['falls', 0.07], ['jet', 0.28]] as const) FOUNTAIN.find(q => q.name === name)!.move = MOVE.pulse + far;
+
 const eight = (r: number, y: number) => Array.from({ length: 8 }, (_, i) => { const a = (i / 8) * TAU; return [Math.sin(a) * r, y, Math.cos(a) * r] as V; });
 const bandstand = (roof: Colour): Model => [
   box('base', p => { p.use('kraft').col('bed').loft([eight(0.52, 0), eight(0.52, 0.03)]).use('paper'); }),
@@ -323,13 +327,15 @@ const planter = (v: number): Model => [
   }, [0, 0.13, 0]),
 ];
 
-/** A clock face and its two hands, on the side of the tower turned `yaw` round. Ten past ten, as clocks are shown. */
+/** A clock face and its two hands, on the side of the tower turned `yaw` round. */
 function face(side: string, yaw: number): Part[] {
   const y = 0.99, out = 0.16, c: V = [Math.sin(yaw) * out, y, Math.cos(yaw) * out];
-  const hand = (name: string, angle: number, long: number, wide: number, z: number): Part => box(`${name}-${side}`, p => p.at(0, 0, 0, () => p.at(0, y, out + z, () => p.col('ink').box(wide, long, 0.008, 0, -0.008), 0, angle), yaw), c);
+  // Drawn at twelve, and turned about the middle of the face to tell the time.
+  const way = ((Math.round(yaw / (TAU / 4)) % 4) + 4) % 4;
+  const hand = (name: string, move: number, long: number, wide: number, z: number): Part => ({ ...box(`${name}-${side}`, p => p.at(0, 0, 0, () => p.at(0, y, out + z, () => p.col('ink').box(wide, long, 0.008, 0, -0.008)), yaw), c), move: move + way });
   return [
     box(`dial-${side}`, p => p.at(0, 0, 0, () => { p.col('wood').tubeZ(12, 0.112, 0.112, out - 0.02, out, y); p.lit(() => p.col('bone').tubeZ(12, 0.092, 0.092, out, out + 0.008, y)); }, yaw), c),
-    hand('hour-hand', 1.05, 0.055, 0.018, 0.014), hand('minute-hand', -1.05, 0.08, 0.012, 0.022),
+    hand('hour-hand', MOVE.hour, 0.055, 0.018, 0.014), hand('minute-hand', MOVE.minute, 0.08, 0.012, 0.022),
   ];
 }
 const clock = (roof: Colour): Model => [
@@ -352,6 +358,7 @@ const each = (...l: Model[]) => l.map(whole);
 /** The few versions of each. Which one a square gets follows from where it is, so it's the same for everyone, always. */
 const NEW: Partial<Record<DecorId, Recipe[]>> = {
   flowers: each(planter(0), planter(1), planter(2)), bench: each(bench('#a67c50', 'navy'), bench('#94704b', '#3f5a48'), bench('#b9915f', 'navy')), lamp: each(LAMP_POST), fence: each(fence(0), fence(1)),
+  ...Object.fromEntries(Object.entries(MORE).map(([id, l]) => [id, each(...l)])),
   fountain: each(FOUNTAIN), statue: each(statue('navy'), statue('#3f5a48'), statue('#8a3f2e')), bandstand: each(bandstand('brick'), bandstand('#3f5a48')), clock: each(clock('brick'), clock('navy'), clock('#3f5a48')),
 };
 /**
