@@ -78,6 +78,7 @@ export class Scene {
     this.track = new TrackView(world);
     this.places = new PlaceView(world, this.trains, this.effects);
     this.places.waiting = (sx, sy) => this.flipping(sx, sy);
+    this.places.seed(SCENERY);
     this.scene.background = new T.Color('#3a2a20');
     this.scene.fog = new T.Fog('#3a2a20', 400, 1200);
     const { sun, fill } = this;
