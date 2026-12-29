@@ -41,23 +41,28 @@ function stop() { cancelAnimationFrame(frame); clearInterval(saver); game?.dispo
 function join(l: Link, host: Host, hello: { token: string; password?: string }): Promise<void> {
   return new Promise((res, rej) => {
     const world = new World(l), me = player();
-    let begun = false;
-    const fail = (why: string) => { if (!begun) { l.close(); rej(new Error(why)); } else if (host.local) game?.hud.cover(why, button('Reload', () => location.reload(), 'btn main')); else lost(why); };
+    let begun = false, over = false;
+    const patience = host.local ? 0 : window.setTimeout(() => fail('Nobody answered'), 12000);
+    const fail = (why: string) => { if (over) return; over = true; clearTimeout(patience); if (!begun) { l.close(); rej(new Error(why)); } else if (link !== l) return; else if (host.local) game?.hud.cover(why, button('Reload', () => location.reload(), 'btn main')); else lost(why); };
     l.lost = fail;
     l.hear = (m: ToClient) => {
-      if (m.k === 'refused') { l.lost = () => {}; if (begun) { wanted = undefined; game?.hud.cover(m.why, button('Back to the menu', () => void leave(), 'btn main')); } else fail(m.why); return; }
+      if (m.k === 'refused') { if (over) return; l.lost = () => {};  if (begun) { wanted = undefined; game?.hud.cover(m.why, button('Back to the menu', () => void leave(), 'btn main')); } else fail(m.why); return; }
+      if (over) return;
       world.hear(m);
       if (m.k !== 'welcome') return;
-      begun = true; stop(); link = l;
+      begun = true; clearTimeout(patience);
+      // Coming back after a lost connection carries on looking at the same place.
+      const v = game && !host.local && game.host.address === host.address ? game.scene.view : undefined, spot = v && [v.x, v.z, v.far, v.yaw, v.tip];
+      stop(); link = l;
       menu.hide();
       game = new Game(world, canvas(), host);
       ui.replaceChildren(game.root);
       if (import.meta.env.DEV || query.has('test')) (window as any).g = { w: world, s: game.scene, game, T: null };
+      if (spot) { const n = game.scene.view; [n.x, n.z, n.far, n.yaw, n.tip] = spot; [n.cx, n.cz, n.cfar, n.cyaw, n.ctip] = spot; }
       run();
       res();
     };
     world.say({ k: 'hello', protocol: PROTOCOL, name: me.name, livery: me.livery, ...hello });
-    if (!host.local) setTimeout(() => fail('Nobody answered'), 12000);
   });
 }
 
@@ -104,7 +109,8 @@ addEventListener('visibilitychange', () => { if (document.hidden) void save(); }
 addEventListener('pagehide', () => void save());
 ui.append(menu.root);
 await Promise.all([document.fonts.load('20px "Lilita One"'), document.fonts.load('700 16px Nunito')]).catch(() => {});
-const pictures = takePictures();
+// ?plain leaves out the little pictures, which are slow to draw without a graphics card.
+const pictures = query.has('plain') ? Promise.resolve() : takePictures();
 await Promise.race([pictures, new Promise(r => setTimeout(r, 1500))]);
 await menu.show();
 void pictures.then(() => menu.pictured());
