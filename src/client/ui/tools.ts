@@ -25,7 +25,6 @@ export interface Hint { text: string; cost?: number; bad?: boolean; at: { x: num
 export class Tools {
   tool: Tool = 'look';
   kind: SignalKind = 'block';
-  twoWay = true;
   built = 0;
   /** How many steps above the ground new track ends. */
   up = 0;
@@ -86,10 +85,12 @@ export class Tools {
     else if (this.tool === 'structures') { this.built = (this.built + by + BUILT.length) % BUILT.length; this.spun = undefined; this.sides = 0; }
     this.stale = true;
   }
+  /** Looks again, after something about the tool was changed from outside. */
+  stale_() { this.stale = true; }
   raise(by: number) { this.up = Math.max(0, Math.min(6, this.up + by)); this.stale = true; }
   /** Turns what's being placed one way, or back the other. */
   spin(by = 1) {
-    if (this.tool === 'signals') this.twoWay = !this.twoWay;
+    if (this.tool === 'signals') this.sides ^= 1;
     else if (this.tool === 'paste' && this.lay) for (let i = 0; i < (by < 0 ? 3 : 1); i++) this.lay = turned(this.lay);
     else if (this.tool === 'structures' && this.structure[0] !== 'depot') this.sides += by;
     else this.spun = ((this.spun ?? this.shown) + 2 * by) & 7;
@@ -128,7 +129,7 @@ export class Tools {
       return;
     }
     if (this.tool === 'remove') { this.corner = undefined; this.stale = true; if (c) game.build(c); else this.refuse(this.hint?.text ?? 'There’s nothing of yours there'); return; }
-    if (c) { game.build(c); this.spun = undefined; this.stale = true; if (this.tool === 'signals' && this.twoWay) { const s = c as Command & { k: 'signal' }, n = goingNode(s.at), o = game.world.track.adj.get(n)?.findIndex((e, d) => e && d !== goingDir(s.at)); if (o !== undefined && o >= 0 && game.world.track.signals.get(going(n, o))?.kind !== s.kind) game.build({ k: 'signal', at: going(n, o), kind: s.kind }, true); } } else if (this.hint?.bad) this.refuse(this.hint.text);
+    if (c) { game.build(c); this.spun = undefined; this.stale = true; } else if (this.hint?.bad) this.refuse(this.hint.text);
   }
   private refuse(why: string) { this.game.no(why); }
   private begin(x: number, z: number) {
@@ -228,17 +229,44 @@ export class Tools {
   }
   private signal(at: { x: number; z: number; y: number }) {
     const w = this.game.world, n = this.nearest(at, q => w.track.degree(q) === 2);
-    this.shape();
-    if (n < 0) { this.hint = undefined; return; }
+    if (n < 0) { this.shape(); this.hint = undefined; return; }
     const x = nx(n), z = ny(n), y = nz(n) * STEP, ways = w.track.adj.get(n)!.map((e, d) => (e ? d : -1)).filter(d => d >= 0);
     // It stands on the right of the trains it's for, so which side the pointer is on says which way it looks.
-    const side = (d: number) => (at.x - x) * -DY[d] + (at.z - z) * DX[d], d = ways.sort((a, b) => side(b) - side(a))[0];
-    const r = planSignal(w.board, w.you, going(n, d), this.kind), other = ways.find(q => q !== d)!;
-    const lock = !w.has(this.kind), both = this.twoWay && w.track.signals.get(going(n, other))?.kind !== this.kind;
-    const cost = typeof r === 'string' ? 0 : r.cost * (both ? 2 : 1), bad = lock || typeof r === 'string' || cost > w.money;
-    for (const q of both ? [d, other] : [d]) { const yaw = Math.atan2(DY[q], DX[q]) + Math.PI / 2; this.model(`signal${this.kind}`, SIGNALS[this.kind]).push(x + Math.cos(yaw) * 0.5, y + 0.05, z + Math.sin(yaw) * 0.5, yaw, rgb((bad ? 'brick' : LIVERIES[w.livery(w.you)]) as Colour), 0, 1, 1, 1); }
-    this.hint = { text: lock ? this.game.lockText(this.kind) : typeof r === 'string' ? r : cost > w.money ? 'Not enough money' : both ? 'Both ways' : 'Trains can only go this way', cost: cost || undefined, bad, at: { x, y: y + 1.5, z } };
+    const side = (d: number) => (at.x - x) * -DY[d] + (at.z - z) * DX[d], order = ways.sort((a, b) => side(b) - side(a)), d = order[this.sides & 1], other = order[1 - (this.sides & 1)];
+    const r = planSignal(w.board, w.you, going(n, d), this.kind), lock = !w.has(this.kind);
+    const cost = typeof r === 'string' ? 0 : r.cost, bad = lock || typeof r === 'string' || cost > w.money;
+    const yaw = Math.atan2(DY[d], DX[d]) + Math.PI / 2;
+    this.model(`signal${this.kind}`, SIGNALS[this.kind]).push(x + Math.cos(yaw) * 0.5, y + 0.05, z + Math.sin(yaw) * 0.5, yaw, rgb((bad ? 'brick' : LIVERIES[w.livery(w.you)]) as Colour), 0, 1, 1, 1);
+    const { list, ahead, behind } = this.stretch(n, d, other);
+    this.shape(TrackView.stretch(list, ahead, behind));
+    const says = ahead && behind ? 'Trains can go both ways' : ahead ? 'One way, along the arrows' : behind ? 'One way, against this signal' : 'Signals here point against each other, so nothing gets through';
+    this.hint = { text: lock ? this.game.lockText(this.kind) : typeof r === 'string' ? `${r}. ${says}` : cost > w.money ? 'Not enough money' : says, cost: cost || undefined, bad, at: { x, y: y + 1.5, z } };
     if (!bad) this.plan = { k: 'signal', at: going(n, d), kind: this.kind };
+  }
+  /** The plain track either side of a signal, up to the next junctions, and which ways trains could go along it with that signal there. */
+  private stretch(n: number, d: number, other: number) {
+    const t = this.game.world.track, list: number[] = [];
+    let ahead = true, behind = t.signals.has(going(n, other));
+    const follow = (from: number, dir: number, put: (a: number, d: number, dz: number, b: number) => void) => {
+      const seen = new Set([n]);
+      for (let a = from, q = dir; ; ) {
+        const e = t.edgeAt(a, q);
+        if (!e) return;
+        const dz = e.a === a ? e.dz : -e.dz, b = step(a, q, dz);
+        put(a, q, dz, b);
+        if (seen.has(b) || t.degree(b) !== 2) return;
+        seen.add(b);
+        const next = t.adj.get(b)!.findIndex((x, i) => x && i !== back(q));
+        // `on` is whether trains going this way may pass, and `off` the other way.
+        const on = t.signals.has(going(b, next)), off = t.signals.has(going(b, back(q)));
+        if (on !== off) { if ((dir === d) === on) behind = false; else ahead = false; }
+        a = b; q = next;
+      }
+    };
+    follow(n, d, (a, q, dz) => list.push(a, q, dz));
+    const before: number[][] = [];
+    follow(n, other, (_a, q, dz, b) => before.unshift([b, back(q), -dz]));
+    return { list: [...before.flat(), ...list], ahead, behind };
   }
   private place(at: { x: number; z: number; y: number }, x: number, z: number) {
     const w = this.game.world, [kind, fuel, name, , lock] = this.structure, me = LIVERIES[w.livery(w.you)] as Colour;

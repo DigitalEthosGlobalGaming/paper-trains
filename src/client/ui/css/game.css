@@ -34,7 +34,7 @@ img { pointer-events: none; }
 .bottom { position: absolute; left: 50%; bottom: 12px; translate: -50% 0; display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .tray, .options { display: flex; gap: 5px; align-items: center; border: 1px solid #0000; border-image: var(--panel-navy); padding: 12px 14px; filter: drop-shadow(0 6px 7px #0007); }
 .options { border-image: var(--panel-navy-small); padding: 9px 12px; }
-.tip, .high { color: var(--cream); font-size: 13px; max-width: 250px; padding: 0 6px; }
+.tip, .high { color: var(--cream); font-size: 13px; max-width: 330px; padding: 0 6px; }
 .high { min-width: 92px; text-align: center; }
 .slot-btn { flex: none; position: relative; width: 74px; height: 66px; display: grid; justify-items: center; align-content: end; padding: 3px 2px 5px; border: 1px solid #0000; border-image: var(--slot-cream); color: var(--ink); transition: transform .09s; }
 .slot-btn .pic { width: 40px; height: 40px; }

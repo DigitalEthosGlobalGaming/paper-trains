@@ -240,6 +240,18 @@ export class TrackView {
     this.tunnels.renderOrder = 4;
     this.group.add(this.tunnels);
   }
+  /** A stretch of track lit up in a colour for the ways trains can go along it, from three numbers a square. */
+  static stretch(list: number[], ahead: boolean, behind: boolean): T.BufferGeometry {
+    const s = new Soup(), c = rgb(ahead && behind ? 'teal' : ahead || behind ? 'gold' : 'brick');
+    for (let i = 0; i + 2 < list.length; i += 3) line(s, list[i], list[i + 1], list[i + 2], 0.42, 0.18, c, true);
+    // The arrows go on last, and face up like the line does, so they lie on top.
+    for (let i = 3; i + 2 < list.length && (ahead || behind); i += 9) {
+      const [n, d, dz] = list.slice(i, i + 3), k = (behind && (!ahead || i % 2 === 0) ? -1 : 1) / Math.hypot(DX[d], DY[d]), fx = DX[d] * k, fz = DY[d] * k;
+      const x = nx(n) + DX[d] / 2, z = ny(n) + DY[d] / 2, y = (nz(n) + dz / 2) * STEP + 0.24, p = (f: number, side: number) => [x + fx * f - fz * side, y, z + fz * f + fx * side];
+      for (const [grow, c] of [[1.3, rgb('cream')], [1, rgb('ink')]] as const) { const t = p(0.8 * grow, 0), l = p(-0.55 * grow, 0.62 * grow), r = p(-0.55 * grow, -0.62 * grow); s.quad(t, r, l, l, c); }
+    }
+    return s.mesh(new T.Material(), false).geometry;
+  }
   /** The shape of track that hasn't been laid yet, from four numbers a square. */
   static ghost(list: number[], good: boolean): T.BufferGeometry {
     const s = new Soup(), c = rgb(good ? 'bone' : 'brick');
