@@ -314,3 +314,4 @@ input[type='checkbox']:checked { background: var(--mustard) var(--image-tick) ce
 @media (prefers-reduced-motion: reduce) { .paper-arrow, .slot.none { animation: none; } .stage-cards .paper-card, .toast, .band, .guide { animation-duration: .01s; } }
 .warning .pic { filter: drop-shadow(0 0 1px #fff8e8) drop-shadow(0 0 1px #fff8e8); }
 @media (max-width: 1240px) { .talk { bottom: 112px; width: 260px; } }
+@media (max-height: 900px) { .new-cards small { display: none; } }
