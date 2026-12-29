@@ -1,5 +1,5 @@
 /** The routine editor: one routine seen as cards or as text. The text is the truth, and cards are a way of writing it. */
-import { GOOD_IDS, GOODS, LOCKS, needText, type GoodId } from '../../sim/data.ts';
+import { GOOD_IDS, GOODS, type GoodId } from '../../sim/data.ts';
 import { compile, FUNCTIONS, goodNamed, hasBody, LOCKED_WORDS, readLine, show, writeLine, type Expr, type Line, type LineKind } from '../../sim/routine.ts';
 import { button, div, el, fill, pic, span } from './dom.ts';
 import { picture } from './icons.ts';
@@ -17,7 +17,22 @@ const NEW: [LineKind, string, string][] = [
   ['go', 'Go to', "go('')"], ['load', 'Load', 'load until full or 30s'], ['unload', 'Unload', 'unload until empty'], ['wait', 'Wait', 'wait(10s)'], ['refuel', 'Refuel', "refuel('')"],
   ['loop', 'Repeat', 'loop:'], ['if', 'If', 'if full:'], ['else', 'Otherwise', 'else:'], ['when', 'Whenever', 'when fuel < 20%:'], ['through', 'Through', "through('')"], ['while', 'While', 'while not full:'], ['let', 'Remember', "let place = closest('coal')"], ['stop', 'Stop', 'stop()'], ['comment', 'Note', '# '],
 ];
+const GROUPS: [string, LineKind[]][] = [['Going places', ['go', 'through', 'refuel']], ['Cargo', ['load', 'unload']], ['Waiting', ['wait', 'stop']], ['Deciding', ['loop', 'if', 'else', 'when', 'while', 'let']], ['Other', ['comment']]];
+const HINTS: Partial<Record<LineKind, string>> = {
+  go: 'Drive to a station, or anywhere with a name', through: 'Pass a waypoint on the way', refuel: 'Fill up at a fuel stop', load: 'Take on what fits its wagons', unload: 'Hand over what this place wants', wait: 'Stay put for a while', stop: 'Halt until you press Go',
+  loop: 'Go round the cards inside forever', if: 'Only when something is true', else: 'When the If above isn’t', when: 'Interrupt everything for this', while: 'Go round for as long as it’s true', let: 'Give a place a name for later', comment: 'A reminder for yourself',
+};
 const WORDS: Partial<Record<LineKind, string>> = { go: 'Go to', through: 'Go through', refuel: 'Refuel at', load: 'Load', unload: 'Unload', wait: 'Wait', stop: 'Stop here', loop: 'Repeat forever', if: 'If', else: 'Otherwise', while: 'While', when: 'Whenever', let: 'Remember' };
+/** Every place a routine names to go to, in order. */
+export const placesIn = (text: string) => text.split('\n').flatMap(s => { const l = readLine(s); return typeof l !== 'string' && l.kind === 'go' && l.e?.t === 'str' && l.e.v ? [l.e.v] : []; });
+/** One line in the words on its card, and which colour the card is. */
+export function wordsFor(s: string): { text: string; family: string; indent: number } | undefined {
+  const l = readLine(s);
+  if (typeof l === 'string') return { text: s.trim(), family: 'torn', indent: 0 };
+  if (l.kind === 'blank') return;
+  const e = l.e ? show(l.e).replace(/'/g, '') : '';
+  return { text: l.kind === 'comment' ? l.note : [WORDS[l.kind], l.what && l.kind !== 'let' ? GOODS[l.what as GoodId]?.name.toLowerCase() : l.what, l.kind === 'load' || l.kind === 'unload' || l.until ? 'until' : l.kind === 'let' ? 'as' : '', e].filter(Boolean).join(' '), family: FAMILY[l.kind], indent: l.indent };
+}
 const parse = (s: string): Expr | undefined => { const l = readLine(`wait until ${s}`); return typeof l === 'string' ? undefined : l.e; };
 
 export class Editor {
@@ -32,6 +47,9 @@ export class Editor {
   private gutter = div('gutter');
   private cards = div('cards');
   private tray = div('new-cards');
+  /** The two sides, which the desk adds to. */
+  readonly pieces = div('pieces', this.tray);
+  readonly side = div('side-text');
   private why = div('why');
   private chosen = -1;
   private popup?: HTMLElement;
@@ -41,8 +59,9 @@ export class Editor {
   constructor(host: Hosts) {
     this.host = host;
     const tab = (v: 'cards' | 'text', t: string) => button(t, () => this.show(v), 'tab', { 'data-view': v });
-    this.tabs = div('tabs', tab('cards', 'Cards'), tab('text', 'Text'), button('Undo', () => this.undo(), 'link'));
-    this.root.append(this.tabs, this.cards, this.tray, div('text', this.gutter, this.area), this.why);
+    this.tabs = div('tabs', tab('cards', 'Cards'), tab('text', 'Text'));
+    this.side.append(el('h3', {}, 'The same routine as text'), div('text', this.gutter, this.area));
+    this.root.append(this.tabs, this.pieces, div('middle', this.cards, this.why), this.side);
     const typed = () => this.put(this.area.value, false);
     this.area.oninput = typed;
     this.area.onkeydown = e => {
@@ -57,7 +76,11 @@ export class Editor {
   /** Shows a routine from outside, such as when another train is chosen. */
   set(text: string) { this.text = text; this.past = []; this.chosen = -1; this.area.value = text; this.draw(); }
   private put(text: string, card = true) { if (text === this.text) return; this.past.push(this.text); if (this.past.length > 100) this.past.shift(); this.text = text; if (card || this.area.value !== text) this.area.value = text; this.draw(); this.host.changed(text); }
-  private undo() { const t = this.past.pop(); if (t === undefined) return; this.text = t; this.area.value = t; this.draw(); this.host.changed(t); }
+  /** Swaps the whole routine for another, in a way that can be undone. */
+  replace(text: string) { this.chosen = -1; this.put(text); }
+  /** What each line does. */
+  get kinds() { return this.lines.flatMap(s => { const l = readLine(s); return typeof l === 'string' ? [] : [l.kind]; }); }
+  undo() { const t = this.past.pop(); if (t === undefined) return; this.text = t; this.area.value = t; this.draw(); this.host.changed(t); }
   get faults() { return this.text.trim() ? compile(this.text, { has: k => this.host.has(k) }).faults : []; }
   mark(line: number, fault?: { line: number; msg: string }) { if (line === this.line && fault?.msg === this.fault?.msg && fault?.line === this.fault?.line) return; this.line = line; this.fault = fault; this.draw(); }
 
@@ -65,16 +88,19 @@ export class Editor {
   private draw() {
     const faults = this.faults, bad = this.fault ?? faults[0];
     fill(this.why, bad ? `${bad.line}${bad.msg}` : '', () => (bad ? [span('bad', `Line ${bad.line}: ${bad.msg}`)] : []));
-    if (this.view === 'text') {
+    {
       const wrong = new Set(faults.map(f => f.line));
       if (this.fault) wrong.add(this.fault.line);
       fill(this.gutter, this.lines.length + ':' + this.line + ':' + [...wrong], () => this.lines.map((_, i) => div(`${wrong.has(i + 1) ? 'wrong' : ''} ${this.line === i + 1 ? 'here' : ''}`, String(i + 1))));
-      return;
     }
-    fill(this.tray, NEW.map(([, , t]) => this.lockOf(t)?.id ?? '').join(), () => NEW.map(([kind, name, text]) => { const lock = this.lockOf(text), b = button(name, () => (lock ? 0 : this.add(text)), `new ${FAMILY[kind]}`, { title: lock ? `${needText(lock)} to unlock` : 'Click to add it, or drag it into place', disabled: false }); if (lock) { b.classList.add('locked'); b.append(el('small', {}, needText(lock))); } else this.dragging(b, () => [text], -1); return b; }));
+    const open = NEW.filter(([kind, , text]) => !this.lockOf(text) && (kind !== 'refuel' || this.host.has('fuel')));
+    fill(this.tray, open.map(o => o[0]).join(), () => GROUPS.flatMap(([title, kinds]) => {
+      const l = open.filter(o => kinds.includes(o[0]));
+      return l.length ? [el('h3', {}, title), ...l.map(([kind, name, text]) => { const b = button('', () => this.add(text), `new ${FAMILY[kind]}`, { title: 'Click to add it, or drag it into place', 'data-new': kind }); b.append(span('word', name), el('small', {}, HINTS[kind] ?? '')); this.dragging(b, () => [text], -1); return b; })] : [];
+    }));
     this.stack(faults);
   }
-  private lockOf(text: string) { const w = text.match(/\w+/)?.[0] ?? '', k = LOCKED_WORDS[w]; return k && !this.host.has(k) ? LOCKS[k] : undefined; }
+  private lockOf(text: string) { const w = text.match(/\w+/)?.[0] ?? '', k = LOCKED_WORDS[w]; return !!k && !this.host.has(k); }
 
   // ---- Cards
   private stack(faults: { line: number; msg: string }[]) {
@@ -95,7 +121,7 @@ export class Editor {
         nest.push({ indent, into: inner });
       } else into.append(card, this.gap(i + 1, indent));
     });
-    if (!root.querySelector('.card')) root.append(div('empty', 'Click a card below, or drag it here.'));
+    if (!root.querySelector('.card')) root.append(div('empty', 'Click a card on the left, or drag it here.'));
     this.cards.replaceChildren(root);
     this.cards.scrollTop = top;
   }
@@ -198,9 +224,9 @@ export class Editor {
     setTimeout(() => addEventListener('pointerdown', away, true));
     return p;
   }
-  close() { this.popup?.remove(); this.popup = undefined; }
-  private pick(at: HTMLElement, l: { label: string; pic?: string; lock?: string; head?: boolean; do?: () => void }[]) {
-    this.menu(at, ...l.map(o => { if (o.head) return div('head', o.label); const b = button('', () => { if (o.lock) return; this.close(); o.do?.(); }, `option${o.lock ? ' locked' : ''}`); if (o.pic) b.append(pic(o.pic)); b.append(o.label); if (o.lock) b.append(el('small', {}, o.lock)); return b; }));
+  close() { const was = !!this.popup; this.popup?.remove(); this.popup = undefined; return was; }
+  private pick(at: HTMLElement, l: { label: string; pic?: string; head?: boolean; do?: () => void }[]) {
+    this.menu(at, ...l.map(o => { if (o.head) return div('head', o.label); const b = button('', () => { this.close(); o.do?.(); }, 'option'); if (o.pic) b.append(pic(o.pic)); b.append(o.label); return b; }));
   }
   private good(g: GoodId | undefined, none: string, set: (g?: GoodId) => void) {
     return this.slot(g ? GOODS[g].name.toLowerCase() : none, b => this.pick(b, [...(none ? [{ label: none, do: () => set(undefined) }] : []), ...GOOD_IDS.map(x => ({ label: GOODS[x].name, pic: picture(x), do: () => set(x) }))]), g ? picture(g) : '');
@@ -208,12 +234,12 @@ export class Editor {
   private place(e: Expr, set: (e: Expr) => void): HTMLElement {
     const label = e.t === 'str' ? e.v || 'choose a place' : e.t === 'call' ? `${{ closest: 'the closest', most_waiting: 'most waiting:', most_wanted: 'most wanted:' }[e.f] ?? e.f}` : show(e);
     const b = this.slot(label, at => {
-      const need = (k: string) => (this.host.has(LOCKED_WORDS[k]) ? undefined : needText(LOCKS[LOCKED_WORDS[k]]));
+      const best = ([['closest', 'the closest…', 'coal'], ['most_waiting', 'most waiting of…', 'passengers'], ['most_wanted', 'most wanted of…', 'passengers']] as const).filter(([f]) => this.host.has(LOCKED_WORDS[f]));
       const fn = (f: string, arg: string): Expr => ({ t: 'call', f, args: [{ t: 'str', v: arg }] });
       this.pick(at, [
         { label: 'Point at it on the table', do: () => this.host.choose(n => set({ t: 'str', v: n })) },
         { label: 'By name', head: true }, ...this.host.places().map(p => ({ label: p.name, pic: picture(p.kind), do: () => set({ t: 'str', v: p.name }) })),
-        { label: 'Wherever is best', head: true }, { label: 'the closest…', lock: need('closest'), do: () => set(fn('closest', 'coal')) }, { label: 'most waiting of…', lock: need('most_waiting'), do: () => set(fn('most_waiting', 'passengers')) }, { label: 'most wanted of…', lock: need('most_wanted'), do: () => set(fn('most_wanted', 'passengers')) },
+        ...(best.length ? [{ label: 'Wherever is best', head: true }] : []), ...best.map(([f, label, g]) => ({ label, do: () => set(fn(f, g)) })),
       ]);
     }, '', e.t === 'str' && !e.v);
     if (e.t !== 'call') return b;
@@ -259,37 +285,30 @@ export class Editor {
 
 /** Everything an AI needs to write a routine that works in this world. */
 export function helpForAI(places: { name: string; kind: string }[], has: (k: string) => boolean): string {
-  const lock = (k: string) => (has(k) ? '' : ` (locked: ${needText(LOCKS[k]).toLowerCase()})`);
+  const only = (k: string, s: string) => (has(k) ? `\n${s}` : '');
   return `Write a routine for a train in the game Paper Trains. Answer with the routine only, as plain text.
 
 A routine runs from top to bottom, and each action finishes before the next starts. Indent with 4 spaces. # starts a comment.
 A routine without "loop:" repeats from the top. Deliveries pay more the further and faster they go.
+Passengers only get off in a different town from where they got on, and never at a storage yard. Trains can't reverse, but finding a way round is the game's job, not the routine's.
 
 Actions
   go(place)                 drive there
   load until CONDITION      take on cargo that fits the wagons. load 'coal' until ... takes only coal
   unload until CONDITION    deliver. Ends by itself if the town wants no more
   wait(30s)                 stay put. Also: wait until CONDITION
-  refuel(place)             go to a fuel stop and fill the tank
-  through(waypoint)         go by way of a waypoint without stopping${lock('waypoint')}
+  refuel(place)             go to a fuel stop and fill the tank${only('waypoint', `  through(waypoint)         go by way of a waypoint without stopping`)}
   stop()                    halt until the player starts it again
 
 Places
-  'Name'                    one of the names below, in quotes
-  closest('coal')           the nearest that makes, wants or holds it. Also 'fuel', 'depot', 'siding', 'yard'${lock('closest')}
-  most_waiting('coal')      the station with the most of it waiting${lock('most')}
-  most_wanted('coal')       the station with the emptiest shelf for it${lock('most')}
+  'Name'                    one of the names below, in quotes${only('closest', `  closest('coal')           the nearest that makes, wants or holds it. Also 'fuel', 'depot', 'siding', 'yard'`)}${only('most', `  most_waiting('coal')      the station with the most of it waiting`)}${only('most', `  most_wanted('coal')       the station with the emptiest shelf for it`)}
 
 Conditions
   full, empty, 30s, 2m, cargo > 50%, cargo('coal') > 10, fuel < 20%, waiting(place, 'coal') > 20, wanted(place, 'coal') > 20
   Join them with and, or, not, <, >, ==, <=, >=
 
 Control
-  loop:                     repeat what's indented under it forever
-  if CONDITION: / else:${lock('if')}
-  while CONDITION:${lock('while')}
-  let name = closest('coal')${lock('let')}
-  when CONDITION:           at the top level only. Interrupts the train when the condition becomes true, then it carries on${lock('when')}
+  loop:                     repeat what's indented under it forever${only('if', `  if CONDITION: / else:`)}${only('while', `  while CONDITION:`)}${only('let', `  let name = 'Thistleford'    gives a place a name`)}${only('when', `  when CONDITION:           at the top level only. Interrupts the train when the condition becomes true, then it carries on`)}
 
 Goods: ${GOOD_IDS.join(', ')}
 Places in this world: ${places.map(p => `'${p.name}'`).join(', ')}

@@ -105,7 +105,7 @@ describe('routines', () => {
   const faults = (t: string, has: string[] = []) => compile(t, new Set(has)).faults.map(f => `Line ${f.line}: ${f.msg}`);
   it('explains what it can’t read', () => {
     expect(faults('go(\'A\')\n\nwait(5s)\nlod until full')).toEqual(['Line 4: I don\'t know "lod". Did you mean "load"?']);
-    expect(faults('when fuel < 20%:\n    wait(3s)')[0]).toBe('Line 1: "when" unlocks at 200 planks.');
+    expect(faults('when fuel < 20%:\n    wait(3s)')[0]).toContain('Deliver 200 planks, then pick it up from Research');
     expect(faults('loop:\ngo(\'A\')')[0]).toContain('nothing indented');
     expect(faults('go(closest(\'passengrs\'))', ['closest'])[0]).toContain('Did you mean "passengers"');
   });

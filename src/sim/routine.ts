@@ -1,5 +1,5 @@
 /** The language trains are driven with: reading it, checking it, and turning it into steps. */
-import { GOOD_IDS, GOODS, LOCKS, type GoodId } from './data.ts';
+import { GOOD_IDS, GOODS, LOCKS, needText, type GoodId } from './data.ts';
 
 export type Expr =
   | { t: 'num'; v: number; u: '' | '%' | 's' }
@@ -253,9 +253,7 @@ export function compile(text: string, has?: { has(k: string): boolean }): { prog
   const lock = (word: string, line: number) => {
     const k = LOCKED_WORDS[word];
     if (k && has && !has.has(k)) {
-      const m = LOCKS[k];
-      const n = m.need;
-      faults.push({ line, lock: k, msg: `"${word}" unlocks at ${n.trains ? `${n.n} trains running` : `${n.n.toLocaleString('en')} ${GOODS[n.good!].name.toLowerCase()}`}.` });
+      faults.push({ line, lock: k, msg: `"${word}" hasn't been researched yet. ${needText(LOCKS[k])}, then pick it up from Research.` });
     }
   };
   const check = (e: Expr, line: number) => {

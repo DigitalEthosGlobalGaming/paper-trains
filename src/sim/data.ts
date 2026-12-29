@@ -74,6 +74,12 @@ export const ENGINE_IDS = Object.keys(ENGINES) as EngineId[];
 export const BRAKE = 2.4;
 export const MAX_WAGONS = 11;
 
+/**
+ * Towns never ask for what they make. Whatever one building makes, the others in the same town help themselves to,
+ * and trains carry off the rest. People are different: every town has some, and they all want to be somewhere else.
+ */
+export const wantedAnyway = (g: GoodId) => g === 'passengers';
+
 /** How a building uses what it takes in. It stops without `needs`, makes more with `boost`, and just uses up `wants`. */
 export type Use = 'needs' | 'boost' | 'wants';
 export interface Building {
@@ -90,8 +96,8 @@ export type BuildingId =
   | 'houses' | 'post' | 'coalpit' | 'forester' | 'sawmill' | 'farm' | 'mill' | 'bakery' | 'ironmine' | 'steelworks'
   | 'furnitureworks' | 'toolworks' | 'derrick' | 'refinery' | 'engineworks' | 'powerstation';
 export const BUILDINGS: Record<BuildingId, Building> = {
-  houses: { name: 'Houses', inputs: [['passengers', 30, 'wants'], ['bread', 10, 'wants'], ['furniture', 6, 'wants']], outputs: [['passengers', 26]], ring: 0, size: [4, 2] },
-  post: { name: 'Post office', inputs: [['mail', 16, 'wants']], outputs: [['mail', 14]], ring: 0, size: [2, 2] },
+  houses: { name: 'Houses', inputs: [['passengers', 30, 'wants'], ['bread', 10, 'wants'], ['furniture', 6, 'wants'], ['mail', 7, 'wants']], outputs: [['passengers', 26]], ring: 0, size: [4, 2] },
+  post: { name: 'Post office', inputs: [], outputs: [['mail', 14]], ring: 0, size: [2, 2] },
   coalpit: { name: 'Coal pit', inputs: [['tools', 3, 'boost']], outputs: [['coal', 40]], ring: 0, size: [2, 2] },
   forester: { name: 'Forester', inputs: [], outputs: [['logs', 36]], ring: 0, size: [2, 2] },
   sawmill: { name: 'Sawmill', inputs: [['logs', 36, 'needs']], outputs: [['planks', 24]], ring: 0, size: [2, 2] },
@@ -182,6 +188,19 @@ export const MILESTONES: Milestone[] = [
 ];
 /** Which milestone unlocks each thing. Anything not listed is open from the start. */
 export const LOCKS: Record<string, Milestone> = Object.fromEntries(MILESTONES.flatMap(m => m.unlocks.map(u => [u, m])));
+/** Pieces of routines. Earning one puts it on the research card, and it joins the editor once it's been picked up there. */
+export interface Piece { id: string; name: string; does: string; looks: string }
+export const PIECES: Piece[] = [
+  { id: 'if', name: 'If and Otherwise', does: 'Does the cards inside only when something is true, such as the train being full.', looks: 'if full:' },
+  { id: 'copy', name: 'Give to others', does: 'Hands one routine to as many trains as you like at once.', looks: '' },
+  { id: 'when', name: 'Whenever', does: 'Drops everything the moment something becomes true, such as fuel running low, then carries on.', looks: 'when fuel < 20%:' },
+  { id: 'waypoint', name: 'Through', does: 'Sends a train by way of a waypoint without stopping. Waypoints come with it.', looks: "through('Waypoint 1')" },
+  { id: 'closest', name: 'The closest', does: 'Goes to the nearest place for something, without you naming it.', looks: "go(closest('coal'))" },
+  { id: 'most', name: 'Most waiting, most wanted', does: 'Goes wherever there’s most to pick up, or wherever it’s needed most.', looks: "go(most_waiting('coal'))" },
+  { id: 'let', name: 'Remember', does: 'Gives a place a name, so later cards can use it again.', looks: "let place = closest('coal')" },
+  { id: 'while', name: 'While', does: 'Goes round the cards inside for as long as something is true.', looks: 'while not full:' },
+];
+export const isPiece = (id: string) => PIECES.some(p => p.id === id);
 export function needText(m: Milestone) {
   if (m.need.first) return 'Make your first delivery';
   if (m.need.trains) return `Have ${m.need.n} trains running`;

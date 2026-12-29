@@ -21,6 +21,7 @@ export const SETTINGS: Setting[] = [
   { id: 'tags', page: 'Playing', label: 'Show order tags over towns', kind: 'choice', usual: 'near', options: [['near', 'When close'], ['always', 'Always'], ['never', 'Only names']] },
   { id: 'coins', page: 'Playing', label: 'Show pay tags on every train', note: 'Off shows them for your own trains only', kind: 'toggle', usual: false },
   { id: 'hz', page: 'Playing', label: 'Steps a second in your own worlds', note: 'How often the world on this computer listens. Trains go just as fast at any setting', kind: 'choice', usual: '30', options: [['10', '10'], ['20', '20'], ['30', '30'], ['60', '60'], ['120', '120']] },
+  { id: 'taught', page: 'Playing', label: 'I know how routines work', note: 'Untick it to get the lesson again next time you open one', kind: 'toggle', usual: false },
   { id: 'panSpeed', page: 'Playing', label: 'Keyboard camera speed', kind: 'range', usual: 100, min: 40, max: 200, step: 10, unit: '%' },
 ];
 const KEY = 'paper-trains.settings';
@@ -43,8 +44,9 @@ export const ACTIONS: [id: string, label: string, usual: string][] = [
   ['left', 'Camera left', 'KeyA'], ['right', 'Camera right', 'KeyD'], ['up', 'Camera away', 'KeyW'], ['down', 'Camera closer', 'KeyS'],
   ['turnLeft', 'Turn camera left', 'KeyQ'], ['turnRight', 'Turn camera right', 'KeyE'],
   ['track', 'Lay track', 'Digit1'], ['signals', 'Signals', 'Digit2'], ['structures', 'Structures', 'Digit3'], ['wires', 'Wires', 'Digit4'], ['copy', 'Copy a layout', 'Digit5'], ['remove', 'Remove', 'KeyX'],
-  ['raise', 'Raise track, or next kind', 'KeyR'], ['lower', 'Lower track, or kind before', 'KeyF'], ['spin', 'Turn what you’re placing', 'KeyT'],
-  ['trains', 'Train list', 'KeyL'], ['charts', 'Charts', 'KeyC'], ['book', 'Sticker book', 'KeyB'], ['busy', 'Busy track view', 'KeyV'], ['home', 'See the whole table', 'KeyH'], ['ping', 'Point something out', 'KeyG'], ['chat', 'Chat', 'Enter'],
+  // R turns whatever is being placed, and Shift turns it back. Plain track has nothing to turn, so there it goes up a step.
+  ['raise', 'Turn what you’re placing (Shift turns it back), or raise track', 'KeyR'], ['lower', 'Lower track', 'KeyF'], ['kind', 'Next kind of structure or signal', 'KeyT'],
+  ['trains', 'Train list', 'KeyL'], ['charts', 'Charts', 'KeyC'], ['book', 'Sticker book', 'KeyB'], ['research', 'Research', 'KeyN'], ['busy', 'Busy track view', 'KeyV'], ['home', 'See the whole table', 'KeyH'], ['ping', 'Point something out', 'KeyG'], ['chat', 'Chat', 'Enter'],
 ];
 const KEYS = 'paper-trains.keys';
 let bound: Record<string, string> = (() => { try { return JSON.parse(localStorage.getItem(KEYS) ?? '{}'); } catch { return {}; } })();

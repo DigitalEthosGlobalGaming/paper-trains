@@ -39,6 +39,8 @@ export class Tools {
   private dragged = false;
   private corner?: [number, number];
   private spun?: number;
+  /** How many sides round from the nearest one something beside the track has been turned. */
+  private sides = 0;
   private at?: { x: number; z: number; y: number };
   private last: [number, number] = [0, 0];
   private stale = true;
@@ -62,7 +64,7 @@ export class Tools {
     game.world.on('track', () => { this.stale = true; });
   }
   pick(t: Tool) {
-    this.tool = t; this.from = undefined; this.heading = -1; this.corner = undefined; this.spun = undefined; this.stale = true; this.plan = undefined; this.seen = '';
+    this.tool = t; this.from = undefined; this.heading = -1; this.corner = undefined; this.spun = undefined; this.sides = 0; this.stale = true; this.plan = undefined; this.seen = '';
     this.game.scene.building = t !== 'look';
     this.game.scene.track.xray(t !== 'look');
     this.game.overlay();
@@ -76,16 +78,21 @@ export class Tools {
     this.pick('look');
     return true;
   }
-  raise(by: number) {
+  /** Whether what's being placed can be turned. */
+  get turns() { return this.tool === 'structures' || this.tool === 'paste' || this.tool === 'signals'; }
+  /** The next kind of signal or structure. */
+  next(by: number) {
     if (this.tool === 'signals') { const l = KINDS.filter(([k]) => this.game.world.has(k)); if (l.length) this.kind = l[(l.findIndex(([k]) => k === this.kind) + by + l.length) % l.length][0]; }
-    else if (this.tool === 'structures') this.built = (this.built + by + BUILT.length) % BUILT.length;
-    else this.up = Math.max(0, Math.min(6, this.up + by));
+    else if (this.tool === 'structures') { this.built = (this.built + by + BUILT.length) % BUILT.length; this.spun = undefined; this.sides = 0; }
     this.stale = true;
   }
-  spin() {
+  raise(by: number) { this.up = Math.max(0, Math.min(6, this.up + by)); this.stale = true; }
+  /** Turns what's being placed one way, or back the other. */
+  spin(by = 1) {
     if (this.tool === 'signals') this.twoWay = !this.twoWay;
-    else if (this.tool === 'paste' && this.lay) this.lay = turned(this.lay);
-    else this.spun = ((this.spun ?? this.shown) + 2) & 7;
+    else if (this.tool === 'paste' && this.lay) for (let i = 0; i < (by < 0 ? 3 : 1); i++) this.lay = turned(this.lay);
+    else if (this.tool === 'structures' && this.structure[0] !== 'depot') this.sides += by;
+    else this.spun = ((this.spun ?? this.shown) + 2 * by) & 7;
     this.stale = true;
   }
   private shown = 0;
@@ -246,7 +253,8 @@ export class Tools {
       n = m;
       const free = [0, 1, 2, 3, 4, 5, 6, 7].filter(q => !planStop(w.board, kind, n, q));
       const lean = (q: number) => (DX[q] * (at.x - nx(n)) + DY[q] * (at.z - ny(n))) / Math.hypot(DX[q], DY[q]) - (q & 1 ? 0.12 : 0);
-      d = this.spun !== undefined ? this.spun : (free.sort((a, b) => lean(b) - lean(a))[0] ?? 2);
+      d = free.slice().sort((a, b) => lean(b) - lean(a))[0] ?? 2;
+      if (this.sides && free.length) d = free[(((free.indexOf(d) + this.sides) % free.length) + free.length) % free.length];
     }
     this.shown = d;
     const why = !this.game.unlocked(lock) ? this.game.lockText(lock) : planStop(w.board, kind, n, d), cost = stopCost(kind), poor = cost > w.money, bad = !!why || poor;

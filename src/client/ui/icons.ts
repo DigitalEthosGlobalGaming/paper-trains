@@ -26,6 +26,7 @@ const TOOLS: Record<string, Recipe> = {
   track: rail,
   wire: p => { rail(p); p.col('wood').box(0.07, 1.2, 0.07, -0.3, 0, -0.5).box(0.07, 0.07, 0.6, -0.3, 1.1, -0.25); p.col('cyan', 1.5).box(1.5, 0.04, 0.05, 0, 1.06, 0); },
   bridge: p => { p.at(0, 0.7, 0, () => rail(p)); for (const x of [-0.5, 0.5]) p.use('kraft').col('board').box(0.18, 0.7, 0.6, x, 0).use('paper'); },
+  routine: p => { for (const [i, c] of (['brick', 'gold', 'bone', 'navy'] as Colour[]).entries()) p.at(i % 2 * 0.1, 0.05 + i * 0.27, 0, () => p.col(c).box(1.1, 0.22, 0.14)); },
   copy: p => { p.col('bone').box(0.8, 0.05, 1.0, -0.1, 0, -0.1); p.at(0.12, 0.08, 0.12, () => { p.col('cream').box(0.8, 0.05, 1.0); p.at(0, 0.05, 0, () => rail(p), 0.5, 0, 0, 0.45); }); },
   structure: DEPOT, signals: SIGNALS.block, depot: DEPOT, coalstop: FUEL.coal, dieselstop: FUEL.diesel, siding: SIDING, yard: YARD_MODEL, waypoint: WAYPOINT, substation: SUBSTATION_MODEL,
   flag: TROUBLE, coin: p => p.at(0, 0.3, 0, () => COIN(p), Math.PI / 2 + 0.3, 0, 0, 2), arrow: ARROW,

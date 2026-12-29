@@ -1,5 +1,5 @@
 /** One world being played: the table, what the pointer and keys do, and everything that happens on it. */
-import { BUILDINGS, GOODS, LIVERIES, LOCKS, MILESTONES, needText, SHEET, type GoodId } from '../sim/data.ts';
+import { BUILDINGS, GOODS, isPiece, LIVERIES, LOCKS, MILESTONES, needText, SHEET, type GoodId } from '../sim/data.ts';
 import { cell, nx, ny, nz } from '../sim/grid.ts';
 import type { Command, Town } from '../sim/sim.ts';
 import type { Stop } from '../sim/track.ts';
@@ -11,6 +11,7 @@ import { Scene } from './render/scene.ts';
 import { actionFor, setting } from './settings.ts';
 import type { World } from './state/world.ts';
 import { Cards, type Chosen } from './ui/cards.ts';
+import { Desk } from './ui/desk.ts';
 import { div } from './ui/dom.ts';
 import { Guide } from './ui/guide.ts';
 import { Hud } from './ui/hud.ts';
@@ -36,6 +37,7 @@ export class Game {
   readonly tools: Tools;
   readonly hud: Hud;
   readonly cards: Cards;
+  readonly desk: Desk;
   readonly tags: Tags;
   readonly guide: Guide;
   readonly host: Host;
@@ -43,6 +45,7 @@ export class Game {
   chosen?: Chosen;
   /** Waiting for a click on something with a name. */
   private pointing?: (name: string) => void;
+  private pointedOver?: () => void;
   busyView = false;
   private overlaid = 0;
   private stale = false;
@@ -64,8 +67,9 @@ export class Game {
     this.tags = new Tags(this);
     this.hud = new Hud(this);
     this.cards = new Cards(this);
+    this.desk = new Desk(this);
     this.guide = new Guide(this);
-    this.root.append(this.tags.root, flash, this.hud.root, this.cards.root);
+    this.root.append(this.tags.root, flash, this.cards.root, this.desk.root, this.hud.root);
     this.hud.left.append(this.guide.root);
     host.sound.scene = this.scene;
     for (const t of world.towns.keys()) this.known.add(t);
@@ -77,8 +81,11 @@ export class Game {
 
   // ---- What tools and cards ask for
   unlocked(lock: string) { return !lock || !LOCKS[lock] || this.world.has(lock); }
-  lockText(k: string) { return LOCKS[k] ? `${needText(LOCKS[k])} to unlock` : ''; }
+  /** Earned, and waiting on the research card. */
+  canResearch(k: string) { return isPiece(k) && !this.world.has(k) && !!this.world.me?.done.includes(LOCKS[k].id); }
+  lockText(k: string) { return this.canResearch(k) ? 'Pick it up from Research first' : LOCKS[k] ? `${needText(LOCKS[k])} to unlock` : ''; }
   toast(text: string, bad = false) { this.hud.toast(text, bad); }
+  private toast_(text: string, act: () => void) { this.hud.toast(text, false, act); }
   no(why: string) { this.toast(why, true); this.feel.play('no', 'tiny', undefined, { sound: 'no' }); }
 
   /** Builds or takes away. It shows, sounds and shakes at once, and only then is the server asked. */
@@ -119,8 +126,8 @@ export class Game {
     for (const s of w.track.stops.values()) if (s.name && !['platform', 'substation'].includes(s.kind) && (s.owner === w.you || s.kind === 'gate')) out.push({ name: s.name, kind: s.kind === 'gate' ? 'arrow' : s.kind === 'fuel' ? `${s.fuel}stop` : s.kind });
     return out;
   }
-  point(done: (name: string) => void) { this.tools.pick('look'); this.pointing = done; this.hud.say('Click a station, or anything of yours with a name'); this.root.classList.add('pointing'); }
-  private pointed(name?: string) { const f = this.pointing; this.pointing = undefined; this.hud.say(); this.root.classList.remove('pointing'); if (name) f?.(name); }
+  point(done: (name: string) => void, over?: () => void) { this.tools.pick('look'); this.pointing = done; this.pointedOver = over; this.hud.say('Click a station, or anything of yours with a name'); this.root.classList.add('pointing'); }
+  private pointed(name?: string) { const f = this.pointing; this.pointing = undefined; this.hud.say(); this.root.classList.remove('pointing'); const over = this.pointedOver; this.pointedOver = undefined; if (name) f?.(name); if (!this.pointing) over?.(); }
   flyTo(c: Chosen) {
     const { view: v } = this.scene, w = this.world, near = Math.min(v.far, 30);
     if (c.k === 'train') { const m = this.scene.trains.middle(c.id as number); if (m) v.fly(m.x, m.z, near); }
@@ -197,7 +204,7 @@ export class Game {
         feel.play('cargo', 'tiny', { x: on[0], z: on[2] }, { sound: 'cargo', gap: 200 });
       } else if (e.k === 'milestone') {
         const m = MILESTONES.find(q => q.id === e.id);
-        if (m && e.player === w.you) { this.hud.sticker(m); feel.play('sticker', 'large', undefined, { sound: 'sticker', mine: true }); } else if (m) this.toast(`${w.players.get(e.player)?.name ?? 'Someone'} earned a sticker: ${m.name}`);
+        if (m && e.player === w.you) { this.hud.sticker(m); if (m.unlocks.some(isPiece)) setTimeout(() => this.toast_('There’s something new to research', () => this.hud.research()), 5200); feel.play('sticker', 'large', undefined, { sound: 'sticker', mine: true }); } else if (m) this.toast(`${w.players.get(e.player)?.name ?? 'Someone'} earned a sticker: ${m.name}`);
       } else if (e.k === 'jam') {
         const t = e.trains.map(i => w.trains.get(i)).find(q => q && w.mine(q));
         if (t) this.hud.toast(`${e.trains.length} trains are waiting for each other in a ring`, true, () => { this.choose({ k: 'train', id: t.id }); this.flyTo({ k: 'train', id: t.id }); });
@@ -256,14 +263,14 @@ export class Game {
     addEventListener('keydown', (e: KeyboardEvent) => {
       if (this.hud.blocked || this.hud.binding) return;
       if (e.key === 'Escape') { if (typing(e)) (e.target as HTMLElement).blur(); else this.escape(); return; }
-      if (typing(e)) return;
+      if (typing(e) || this.desk.shown) return;
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); void this.undo(); return; }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const a = actionFor(e.code) ?? ({ ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' } as Record<string, string>)[e.code];
       if (!a || (a === 'chat' && (e.target as Element).closest?.('button'))) return;
       e.preventDefault();
       if (['left', 'right', 'up', 'down', 'turnLeft', 'turnRight'].includes(a)) { this.held.add(a); this.steer(); return; }
-      if (!e.repeat || a === 'raise' || a === 'lower') this.act(a);
+      if (!e.repeat || a === 'raise' || a === 'lower') this.act(a, e.shiftKey);
     }, o);
     addEventListener('keyup', (e: KeyboardEvent) => { const a = actionFor(e.code) ?? ({ ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' } as Record<string, string>)[e.code]; if (a) { this.held.delete(a); this.steer(); } }, o);
     addEventListener('blur', () => { this.held.clear(); this.steer(); }, o);
@@ -272,21 +279,23 @@ export class Game {
   private escape() {
     if (this.pointing) this.pointed();
     else if (this.hud.close()) return;
+    else if (this.desk.close()) return;
     else if (this.tools.cancel()) return;
     else if (this.busyView) this.act('busy');
     else if (this.chosen) this.choose();
     else this.hud.menu();
   }
-  act(a: string) {
+  act(a: string, back = false) {
     const t = this.tools;
     switch (a) {
       case 'track': case 'signals': case 'structures': case 'wires': case 'copy': case 'remove': t.pick(t.tool === a ? 'look' : a); if (t.tool !== 'look') this.busyView = false; this.overlay(); break;
-      case 'raise': t.raise(1); break;
-      case 'lower': t.raise(-1); break;
-      case 'spin': t.spin(); break;
+      case 'raise': if (t.turns) t.spin(back ? -1 : 1); else t.raise(back ? -1 : 1); break;
+      case 'lower': if (!t.turns) t.raise(-1); break;
+      case 'kind': t.next(back ? -1 : 1); break;
       case 'trains': this.hud.trains(); break;
       case 'charts': this.hud.charts(); break;
       case 'book': this.hud.book(); break;
+      case 'research': this.hud.research(); break;
       case 'busy': this.busyView = !this.busyView; if (this.busyView) t.pick('look'); this.hud.say(this.busyView ? 'Busy track: blue is quiet, red has the most trains' : undefined); this.overlay(); break;
       case 'home': this.whole(); break;
       case 'chat': if (this.mates) this.hud.type(); break;
@@ -314,13 +323,13 @@ export class Game {
     this.host.sound.trains();
     this.tags.update(dt);
     this.guide.frame();
-    if (this.frame++ % 12 === 0) { this.hud.refresh(); this.cards.refresh(); this.guide.refresh(); }
+    if (this.frame++ % 12 === 0) { this.hud.refresh(); this.cards.refresh(); this.desk.refresh(); this.guide.refresh(); }
     this.hud.roll(dt);
     if (this.mates && performance.now() - this.cursorAt > 90) { const p = s.view.pick(this.pointer.x, this.pointer.y, this.world.ground); this.cursorAt = performance.now(); if (p && (Math.abs(p.x - this.sent[0]) > 0.05 || Math.abs(p.z - this.sent[1]) > 0.05)) { this.sent = [p.x, p.z]; this.world.say({ k: 'cursor', x: Math.round(p.x * 20) / 20, y: Math.round(p.z * 20) / 20 }); } }
     s.draw(dt);
   }
   private sent: [number, number] = [0, 0];
-  dispose() { this.off.abort(); this.host.sound.scene = undefined; this.cards.dispose(); this.scene.dispose(); this.root.remove(); }
+  dispose() { this.off.abort(); this.host.sound.scene = undefined; this.desk.close(true); this.scene.dispose(); this.root.remove(); }
 }
 export const goodName = (g: GoodId) => GOODS[g].name;
 export { BUILDINGS, cell };

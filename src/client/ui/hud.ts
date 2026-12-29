@@ -1,11 +1,12 @@
 /** Everything around the edge of the screen: money and warnings, the building tray, lists, books and settings. */
-import { BUILDINGS, ENGINES, GOOD_IDS, GOODS, LIVERIES, MILESTONES, needText, type BuildingId, type Milestone } from '../../sim/data.ts';
+import { BUILDINGS, ENGINES, GOOD_IDS, GOODS, LIVERIES, LOCKS, MILESTONES, needText, isPiece, PIECES, type BuildingId, type Milestone } from '../../sim/data.ts';
 import type { Game } from '../game.ts';
 import { ACTIONS, bind, change, keyName, keyOf, onSetting, setting, SETTINGS, unbindAll, type Setting } from '../settings.ts';
 import type { Seen } from '../state/world.ts';
 import { button, div, el, fill, icon, money, pic, span } from './dom.ts';
 import { picture } from './icons.ts';
 import { BUILT, KINDS, type Tool } from './tools.ts';
+import { wordsFor } from './editor.ts';
 import { doing, inTrouble } from './cards.ts';
 
 export const STICKER: Record<string, string> = { first: 'coalstop', pass100: 'block', coal100: 'coal', trains3: 'siding', logs200: 'steam2', planks200: 'waypoint', trains10: 'chain', grain500: 'yard', bread500: 'bread', steel1000: 'diesel', trains30: 'priority', diesel1000: 'diesel2', parts1000: 'electric' };
@@ -31,13 +32,14 @@ export class Hud {
   /** Something is covering the game. */
   blocked = false;
   binding = false;
+  private find!: HTMLElement;
 
   constructor(game: Game) {
     this.game = game;
     this.saying.hidden = this.stage.hidden = true;
     const top = (name: string, label: string, act: () => void, image: Node) => { const b = button('', act, 'btn light top', { title: label, 'aria-label': label }); b.append(image, span('', name)); return b; };
     const right = div('top-right',
-      top('Trains', 'Train list', () => game.act('trains'), pic(picture('steam1'))), top('Charts', 'Charts', () => game.act('charts'), bars()), top('Stickers', 'Sticker book', () => game.act('book'), svg('M12 3l2.7 5.9 6.3.7-4.7 4.3 1.3 6.3L12 17l-5.6 3.2 1.3-6.3L3 9.600l6.300-.7z')), top('Menu', 'Menu', () => this.menu(), svg('M4 6h16M4 12h16M4 18h16')));
+      top('Trains', 'Train list', () => game.act('trains'), pic(picture('steam1'))), top('Charts', 'Charts', () => game.act('charts'), bars()), (this.find = top('Research', 'New cards for routines', () => game.act('research'), pic(picture('routine')))), top('Stickers', 'Sticker book', () => game.act('book'), svg('M12 3l2.7 5.9 6.3.7-4.7 4.3 1.3 6.3L12 17l-5.6 3.2 1.3-6.3L3 9.600l6.300-.7z')), top('Menu', 'Menu', () => this.menu(), svg('M4 6h16M4 12h16M4 18h16')));
     this.left.append(div('purse', pic(picture('coin')), this.purse, this.rate), this.warnings);
     for (const [t, name, image] of TRAY) {
       const b = button('', () => game.act(t), `slot-btn${t === 'remove' ? ' brick' : ''}`, { 'data-tool': t, title: name });
@@ -84,7 +86,7 @@ export class Hud {
   }
   /** A sticker is unwrapped, and then goes into the book. */
   sticker(m: Milestone) {
-    const e = div('unwrap', div('sticker', pic(picture(STICKER[m.id])), div('wrapper')), div('what', span('title', m.name), span('', `Unlocked: ${m.gives}`)));
+    const e = div('unwrap', div('sticker', pic(picture(STICKER[m.id])), div('wrapper')), div('what', span('title', m.name), span('', `${m.unlocks.every(u => isPiece(u)) ? 'Ready to research' : 'Unlocked'}: ${m.gives}`)));
     this.big.append(e);
     setTimeout(() => e.classList.add('gone'), 4300); setTimeout(() => e.remove(), 5000);
   }
@@ -113,6 +115,8 @@ export class Hud {
       b.setAttribute('aria-pressed', String(on)); b.classList.toggle('locked', !!lock);
       b.title = lock ? this.game.lockText(lock) : b.querySelector('.name')!.textContent!;
     }
+    const ready = PIECES.filter(p => this.game.canResearch(p.id)).length;
+    this.find.classList.toggle('ready', ready > 0); this.find.dataset.n = String(ready || '');
     this.choices();
     this.speed.hidden = !setting<boolean>('fps');
     if (!this.speed.hidden) this.speed.textContent = `${Math.round(1000 / this.game.scene.ms)} frames, ${w.hz} steps a second${w.trip ? `, ${Math.round(w.trip)} ms to hear back` : ''}, ${w.trains.size} trains`;
@@ -123,15 +127,15 @@ export class Hud {
   /** The small tray over the big one: which signal, which building, how high. */
   private choices() {
     const { tools: t, world: w } = this.game, k = (id: string) => keyName(keyOf(id));
-    const key = `${t.tool},${t.kind},${t.twoWay},${t.built},${t.up},${w.me.has.length},${k('raise')},${k('lower')},${k('spin')}`;
+    const key = `${t.tool},${t.kind},${t.twoWay},${t.built},${t.up},${w.me.has.length},${k('raise')},${k('lower')},`;
     this.options.hidden = t.tool === 'look';
     const slot = (image: string, name: string, cost: string, on: boolean, lock: string, act: () => void) => { const b = button('', () => { if (lock) this.game.no(lock); else { act(); this.refresh(); } }, `slot-btn${lock ? ' locked' : ''}`, { 'aria-pressed': String(on), title: lock || name }); b.append(pic(picture(image)), span('name', name), lock ? el('i', { className: `lock ${icon('lock')}` }) : span('cost', cost)); return b; };
     fill(this.options, key, () => {
-      if (t.tool === 'signals') return [...KINDS.map(([id, name]) => slot(id, name.replace(' signal', ''), String({ block: 15, chain: 25, priority: 35 }[id]), t.kind === id, w.has(id) ? '' : this.game.lockText(id), () => { t.kind = id; t.spin(); t.spin(); })), button(t.twoWay ? 'Both ways' : 'One way', () => { t.spin(); this.refresh(); }, 'btn small light', { title: `Change with ${k('spin')}` }), span('tip', TIPS[t.kind])];
-      if (t.tool === 'structures') return [...BUILT.map(([, , name, image, lock], i) => slot(image, name, String([100, 120, 120, 20, 150, 10, 500][i]), t.built === i, this.game.unlocked(lock) ? '' : this.game.lockText(lock), () => { t.built = i; t.raise(0); })), span('tip', `${k('spin')} turns it. ${WHAT[t.built]}`)];
+      if (t.tool === 'signals') return [...KINDS.map(([id, name]) => slot(id, name.replace(' signal', ''), String({ block: 15, chain: 25, priority: 35 }[id]), t.kind === id, w.has(id) ? '' : this.game.lockText(id), () => { t.kind = id; t.spin(); t.spin(); })), button(t.twoWay ? 'Both ways' : 'One way', () => { t.spin(); this.refresh(); }, 'btn small light', { title: `Change with ${k('raise')}` }), span('tip', TIPS[t.kind])];
+      if (t.tool === 'structures') return [...BUILT.map(([, , name, image, lock], i) => slot(image, name, String([100, 120, 120, 20, 150, 10, 500][i]), t.built === i, this.game.unlocked(lock) ? '' : this.game.lockText(lock), () => { t.next(i - t.built); })), span('tip', `${t.structure[0] === 'waypoint' || t.structure[0] === 'substation' ? '' : `${k('raise')} turns it, Shift+${k('raise')} turns it back. `}${WHAT[t.built]}`)];
       if (t.tool === 'track' || t.tool === 'wires') return [button('−', () => { t.raise(-1); this.refresh(); }, 'btn small light', { title: `Lower (${k('lower')})` }), span('high', t.up ? `${t.up} up` : 'On the ground'), button('+', () => { t.raise(1); this.refresh(); }, 'btn small light', { title: `Higher (${k('raise')})` }), span('tip', t.tool === 'wires' ? 'Drag along track to wire it. A substation must be near.' : 'Drag to lay. Raise it 3 to pass over other track.')];
       if (t.tool === 'copy') return [span('tip', 'Drag over track to copy it with its signals.')];
-      if (t.tool === 'paste') return [span('tip', `Click to lay it down. ${k('spin')} turns it.`)];
+      if (t.tool === 'paste') return [span('tip', `Click to lay it down. ${k('raise')} turns it, Shift+${k('raise')} turns it back.`)];
       if (t.tool === 'remove') return [span('tip', 'Click one thing, or drag over many. You get most of the money back.')];
       return [];
     });
@@ -201,6 +205,20 @@ export class Hud {
         const got = me.done.includes(m.id), n = m.need.first ? 0 : m.need.trains ? running : me.got[m.need.good!] ?? 0, b = el('b');
         b.style.width = `${Math.min(100, (n / m.need.n) * 100)}%`;
         return div(`place${got ? ' got' : ''}`, div('sticker', pic(picture(STICKER[m.id]))), span('title', m.name), span('need', got ? m.gives : needText(m)), !got && !m.need.first && div('meter', b), !got && span('gives', `Gives: ${m.gives}`));
+      }));
+    }, 'wide');
+  }
+
+  /** New pieces for routines. Each is earned by delivering or running trains, and then picked up here. */
+  research() {
+    const grid = div('research');
+    this.put('research', 'Research', [div('note', 'New cards for your routines. Earn one, then pick it up here and it joins the routine editor.'), grid], () => {
+      const w = this.game.world, me = w.me, running = [...w.trains.values()].filter(t => w.mine(t) && t.on).length;
+      fill(grid, `${me.done}${me.has}${JSON.stringify(me.got)}${running}`, () => PIECES.map(p => {
+        const m = LOCKS[p.id], got = w.has(p.id), ready = this.game.canResearch(p.id), n = m.need.trains ? running : me.got[m.need.good!] ?? 0, look = p.looks ? wordsFor(p.looks) : undefined, b = el('b');
+        b.style.width = `${Math.min(100, (n / m.need.n) * 100)}%`;
+        return div(`piece${got ? ' got' : ready ? ' ready' : ''}`, span('title', p.name), look && div(`looks ${look.family}`, look.text), span('does', p.does),
+          got ? span('need', 'In your editor') : ready ? button('Pick it up', async () => { const r = await w.order({ k: 'research', what: p.id }); if (r.why) return this.game.no(r.why); this.game.feel.play('sticker', 'small', undefined, { sound: 'sticker', mine: true }); this.toast(`${p.name} is in your routine editor`); this.sheet?.live?.(); this.game.desk.refresh(); }, 'btn main small') : div('getting', span('need', `${needText(m)} (${money(Math.min(n, m.need.n))} so far)`), div('meter', b)));
       }));
     }, 'wide');
   }

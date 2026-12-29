@@ -4,7 +4,7 @@
  * player's orders are heard: it never changes how fast trains run or what they earn.
  */
 import {
-  BRAKE, BUILDINGS, COSTS, ENGINES, FUEL_STOP, GOODS, LIVERIES, LOAD, LOCKS, MAX_WAGONS, MILESTONES, PAY, SHEET, START_MONEY, SUBSTATION, THINK, TOWN,
+  BRAKE, BUILDINGS, isPiece, wantedAnyway, COSTS, ENGINES, FUEL_STOP, GOODS, LIVERIES, LOAD, LOCKS, MAX_WAGONS, MILESTONES, PAY, SHEET, START_MONEY, SUBSTATION, THINK, TOWN,
   TRACK, WAGONS, YARD, goodsFor, type BuildingId, type EngineId, type GoodId, type SignalKind, type StopKind, type WagonId,
 } from './data.ts';
 import { back, cell, cellOf, dist, going, goingNode, hash, Heap, len, node, nx, ny, nz, step } from './grid.ts';
@@ -88,6 +88,8 @@ export interface Player {
   income: number[]; moved: number[];
   /** Whether they've seen the guide through. */
   guided: number;
+  /** They've had a train before, so there are no more free ones. */
+  begun?: boolean;
 }
 interface Undo { edges?: number[]; signals?: number[]; stops?: number[]; back?: { edges: Edge[]; signals: Signal[] }; cost: number }
 
@@ -106,6 +108,7 @@ export type Command =
   | { k: 'lift'; train: number }
   | { k: 'give'; sx: number; sy: number; money: number }
   | { k: 'guide'; step: number }
+  | { k: 'research'; what: string }
   | { k: 'cheat'; money?: number; unlock?: boolean };
 
 export type GameEvent =
@@ -132,6 +135,9 @@ const EPS = 1e-6;
 const GAP = 0.18;
 /** Signals are asked this many seconds before a train would have to brake, so good news reaches every screen in time. */
 const AHEAD = 0.45;
+
+/** The first train is on the house for someone who has spent their money on other things. */
+export const isFree = (p: Player, engine: EngineId, wagons: number, count: number, cost: number) => !p.begun && cost > p.money && engine === 'steam1' && count === 1 && wagons <= ENGINES.steam1.pulls;
 
 export class Planner {
   /** Starts working out an answer. The plain planner does it right away, others may use threads. */
@@ -322,9 +328,10 @@ export class Sim {
     const inn: Partial<Record<GoodId, number>> = {}, out: Partial<Record<GoodId, number>> = {};
     for (const b of t.buildings) {
       const d = BUILDINGS[b.id];
-      for (const [g, r] of d.inputs) inn[g] = (inn[g] ?? 0) + r;
       for (const [g, r, ] of d.outputs) out[g] = (out[g] ?? 0) + r;
     }
+    for (const b of t.buildings) for (const [g, r] of BUILDINGS[b.id].inputs) if (!out[g] || wantedAnyway(g)) inn[g] = (inn[g] ?? 0) + r;
+    for (const g of Object.keys(t.shelf) as GoodId[]) if (!inn[g]) delete t.shelf[g];
     for (const g of Object.keys(inn) as GoodId[]) { t.shelf[g] ??= { n: 0, t: this.now, r: 0, cap: 0 }; t.shelf[g]!.cap = Math.round(inn[g]! * TOWN.shelf * t.grown); }
     for (const g of Object.keys(out) as GoodId[]) { t.wait[g] ??= { n: 0, t: this.now, r: 0, cap: 0 }; t.wait[g]!.cap = Math.round(out[g]! * TOWN.waiting); }
   }
@@ -334,15 +341,26 @@ export class Sim {
     const now = this.now, tiny = 1e-7;
     const wasPower = this.hasPower(t);
     for (const fs of [t.shelf, t.wait]) for (const g in fs) { const f = fs[g as GoodId]!; f.n = flowAt(f, now); f.t = now; f.r = 0; }
+    // What the town makes itself comes straight from next door, for as long as it's being made or some is left. Its own post is all for somewhere else.
+    const here = (g: GoodId) => g !== 'mail' && !t.shelf[g] && !!t.wait[g], used = (g: GoodId) => here(g) && t.buildings.some(b => BUILDINGS[b.id].inputs.some(x => x[0] === g && x[2] === 'needs'));
+    const got = (g: GoodId) => (t.shelf[g] ? t.shelf[g]!.n > tiny : here(g) && (t.wait[g]!.n > tiny || t.buildings.some((b, i) => t.runs[i] && BUILDINGS[b.id].outputs.some(x => x[0] === g))));
+    t.runs = t.buildings.map(() => false);
+    // One building may wait on another, so go round until nothing more starts.
+    for (let again = true; again; ) {
+      again = false;
+      t.buildings.forEach((b, i) => {
+        const d = BUILDINGS[b.id];
+        if (t.runs[i] || !d.inputs.every(([g, , use]) => use !== 'needs' || got(g))) return;
+        if (d.outputs.length && !d.outputs.some(([g]) => t.wait[g]!.n < t.wait[g]!.cap - tiny || used(g))) return;
+        t.runs[i] = again = true;
+      });
+    }
     t.buildings.forEach((b, i) => {
-      const d = BUILDINGS[b.id];
-      const fed = d.inputs.every(([g, , use]) => use !== 'needs' || t.shelf[g]!.n > tiny);
-      const room = !d.outputs.length || d.outputs.some(([g]) => t.wait[g]!.n < t.wait[g]!.cap - tiny);
-      const runs = (t.runs[i] = fed && room);
+      const d = BUILDINGS[b.id], runs = t.runs[i];
       let boost = 1;
       for (const [g, r, use] of d.inputs) {
-        const f = t.shelf[g]!;
-        if (f.n <= tiny) continue;
+        if (!got(g)) continue;
+        const f = t.shelf[g] ?? t.wait[g]!;
         if (use === 'boost' && runs) boost = TOWN.boost;
         if (use === 'wants' || runs) f.r -= (r / 60) * t.grown;
       }
@@ -350,7 +368,7 @@ export class Sim {
     });
     let next = Infinity;
     for (const g in t.shelf) { const f = t.shelf[g as GoodId]!; if (f.r < 0) next = Math.min(next, f.n / -f.r); }
-    for (const g in t.wait) { const f = t.wait[g as GoodId]!; if (f.n >= f.cap - tiny) f.r = 0; if (f.r > 0) next = Math.min(next, (f.cap - f.n) / f.r); }
+    for (const g in t.wait) { const f = t.wait[g as GoodId]!; if ((f.n >= f.cap - tiny && f.r > 0) || (f.n <= tiny && f.r < 0)) f.r = 0; if (f.r) next = Math.min(next, f.r > 0 ? (f.cap - f.n) / f.r : f.n / -f.r); }
     t.ver++;
     if (next < Infinity) this.queue.push(now + Math.max(next, 1e-3), { k: 'town', id: t.id, v: t.ver });
     this.news.towns.add(t.id);
@@ -394,7 +412,8 @@ export class Sim {
         : (p.got[need.good!] ?? 0) >= need.n;
       if (!met) continue;
       p.done.push(m.id);
-      p.has.push(...m.unlocks);
+      // Pieces of routines wait on the research card until they're picked up.
+      p.has.push(...m.unlocks.filter(u => !isPiece(u)));
       this.news.players.add(p.id);
       this.news.events.push({ k: 'milestone', t: this.now, player: p.id, id: m.id });
       for (const t of this.trains.values()) if (t.owner === p.id && t.state === 'flagged') this.recompile(t);
@@ -1062,6 +1081,7 @@ export class Sim {
     const verb = op === 'load' ? 'load' : 'unload';
     if (!s || (s.kind !== 'platform' && s.kind !== 'yard' && !(op === 'unload' && (s.kind === 'gate' || s.kind === 'fuel')))) throw new Fail(`there's nothing to ${verb} here. Go to a station first.`);
     if (!t.cars.length) throw new Fail('this train has no wagons.');
+    if (op === 'unload' && s.kind === 'yard' && (good === 'passengers' || (t.cars.some(c => c.n) && t.cars.every(c => !c.n || c.good === 'passengers')))) throw new Fail(`people won't wait in a storage yard. Take them to another town.`);
     if (good && !t.cars.some(c => c.kind === GOODS[good].wagon)) throw new Fail(`${GOODS[good].name.toLowerCase()} needs a ${WAGONS[GOODS[good].wagon].name.toLowerCase()}, and this train has none.`);
     if (op === 'load' && s.kind === 'platform' && !hasTime(until)) {
       const town = this.towns.get(s.of!)!;
@@ -1124,7 +1144,7 @@ export class Sim {
         for (const lot of c.lots) {
           const room = town ? (town.shelf[g] && !((g === 'passengers' || g === 'mail') && lot.from === town.id) ? town.shelf[g]!.cap - flowAt(town.shelf[g]!, this.now) : 0)
             : stop.kind === 'gate' ? this.gateRoom(stop, g) : stop.kind === 'fuel' ? (stop.fuel === g ? FUEL_STOP.holds - (stop.held ?? 0) : 0)
-            : stop.kind === 'yard' ? YARD.holds - (stop.lots ?? []).reduce((a, x) => a + x.n, 0) : 0;
+            : stop.kind === 'yard' && g !== 'passengers' ? YARD.holds - (stop.lots ?? []).reduce((a, x) => a + x.n, 0) : 0;
           const n = Math.min(lot.n, budget, Math.floor(room + EPS));
           if (n <= 0) continue;
           open = true;
@@ -1304,8 +1324,11 @@ export class Sim {
         if (LOCKS[c.engine] && !p.has.includes(c.engine)) return `${lockText(c.engine)} to unlock that engine`;
         const n = Math.max(1, Math.min(10, Math.floor(c.count ?? 1)));
         const cost = (e.cost + c.cars.reduce((a, w) => a + WAGONS[w].cost, 0)) * n;
-        if (cost > p.money) return poor;
-        this.spend(p, cost);
+        const free = isFree(p, c.engine, c.cars.length, n, cost);
+        if (cost > p.money && !free) return poor;
+        if (!free) this.spend(p, cost);
+        p.begun = true;
+        this.news.players.add(who);
         let id = 0;
         for (let i = 0; i < n; i++) id = this.newTrain(who, s, c.engine, c.cars, n > 1 && c.name ? `${c.name} ${i + 1}` : c.name, c.routine ?? '', !!c.on).id;
         return { id };
@@ -1411,10 +1434,20 @@ export class Sim {
         return;
       }
       case 'guide': p.guided = c.step; this.news.players.add(who); return;
+      case 'research': {
+        const m = LOCKS[c.what];
+        if (!isPiece(c.what) || !m) return 'There’s nothing like that to research';
+        if (p.has.includes(c.what)) return;
+        if (!p.done.includes(m.id)) return `${lockText(c.what)} first`;
+        p.has.push(c.what);
+        this.news.players.add(who);
+        for (const t of this.trains.values()) if (t.owner === who && t.state === 'flagged') this.recompile(t);
+        return;
+      }
       case 'cheat':
         if (!this.cheats) return 'Cheats are off on this server';
         if (c.money) this.spend(p, -c.money);
-        if (c.unlock) for (const m of MILESTONES) if (!p.done.includes(m.id)) { p.done.push(m.id); p.has.push(...m.unlocks); }
+        if (c.unlock) for (const m of MILESTONES) { if (!p.done.includes(m.id)) p.done.push(m.id); for (const u of m.unlocks) if (!p.has.includes(u)) p.has.push(u); }
         this.news.players.add(who);
         return;
     }
@@ -1562,13 +1595,13 @@ export class Sim {
     for (const x of d.signals) { s.track.setSignal(x); s.op(['s', x]); }
     for (const x of d.stops) { s.track.addStop(x); s.op(['p', { ...x, lots: undefined }]); }
     for (const [c, v] of d.cells) s.track.cells.set(c, v);
-    for (const p of d.players) { p.online = false; s.players.set(p.id, p); }
+    for (const p of d.players) { p.online = false; p.begun ??= p.done.length > 0 || d.trains.some(t => t.owner === p.id); s.players.set(p.id, p); }
     for (const [k, v] of d.undos) s.undos.set(k, v);
     s.op(['.']);
     s.planner.changed(s.ops);
     s.ops = [];
     s.track.settle();
-    for (const t of d.towns) { s.towns.set(t.id, t); s.index(t); }
+    for (const t of d.towns) { s.towns.set(t.id, t); s.setFlows(t); s.index(t); }
     for (const { via, ...t } of d.trains) {
       s.trains.set(t.id, t);
       const l: Live = { held: [], mver: 0, vver: 0, memo: new Map(), via, fork: 0 };
