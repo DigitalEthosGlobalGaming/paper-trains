@@ -77,6 +77,8 @@ export class World {
   trains = new Map<number, Seen>();
   players = new Map<number, Player>();
   past: Past = newPast();
+  /** Names of places that have been taken away. */
+  gone = new Set<string>();
   powered = new Set<number>();
   /** The moment being drawn. */
   now = 0;
@@ -176,7 +178,8 @@ export class World {
       const had = known?.buildings.length ?? 0;
       for (const b of x.buildings.slice(had)) for (let i = 0; i < b.w; i++) for (let j = 0; j < b.h; j++) t.cells.set(cell(b.x + i, b.y + j), -1 - x.id);
       this.tell('town', x);
-      if (known) for (let i = had; i < x.buildings.length; i++) this.tell('grew', { town: x, i });
+      // New buildings, and old ones rebuilt as something else.
+      if (known) for (let i = 0; i < x.buildings.length; i++) if (i >= had || known.buildings[i].id !== x.buildings[i].id) this.tell('grew', { town: x, i });
     }
     for (const w of d.edges ?? []) {
       const e = unpackEdge(w), was = t.edges.get(e.k);
@@ -195,6 +198,7 @@ export class World {
     if (d.players) this.tell('players', undefined);
     if (d.past) this.past = d.past;
     for (const m of d.minutes ?? []) remember(this.past, m);
+    if (d.gone) this.gone = new Set(d.gone);
     if (d.powered) { this.powered = new Set(d.powered); this.tell('power', undefined); }
     for (const w of d.trains ?? []) this.train(w, first);
     for (const id of d.noTrains ?? []) { const x = this.trains.get(id); if (x) { this.trains.delete(id); this.tell('gone', x); } }
@@ -249,7 +253,7 @@ export class World {
     this.now = this.clock.advance(at);
     if (away) {
       // What happened meanwhile isn't acted out. Only the news worth reading is kept.
-      this.coming = this.coming.filter(e => e.t > this.now || e.k === 'milestone' || e.k === 'researched' || e.k === 'jam' || e.k === 'filled');
+      this.coming = this.coming.filter(e => e.t > this.now || e.k === 'milestone' || e.k === 'researched' || e.k === 'jam' || e.k === 'filled' || e.k === 'opened');
       this.tell('resumed', undefined);
     }
     if (this.coming.length) {

@@ -165,3 +165,12 @@ These weren't settled in the design, or differ from it. Most are quick to change
 - People, sheep and ducks are drawn only, in `render/lives.ts`. They read the world and never change it, so they differ from screen to screen.
 - A decoration’s size comes from its look (`DECOR` in data.ts), so nothing new is saved and decorations already placed stay one square. `squaresFree` in rules.ts is the one check for whether squares are open.
 - A decoration gives light by having a line in `GLOWS` in render/decor.ts.
+
+## Industries and towns that grow into them (0.30)
+
+- Replaces "towns don't grow" in docs/design, and the 8-house limit of 0.28. Growth is now a main part of play.
+- Raw and worked goods come from industries that stand on their own, each with its own platform. New worlds and new sheets have no industry inside a town. Worlds already made keep what they have.
+- An industry starts closed. It opens when its own platform has been brought what it asks for (passengers, and for works the first thing they use), and stays open. Numbers in `siteNeed` in data.ts.
+- The starting sheet has a coal pit, Sootwell Pit, which needs 40 passengers. Cindermoor no longer digs coal.
+- Stone is a new good, from stoneworks. Towns build with planks and stone.
+- A town is a hamlet, then a village, then a town, by how many buildings it has added and how much planks and stone it has been brought (`GROWTH`). It puts up one building at a time, near what's there, and now and then rebuilds an old cottage as something bigger (`src/sim/growth.ts`).

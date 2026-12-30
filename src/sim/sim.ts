@@ -4,11 +4,11 @@
  * player's orders are heard: it never changes how fast trains run or what they earn.
  */
 import {
-  BRAKE, BUILDINGS, wantedAnyway, COSTS, DECOR, ENGINES, FUEL_STOP, GOODS, LIVERIES, LOAD, MAX_WAGONS, PAY, SHEET, START_MONEY, SUBSTATION, THINK, TOWN, ORDERS, PRIZES,
+  BRAKE, BUILDINGS, wantedAnyway, COSTS, DECOR, ENGINES, FUEL_STOP, GOODS, LIVERIES, LOAD, MAX_WAGONS, PAY, SHEET, START_MONEY, SUBSTATION, THINK, TOWN, ORDERS, PRIZES, BUILDS_WITH, SITES, siteNeed,
   TRACK, WAGONS, YARD, goodsFor, type BuildingId, type DecorId, type EngineId, type GoodId, type SignalKind, type StopKind, type WagonId,
 } from './data.ts';
 import { COST, key, newPast, remember, type Bucket } from './history.ts';
-import { cottageSpot, prettySpots, supplied } from './growth.ts';
+import { cottageSpot, houses, nextBuilding, prettySpots, supplied } from './growth.ts';
 import { boost, earning, EVERYTHING, LOCKS, MILESTONE, MILESTONES, OLD_UNLOCKS, open, owns, reached, station, researchSeconds, type Researching, type Tally } from './progress.ts';
 import { effort, grade, nextGrade, reach, slow, sloped } from './hills.ts';
 import { back, cell, cellOf, dist, going, goingNode, hash, Heap, len, node, nx, ny, nz, step } from './grid.ts';
@@ -39,6 +39,10 @@ export interface Town {
   got?: number; spare?: number; fed?: number;
   /** Its special orders, and when it will next think of one. */
   orders?: Order[]; next?: number;
+  /** An industry on its own. It's closed until what it needs has been brought. */
+  site?: BuildingId; closed?: boolean; need?: Partial<Record<GoodId, number>>;
+  /** Planks and stone brought to build with. */
+  built?: number;
   ver: number;
 }
 export interface Lot { from: number; n: number; t: number }
@@ -144,12 +148,15 @@ export type GameEvent =
   | { k: 'milestone'; t: number; player: number; id: string }
   | { k: 'researched'; t: number; player: number; what: string }
   | { k: 'jam'; t: number; trains: number[] }
+  | { k: 'opened'; t: number; town: number }
   | { k: 'wanted'; t: number; town: number; good: GoodId; n: number }
   | { k: 'filled'; t: number; town: number; good: GoodId; shares: [player: number, sum: number][] }
   | { k: 'lift'; t: number; train: number; at: [number, number] };
 
 /** What's new since a host last asked. */
 export class News {
+  /** Whether a place with a name has been taken away. */
+  gone?: boolean;
   /** Minutes of history that have ended. */
   minutes: Bucket[] = [];
   edges = new Set<number>(); signals = new Set<number>(); stops = new Set<number>();
@@ -238,7 +245,9 @@ export class Sim {
     const s = new Sim(seed, planner);
     const towns = [
       planTown('Thistleford', 10, 22, 0, 6, ['houses', 'post', 'houses'], 1),
-      planTown('Cindermoor', 44, 37, 0, 6, ['coalpit', 'houses'], 2),
+      planTown('Cindermoor', 44, 37, 0, 6, ['houses'], 2),
+      // Trains need coal, so its pit is there from the start and takes little to open.
+      { ...planTown('Sootwell Pit', 40, 10, 0, 6, ['coalpit'], 3), site: 'coalpit' as const, need: { passengers: 40 } },
     ];
     const sheet: Sheet = { sx: 0, sy: 0, open: false, biome: 0, price: 0, order: [], paid: 0, got: {}, clear: [...towns.map(townRect), ...gateRects(0, 0), [16, 20, 30, 22]], hint: 'houses', plan: towns };
     s.sheets.set('0,0', sheet);
@@ -307,28 +316,30 @@ export class Sim {
     const tally = (l: { id: BuildingId }[]) => l.forEach(b => count.set(b.id, (count.get(b.id) ?? 0) + 1));
     for (const t of this.towns.values()) { tally(t.buildings); used.add(t.name); }
     for (const s of this.sheets.values()) for (const t of s.plan ?? []) { tally(t.buildings); used.add(t.name); }
-    const n = ring === 1 ? 1 + Number(hash(at, 1) > 0.55) : 1 + Math.floor(hash(at, 1) * 2.7);
+    // A town or two, and a few industries standing on their own between them.
+    const towns = ring > 2 && hash(at, 1) > 0.5 ? 2 : 1, sites = ring === 1 ? 1 + Number(hash(at, 2) > 0.4) : 2 + Number(hash(at, 2) > 0.5);
     const plan: TownPlan[] = [];
     const clear = gateRects(sx, sy);
     const S = SHEET.size;
-    let hint: BuildingId = 'houses';
-    for (let i = 0; i < n; i++) {
-      const trades = chooseIndustries(ring, ring === 1 && n > 1 ? 1 : 1 + Number(hash(at, i, 2) > 0.45) + Number(ring > 2 && hash(at, i, 3) > 0.7), count, at + i * 17);
-      if (!i) hint = trades[0];
-      const ids: BuildingId[] = [...trades, 'houses'];
-      if (hash(at, i, 4) > 0.45) ids.push('post');
-      if (hash(at, i, 5) > 0.6) ids.push('houses');
-      tally(ids.map(id => ({ id })));
-      const length = ring < 2 ? [6, 8][Math.floor(hash(at, i, 6) * 2)] : [6, 8, 8, 12][Math.floor(hash(at, i, 6) * 4)];
+    const trades = chooseIndustries(ring, sites, count, at);
+    const hint: BuildingId = trades[0] ?? 'houses';
+    for (let i = 0; i < towns + trades.length; i++) {
+      const site = i < trades.length ? trades[i] : undefined;
+      const ids: BuildingId[] = site ? [site] : ['houses'];
+      if (!site && hash(at, i, 4) > 0.45) ids.push('post');
+      if (!site && hash(at, i, 5) > 0.6) ids.push('houses');
+      const length = site || ring < 2 ? [6, 8][Math.floor(hash(at, i, 6) * 2)] : [6, 8, 8, 12][Math.floor(hash(at, i, 6) * 4)];
       const along = hash(at, i, 7) > 0.5 ? 0 : 2;
-      for (let tries = 0; tries < 60; tries++) {
+      for (let tries = 0; tries < 80; tries++) {
         const x = sx * S + 9 + Math.floor(hash(at, i, 100 + tries) * (S - 18 - (along ? 0 : length))), y = sy * S + 9 + Math.floor(hash(at, i, 200 + tries) * (S - 18 - (along ? length : 0)));
-        const t = planTown(townName(at + i * 31, used), x, y, along, length, ids, at + i);
+        const name = townName(at + i * 31, used);
+        const t: TownPlan = { ...planTown(site ? `${name} ${SITES[site]}` : name, x, y, along, length, ids, at + i), ...(site ? { site, need: siteNeed(site, ring) } : {}) };
         const r = townRect(t);
         if (r[0] < sx * S + 4 || r[1] < sy * S + 4 || r[0] + r[2] > sx * S + S - 4 || r[1] + r[3] > sy * S + S - 4) continue;
         if (clear.some(c => r[0] < c[0] + c[2] + 5 && c[0] < r[0] + r[2] + 5 && r[1] < c[1] + c[3] + 5 && c[1] < r[1] + r[3] + 5)) continue;
         plan.push(t);
         clear.push(r);
+        used.add(name);
         used.add(t.name);
         break;
       }
@@ -374,6 +385,7 @@ export class Sim {
   }
   private addTown(p: TownPlan, s: { sx: number; sy: number }) {
     const t: Town = { id: this.id(), name: p.name, x: p.x + (p.along ? 1 : p.length / 2), y: p.y + (p.along ? p.length / 2 : 1), along: p.along, length: p.length, sx: s.sx, sy: s.sy, buildings: p.buildings, runs: [], stops: [], shelf: {}, wait: {}, ver: 0 };
+    if (p.site) { t.site = p.site; if (p.need) { t.closed = true; t.need = p.need; } }
     for (const side of [0, 2]) {
       const n = p.along ? node(p.x + side, p.y) : node(p.x, p.y + side);
       const stop: Stop = { id: this.id(), kind: 'platform', name: p.name, owner: TOWN_OWNED, node: n, dir: p.along, length: p.length, of: t.id, cost: 0 };
@@ -388,20 +400,9 @@ export class Sim {
     this.index(t);
     this.updateTown(t);
   }
-  /** Adds a house to a town, if there's anywhere for one. If there isn't, it tries again in a minute. */
-  private grow(t: Town) {
-    const level = nz((this.track.stops.get(t.stops[0]))!.node);
-    const b = cottageSpot({ track: this.track, ground: this.ground }, t, level, this.seed);
-    if (!b) return;
-    t.fed = 0;
-    t.buildings.push(b);
-    for (let i = 0; i < b.w; i++) for (let j = 0; j < b.h; j++) this.track.cells.set(cell(b.x + i, b.y + j), -1 - t.id);
-    this.setFlows(t);
-    this.index(t);
-    this.updateTown(t);
-  }
   /** Takes down orders that have run out, and pins up a new one when it's time. */
   private ask(t: Town) {
+    if (t.site) return;
     const now = this.now;
     if (t.orders?.some(o => o.till <= now)) { t.orders = t.orders.filter(o => o.till > now); this.news.towns.add(t.id); }
     const joined = t.stops.some(id => { const s = this.track.stops.get(id)!; return [s.node, platformEnd(s)].some(n => this.track.adj.get(n)?.some(e => e && e.owner >= 0)); });
@@ -445,19 +446,58 @@ export class Sim {
     this.news.towns.add(t.id);
     this.news.events.push({ k: 'filled', t: this.now, town: t.id, good: o.good, shares });
   }
+  /** Opens a closed industry once everything it asked for has come. */
+  private open(t: Town) {
+    if (!t.closed || !(Object.keys(t.need!) as GoodId[]).every(g => t.shelf[g]!.n >= t.need![g]! - 0.5)) return;
+    this.force(t);
+    this.news.events.push({ k: 'opened', t: this.now, town: t.id });
+  }
+  private force(t: Town) {
+    for (const g of Object.keys(t.shelf) as GoodId[]) this.wants.get(g)?.delete(t.id);
+    t.closed = undefined;
+    t.need = undefined;
+    t.shelf = {};
+    this.setFlows(t);
+    for (const g of Object.keys(t.shelf) as GoodId[]) t.shelf[g]!.n = 0;
+    this.index(t);
+    this.updateTown(t);
+  }
+  /** Puts up a town's next building, if there's anywhere for it. Now and then a village or town rebuilds an old cottage instead. */
+  private grow(t: Town) {
+    const n = houses(t), what = nextBuilding(t, this.seed);
+    const old = what !== 'garden' && what !== 'cottage' && n % 3 === 0 ? t.buildings.findIndex(b => b.id === 'cottage') : -1;
+    if (old >= 0) {
+      t.buildings[old] = { ...t.buildings[old], id: what };
+    } else {
+      const level = nz(this.track.stops.get(t.stops[0])!.node);
+      const b = cottageSpot({ track: this.track, ground: this.ground }, t, level, this.seed, what);
+      if (!b) return;
+      t.buildings.push(b);
+      for (let i = 0; i < b.w; i++) for (let j = 0; j < b.h; j++) this.track.cells.set(cell(b.x + i, b.y + j), -1 - t.id);
+    }
+    t.fed = 0;
+    this.setFlows(t);
+    this.index(t);
+    this.updateTown(t);
+  }
   private index(t: Town) {
     for (const [map, goods] of [[this.makes, t.wait], [this.wants, t.shelf]] as const)
       for (const g of Object.keys(goods) as GoodId[]) { let s = map.get(g); if (!s) map.set(g, (s = new Set())); s.add(t.id); }
   }
   /** Makes room for everything its buildings take and make. Adding a line to a building is enough to add a good. */
   private setFlows(t: Town) {
+    // A closed industry only takes what will open it, and keeps it all.
+    if (t.closed) {
+      for (const g of Object.keys(t.need!) as GoodId[]) t.shelf[g] ??= { n: 0, t: this.now, r: 0, cap: t.need![g]! };
+      return;
+    }
     const inn: Partial<Record<GoodId, number>> = {}, out: Partial<Record<GoodId, number>> = {};
     for (const b of t.buildings) {
       const d = BUILDINGS[b.id];
       for (const [g, r, ] of d.outputs) out[g] = (out[g] ?? 0) + r;
     }
     for (const b of t.buildings) for (const [g, r] of BUILDINGS[b.id].inputs) if (!out[g] || wantedAnyway(g)) inn[g] = (inn[g] ?? 0) + r;
-    for (const g of Object.keys(t.shelf) as GoodId[]) if (!inn[g]) delete t.shelf[g];
+    for (const g of Object.keys(t.shelf) as GoodId[]) if (!inn[g]) { delete t.shelf[g]; this.wants.get(g)?.delete(t.id); }
     for (const g of Object.keys(inn) as GoodId[]) { t.shelf[g] ??= { n: 0, t: this.now, r: 0, cap: 0 }; t.shelf[g]!.cap = Math.round(inn[g]! * TOWN.shelf); }
     for (const g of Object.keys(out) as GoodId[]) { t.wait[g] ??= { n: 0, t: this.now, r: 0, cap: 0 }; t.wait[g]!.cap = Math.round(out[g]! * TOWN.waiting); }
   }
@@ -466,6 +506,7 @@ export class Sim {
   private updateTown(t: Town) {
     const now = this.now, tiny = 1e-7;
     this.counted(t);
+    if (t.closed) { t.runs = t.buildings.map(() => false); this.rates.delete(t.id); t.ver++; this.news.towns.add(t.id); return; }
     const wasPower = this.hasPower(t);
     for (const fs of [t.shelf, t.wait]) for (const g in fs) { const f = fs[g as GoodId]!; f.n = flowAt(f, now); f.t = now; f.r = 0; }
     // What the town makes itself comes straight from next door, for as long as it's being made or some is left. Its own post is all for somewhere else.
@@ -626,6 +667,7 @@ export class Sim {
       for (const t of this.trains.values()) this.carried(t);
       for (const p of this.players.values()) this.check(p);
       for (const t of this.towns.values()) {
+        if (t.site) continue;
         const before = t.fed ?? 0, ready = supplied(t);
         if (ready) this.grow(t);
         if ((t.fed ?? 0) !== before) this.news.towns.add(t.id);
@@ -1036,7 +1078,13 @@ export class Sim {
             break;
           }
           case 'through': l.via.push(this.nearest(t, this.stopsOf(this.value(t, l, s.e), t))); next(); break;
-          case 'go': if (!this.depart(t, l, this.value(t, l, s.e), s.line)) return; l.via = []; next(); break;
+          case 'go': {
+            const to = this.value(t, l, s.e);
+            this.stopsOf(to, t);
+            delete vm.vars['#gone'];
+            if (!this.depart(t, l, to, s.line)) return;
+            l.via = []; next(); break;
+          }
           case 'refuel': {
             const p = this.value(t, l, s.e);
             const e = ENGINES[t.engine];
@@ -1054,10 +1102,13 @@ export class Sim {
             return this.rest(t, l, LOAD.refuel);
           }
           case 'load': case 'unload':
+            // What was to be done at a place that has gone is left too.
+            if (vm.vars['#gone']) { next(); break; }
             if (vm.t0 < 0) { vm.t0 = this.now; this.canHandle(t, s.op, s.good, s.e); vm.from = this.aboard(t, s.good); }
             this.setState(t, s.op === 'load' ? 'loading' : 'unloading');
             return this.rest(t, l, LOAD.tick);
           case 'wait': {
+            if (vm.vars['#gone']) { next(); break; }
             if (vm.t0 < 0) vm.t0 = this.now;
             const secs = s.until ? 0 : (s.e as { v: number }).v;
             if (s.until ? this.truth(this.value(t, l, s.e, true), t) : this.now >= vm.t0 + secs - EPS) { resumed = false; next(); break; }
@@ -1079,6 +1130,11 @@ export class Sim {
           this.setState(t, 'waiting');
           return this.rest(t, l, 1);
         }
+        if (e instanceof Gone && (s.op === 'go' || s.op === 'through' || s.op === 'refuel' || s.op === 'wait' || s.op === 'test')) {
+          if (s.op === 'go') { vm.vars['#gone'] = 1; l.via = []; }
+          if (s.op === 'test') { vm.pc = s.to; l.memo.clear(); } else next();
+          continue;
+        }
         if (e instanceof Fail) return this.fail(t, l, s.line, e.message);
         throw e;
       }
@@ -1086,7 +1142,7 @@ export class Sim {
     }
     // Going through a list and finding nothing to do anywhere is no mistake. It looks again shortly.
     if (prog.steps.some(s => s.op === 'each')) { this.setState(t, 'waiting'); return this.rest(t, l, 1); }
-    this.fail(t, l, t.line, 'This loop does nothing that takes time.');
+    this.fail(t, l, t.line, vm.vars['#gone'] ? 'Every place this routine goes to has been removed.' : 'This loop does nothing that takes time.');
   }
 
   private rolling(t: Train) { return !t.stored && t.motion.x - this.head(t) > EPS; }
@@ -1239,6 +1295,18 @@ export class Sim {
   /** Towns by name. Trains ask every time they set off, and towns are only ever added and keep their names. */
   private townNames = new Map<string, number>();
   private indexed = 0;
+  /** The names of places that have been taken away, so that routines know to pass over them. */
+  gone = new Set<string>();
+  private lose(name: string) {
+    this.gone.add(name.toLowerCase());
+    if (this.gone.size > 500) this.gone.delete(this.gone.values().next().value!);
+    this.news.gone = true;
+  }
+  /** Whether a name with nothing to it belonged to a place. The names things are given as they're built count too, for worlds saved before names were kept. */
+  private wasRemoved(name: string) {
+    const n = name.trim().toLowerCase();
+    return this.gone.has(n) || /^(depot|coal stop|diesel stop|siding|yard|waypoint) \d+$| gate( \d+)?$/.test(n);
+  }
   private placeNamed(name: string): { town: number } | { stop: number } | undefined {
     const n = name.trim().toLowerCase();
     if (this.indexed !== this.towns.size) { this.townNames.clear(); for (const t of this.towns.values()) { const k = t.name.toLowerCase(); if (!this.townNames.has(k)) this.townNames.set(k, t.id); } this.indexed = this.towns.size; }
@@ -1279,6 +1347,7 @@ export class Sim {
   private listed(t: Train, names: string[]): Value[] {
     return names.flatMap((name): Value[] => {
       const p = this.placeNamed(name);
+      if (!p && this.wasRemoved(name)) return [];
       if (p && 'town' in p) return [p];
       return this.stopsOf(name, t).map(stop => ({ stop }));
     });
@@ -1292,14 +1361,14 @@ export class Sim {
   private stopsOf(v: Value, t?: Train): number[] {
     if (typeof v === 'string') {
       const p = this.placeNamed(v);
-      if (!p && / gate( \d+)?$/i.test(v)) throw new Fail(`${v} has gone, because its sheet is open. Send this train somewhere new.`);
+      if (!p && this.wasRemoved(v)) throw new Gone(`${v} has gone.`);
       if (!p) throw new Fail(`there's no place called "${v}".${guess(v, this.names())}`);
       if (t && 'stop' in p) return this.called(v, t.owner);
       v = p;
     }
     if (typeof v !== 'object') throw new Fail('that isn\'t a place.');
     if ('town' in v) return this.towns.get(v.town)!.stops;
-    if (!this.track.stops.has(v.stop)) throw new Fail('that place was removed.');
+    if (!this.track.stops.has(v.stop)) throw new Gone('that place was removed.');
     return [v.stop];
   }
   private stopOf(v: Value) { return this.stopsOf(v)[0]; }
@@ -1428,7 +1497,7 @@ export class Sim {
     if (op === 'load' && s.kind === 'platform' && !hasTime(until)) {
       const town = this.towns.get(s.of!)!;
       const fits = t.cars.flatMap(c => goodsFor(c.kind)).filter(g => !good || g === good);
-      if (!fits.some(g => town.wait[g])) throw new Fail(`${town.name} makes nothing these wagons carry.`);
+      if (!town.closed && !fits.some(g => town.wait[g])) throw new Fail(`${town.name} makes nothing these wagons carry.`);
     }
   }
   private gateRoom(s: Stop, g: GoodId) {
@@ -1500,6 +1569,8 @@ export class Sim {
             f.n = flowAt(f, this.now) + n;
             f.t = this.now;
             town.got = (town.got ?? 0) + n;
+            if (!town.site && BUILDS_WITH.includes(g)) town.built = (town.built ?? 0) + n;
+            if (town.closed) this.news.towns.add(town.id);
             const paid = this.fare(g, n, lot, town);
             sum += paid;
             this.count_(key('pay', g), paid);
@@ -1532,6 +1603,7 @@ export class Sim {
         t.recent[t.recent.length - 1] += sum;
         this.news.events.push({ k: 'pay', t: this.now, train: t.id, player: p.id, sum, good: main!, n: count, at: this.center(t) });
       }
+      if (moved && town?.closed) this.open(town);
       if (moved) this.check(p);
       if (stop.kind === 'gate' && moved) this.maybeOpen([...this.sheets.values()].find(x => cell(x.sx, x.sy) === stop.of)!);
     }
@@ -1846,7 +1918,7 @@ export class Sim {
         if (!this.cheats) return 'Cheats are off on this server';
         if (c.money) this.spend(p, -c.money);
         if (c.points) p.points += Math.floor(c.points);
-        if (c.unlock) this.give(p, EVERYTHING);
+        if (c.unlock) { this.give(p, EVERYTHING); for (const t of this.towns.values()) if (t.closed) this.force(t); }
         if (c.hurry && p.research) this.finishResearch(p);
         this.news.players.add(who);
         return;
@@ -1869,6 +1941,16 @@ export class Sim {
   private takeEdge(k: number) { this.track.removeEdge(k); this.news.edges.add(k); this.op(['-e', k]); }
   private takeSignal(at: number) { this.track.removeSignal(at); this.news.signals.add(at); this.op(['-s', at]); }
   private takeStop(s: Stop) {
+    if (s.name && s.kind !== 'decor' && s.kind !== 'substation' && !isPlatform(s)) this.lose(s.name);
+    // A train on its way there gives up on it and thinks again.
+    for (const t of this.trains.values()) if (t.goal === s.id && !t.stored) {
+      const l = this.live.get(t.id)!;
+      this.move(t, { goal: 0 });
+      t.hold = true;
+      l.memo.clear();
+      this.replan(t);
+      if (t.on && t.state !== 'flagged') this.rest(t, l, 0);
+    }
     for (const on of squaresOf(s)) this.track.cells.delete(on);
     this.track.removeStop(s.id);
     this.news.stops.add(s.id);
@@ -2074,7 +2156,7 @@ export class Sim {
   save() {
     const flat = <T,>(m: Map<unknown, T>) => [...m.values()];
     return {
-      v: 1, seed: this.seed, now: this.now, nextId: this.nextId, opened: this.opened,
+      v: 1, gone: [...this.gone], seed: this.seed, now: this.now, nextId: this.nextId, opened: this.opened,
       sheets: flat(this.sheets), towns: flat(this.towns), players: flat(this.players),
       edges: flat(this.track.edges).map(e => [e.a, e.d, e.dz, e.owner, Number(e.wire), e.cost]),
       signals: flat(this.track.signals), stops: flat(this.track.stops), cells: [...this.track.cells],
@@ -2092,6 +2174,7 @@ export class Sim {
     s.opened = d.opened;
     // Saves from before the history was kept start it from here.
     s.past = d.past ?? newPast();
+    s.gone = new Set(d.gone);
     s.minute = d.minute ?? {};
     for (const x of d.sheets) { s.sheets.set(`${x.sx},${x.sy}`, x); if (x.open) s.lay(x); }
     for (const [a, dir, dz, owner, wire, cost] of d.edges) { const e: Edge = { k: going(a, dir), a, b: step(a, dir, dz), d: dir, dz, owner, wire: !!wire, cost }; s.track.addEdge(e); s.op(['e', e]); }
@@ -2170,6 +2253,8 @@ export const holds = (has: readonly string[], kind: WagonId) => Math.round(WAGON
 class Need { q: Ask; key: string; constructor(q: Ask, key: string) { this.q = q; this.key = key; } }
 class Late {}
 class Fail extends Error {}
+/** A place that was there and has been taken away. A routine goes on without it. */
+class Gone extends Fail {}
 class Halt {}
 class Full { name: string; constructor(name: string) { this.name = name; } }
 export { TRACK, platformEnd, cellOf, nz, goingNode };

@@ -36,6 +36,8 @@ export interface Delta {
   /** The whole history, for someone arriving, and then each minute as it ends. */
   past?: Past;
   minutes?: Bucket[];
+  /** Names of places that have been taken away. */
+  gone?: string[];
   trains?: WireTrain[];
   noTrains?: number[];
   powered?: number[];

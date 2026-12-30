@@ -62,3 +62,10 @@ export function passing(s: Sim, p: Player, from: number, to: number, long = 9) {
   }
   throw new Error('no room');
 }
+/** Gives a town a coal pit of its own, as Cindermoor had before pits stood by themselves. */
+export function dig(s: Sim, name: string) {
+  const t = town(s, name), inside = s as unknown as Record<'setFlows' | 'index' | 'updateTown', (x: typeof t) => void>;
+  t.buildings.push({ id: 'coalpit', x: 0, y: 0, w: 2, h: 2, turn: 0, look: 0 });
+  inside.setFlows(t); inside.index(t); inside.updateTown(t);
+  t.wait.coal!.n = t.wait.coal!.cap;
+}

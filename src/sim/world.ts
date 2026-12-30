@@ -4,7 +4,9 @@ import { hash } from './grid.ts';
 import type { Rect, Shaped } from './terrain.ts';
 
 export interface Placed { id: BuildingId; x: number; y: number; w: number; h: number; /** Which way the front looks: 0 down the screen, then clockwise. */ turn: number; look: number }
-export interface TownPlan { name: string; x: number; y: number; along: 0 | 2; length: number; buildings: Placed[] }
+export interface TownPlan { name: string; x: number; y: number; along: 0 | 2; length: number; buildings: Placed[];
+  /** An industry standing on its own, and what it takes to open it. */
+  site?: BuildingId; need?: Partial<Record<GoodId, number>> }
 export interface Sheet {
   sx: number;
   sy: number;

@@ -1,4 +1,5 @@
 /** One world being played: the table, what the pointer and keys do, and everything that happens on it. */
+import { added, stage } from '../sim/growth.ts';
 import { BUILDINGS, ENGINES, GOODS, LIVERIES, SHEET, type EngineId, type GoodId } from '../sim/data.ts';
 import { LOCKS, MILESTONE, station } from '../sim/progress.ts';
 import { cell, nx, ny, nz } from '../sim/grid.ts';
@@ -147,7 +148,7 @@ export class Game {
     const goods = (good: GoodId | '', there: object) => (good ? good in there : Object.keys(there).length > 0);
     for (const t of w.towns.values()) {
       if (need?.refuel || (need?.load !== undefined && !goods(need.load, t.wait)) || (need?.unload !== undefined && need.unload !== 'passengers' && !goods(need.unload, t.shelf))) continue;
-      out.push({ name: t.name, kind: t.buildings.find(b => b.id !== 'houses' && b.id !== 'post' && b.id !== 'cottage')?.id ?? t.buildings[0]?.id ?? 'houses' });
+      out.push({ name: t.name, kind: t.buildings.find(b => b.id !== 'houses' && b.id !== 'post' && !added(b.id))?.id ?? t.buildings[0]?.id ?? 'houses' });
     }
     for (const s of w.track.stops.values()) {
       if (!s.name || ['platform', 'substation'].includes(s.kind) || (s.owner !== w.you && s.kind !== 'gate') || out.some(o => o.name === s.name)) continue;
@@ -208,9 +209,17 @@ export class Game {
     const { world: w, feel, scene } = this;
     w.on('track', () => { if (this.tools.tool === 'signals' || this.busyView) this.stale = true; if (this.tools.tool !== 'look') scene.track.xray(true); });
     w.on('land', () => this.tools.stale_());
+    // What each town had grown into when last looked at, to say when it moves up.
+    const stages = new Map([...w.towns.values()].map(t => [t.id, stage(t)]));
+    w.on('town', t => {
+      const at = stage(t), was = stages.get(t.id);
+      stages.set(t.id, at);
+      if (was && at > was) this.hud.note(`${t.name} is now a ${at === 2 ? 'village' : 'town'}`, true, () => this.flyTo({ k: 'town', id: t.id }));
+    });
     w.on('grew', ({ town, i }) => {
       const b = town.buildings[i];
       scene.places.pop(`b${town.id}.${i}`);
+      this.hud.note(b.id === 'garden' ? `${town.name} has planted a garden` : `${town.name} has built a ${BUILDINGS[b.id].name.toLowerCase()}`, true, () => this.flyTo({ k: 'town', id: town.id }));
       feel.play('land', 'small', { x: b.x + 0.5, z: b.y + 0.5 }, { sound: 'done', mine: false, colours: ['liner', 'grass', 'bone'] });
     });
     w.on('town', t => { if (this.known.has(t.id)) return; this.known.add(t.id); this.arrive(t); });
@@ -220,7 +229,7 @@ export class Game {
       this.host.sound.at('sheet', Math.max(0.35, Math.min(1, 120 / Math.max(60, Math.hypot(x - v.cx, z - v.cz)))));
       if (!setting<boolean>('calm') && !this.press) v.fly(x, z, Math.max(120, Math.min(v.far, 170)), 1.2);
       scene.popSheet(sheet.sx, sheet.sy, 1.45);
-      setTimeout(() => { feel.play('land', 'large', { x, z }, { mine: true, colours: ['liner', 'grass', 'bone', 'gold'] }); const l = [...w.towns.values()].filter(t => t.sx === sheet.sx && t.sy === sheet.sy); this.hud.ribbon(l.map(t => t.name).join(' and ') || 'A new sheet', l.flatMap(t => t.buildings.map(b => b.id)).filter((b, i, a) => b !== 'houses' && b !== 'cottage' && a.indexOf(b) === i)); }, 1450);
+      setTimeout(() => { feel.play('land', 'large', { x, z }, { mine: true, colours: ['liner', 'grass', 'bone', 'gold'] }); const l = [...w.towns.values()].filter(t => t.sx === sheet.sx && t.sy === sheet.sy); this.hud.ribbon(l.map(t => t.name).join(' and ') || 'A new sheet', l.flatMap(t => t.buildings.map(b => b.id)).filter((b, i, a) => b !== 'houses' && !added(b) && a.indexOf(b) === i)); }, 1450);
       if (this.chosen?.k === 'sheet' && this.chosen.id === `${sheet.sx},${sheet.sy}`) this.choose();
     });
     w.on('gone', t => { if (this.chosen?.k === 'train' && this.chosen.id === t.id) this.choose(); });
@@ -243,19 +252,23 @@ export class Game {
         feel.play('cargo', 'tiny', { x: on[0], z: on[2] }, { sound: 'cargo', gap: 200 });
       } else if (e.k === 'milestone') {
         const m = MILESTONE[e.id];
-        if (m && e.player === w.you) this.hud.sticker(m);
-        else if (m) this.toast(`${w.players.get(e.player)?.name ?? 'Someone'} reached a milestone: ${m.family.name}`);
+        if (m && e.player === w.you) { this.hud.sticker(m); this.hud.note(`You reached a milestone: ${m.family.name}`, true, () => this.hud.book()); }
+        else if (m) this.hud.note(`${w.players.get(e.player)?.name ?? 'Someone'} reached a milestone: ${m.family.name}`);
       } else if (e.k === 'researched') {
         const s = station(e.what);
-        if (s && e.player === w.you) { this.hud.toast(`${s.name} is yours`, false, () => this.hud.research()); feel.play('researched', 'small', undefined, { sound: 'done', mine: false, burst: { x: innerWidth / 2, y: innerHeight * 0.22 } }); }
+        if (s && e.player === w.you) { this.hud.toast(`${s.name} is yours`, false, () => this.hud.research()); this.hud.note(`Research finished: ${s.name}`, true, () => this.hud.research()); feel.play('researched', 'small', undefined, { sound: 'done', mine: false, burst: { x: innerWidth / 2, y: innerHeight * 0.22 } }); }
+      } else if (e.k === 'opened') {
+        const t = w.towns.get(e.town);
+        if (t) { this.hud.note(`${t.name} is open`, true, () => this.flyTo({ k: 'town', id: t.id })); this.scene.places.pop(`b${t.id}.0`); feel.play('researched', 'small', { x: t.x, z: t.y }, { sound: 'done', mine: false }); }
       } else if (e.k === 'wanted') {
         const t = w.towns.get(e.town);
-        if (t) { this.hud.toast(`${t.name} has a special order: ${e.n} ${GOODS[e.good].name.toLowerCase()}`, false, () => this.choose({ k: 'town', id: t.id })); feel.play('chat', 'tiny', { x: t.x, z: t.y }, { sound: 'chat', mine: false }); }
+        if (t) { this.hud.note(`${t.name} has a special order: ${e.n} ${GOODS[e.good].name.toLowerCase()}`, false, () => { this.choose({ k: 'town', id: t.id }); this.flyTo({ k: 'town', id: t.id }); }); feel.play('chat', 'tiny', { x: t.x, z: t.y }, { sound: 'chat', mine: false }); }
       } else if (e.k === 'filled') {
         const t = w.towns.get(e.town), mine = e.shares.find(([p]) => p === w.you);
-        if (t) { this.hud.toast(mine ? `${t.name} says thank you: a bonus of ${money(mine[1])}` : `${t.name}'s special order was filled`, false, () => this.flyTo({ k: 'town', id: t.id })); feel.play('researched', 'small', { x: t.x, z: t.y }, { sound: 'done', mine: !!mine }); }
+        if (t) { this.hud.note(`${t.name}'s special order for ${GOODS[e.good].name.toLowerCase()} is complete${mine ? `. Your bonus is ${money(mine[1])}` : ''}`, true, () => this.flyTo({ k: 'town', id: t.id })); this.tags.done(t.id); feel.play('researched', 'small', { x: t.x, z: t.y }, { sound: 'done', mine: !!mine }); }
       } else if (e.k === 'jam') {
         const t = e.trains.map(i => w.trains.get(i)).find(q => q && w.mine(q));
+        if (t) this.hud.note(`${e.trains.length} trains got stuck waiting for each other`, false, () => { this.choose({ k: 'train', id: t.id }); this.flyTo({ k: 'train', id: t.id }); });
         if (t) this.hud.toast(`${e.trains.length} trains are waiting for each other in a ring`, true, () => { this.choose({ k: 'train', id: t.id }); this.flyTo({ k: 'train', id: t.id }); });
       } else if (e.k === 'lift') feel.play('lift', 'small', { x: e.at[0], z: e.at[1] }, { sound: 'remove', mine: true });
     });

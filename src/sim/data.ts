@@ -2,7 +2,7 @@
 
 export type GoodId =
   | 'passengers' | 'mail' | 'coal' | 'logs' | 'planks' | 'grain' | 'flour' | 'bread'
-  | 'ore' | 'steel' | 'furniture' | 'tools' | 'oil' | 'diesel' | 'parts';
+  | 'ore' | 'steel' | 'furniture' | 'tools' | 'oil' | 'diesel' | 'parts' | 'stone';
 export type WagonId = 'coach' | 'mailvan' | 'hopper' | 'flat' | 'boxcar' | 'tanker';
 export type EngineId = 'steam1' | 'steam2' | 'diesel' | 'diesel2' | 'electric';
 export type SignalKind = 'block' | 'chain' | 'priority';
@@ -47,6 +47,7 @@ export const GOODS: Record<GoodId, Good> = {
   oil: { name: 'Crude oil', wagon: 'tanker', value: 0.78, keeps: 240, colour: '#1e1a22' },
   diesel: { name: 'Diesel', wagon: 'tanker', value: 1.32, keeps: 240, colour: '#d29a36' },
   parts: { name: 'Machine parts', wagon: 'boxcar', value: 2.52, keeps: 240, colour: '#85878a' },
+  stone: { name: 'Stone', wagon: 'hopper', value: 0.69, keeps: 240, colour: '#9a978c' },
 };
 export const GOOD_IDS = Object.keys(GOODS) as GoodId[];
 
@@ -108,11 +109,21 @@ export interface Building {
 }
 export type BuildingId =
   | 'houses' | 'post' | 'coalpit' | 'forester' | 'sawmill' | 'farm' | 'mill' | 'bakery' | 'ironmine' | 'steelworks'
-  | 'furnitureworks' | 'toolworks' | 'derrick' | 'refinery' | 'engineworks' | 'powerstation' | 'cottage';
+  | 'furnitureworks' | 'toolworks' | 'derrick' | 'refinery' | 'engineworks' | 'powerstation' | 'cottage'
+  | 'quarry' | 'terrace' | 'shop' | 'inn' | 'townhouse' | 'chapel' | 'townhall' | 'garden';
 export const BUILDINGS: Record<BuildingId, Building> = {
   houses: { name: 'Houses', inputs: [['passengers', 30, 'wants'], ['bread', 10, 'wants'], ['furniture', 6, 'wants'], ['mail', 7, 'wants']], outputs: [['passengers', 26]], ring: 0, size: [4, 2] },
   /** Added one at a time as a town grows. Its ring keeps it out of the trades a new sheet is given. */
-  cottage: { name: 'New house', inputs: [['passengers', 8, 'wants'], ['bread', 3, 'wants'], ['furniture', 2, 'wants'], ['mail', 2, 'wants']], outputs: [['passengers', 7]], ring: 99, size: [2, 2] },
+  cottage: { name: 'Cottage', inputs: [['passengers', 4, 'wants'], ['bread', 1, 'wants'], ['mail', 1, 'wants'], ['planks', 2, 'wants'], ['stone', 2, 'wants']], outputs: [['passengers', 4]], ring: 99, size: [2, 2] },
+  // A village builds these, and a town the ones after.
+  terrace: { name: 'Terrace', inputs: [['passengers', 5, 'wants'], ['bread', 1.5, 'wants'], ['furniture', 1, 'wants']], outputs: [['passengers', 5]], ring: 99, size: [2, 2] },
+  shop: { name: 'Shop', inputs: [['bread', 2, 'wants'], ['furniture', 1, 'wants'], ['tools', 1, 'wants']], outputs: [['mail', 2]], ring: 99, size: [2, 2] },
+  inn: { name: 'Inn', inputs: [['passengers', 4, 'wants'], ['bread', 2, 'wants']], outputs: [['passengers', 4]], ring: 99, size: [2, 2] },
+  townhouse: { name: 'Town house', inputs: [['passengers', 7, 'wants'], ['bread', 2, 'wants'], ['furniture', 1.5, 'wants'], ['stone', 1, 'wants']], outputs: [['passengers', 7]], ring: 99, size: [2, 2] },
+  chapel: { name: 'Chapel', inputs: [['passengers', 4, 'wants'], ['stone', 1, 'wants']], outputs: [['passengers', 3]], ring: 99, size: [2, 2] },
+  townhall: { name: 'Town hall', inputs: [['mail', 4, 'wants'], ['planks', 1, 'wants'], ['stone', 1, 'wants']], outputs: [['mail', 4]], ring: 99, size: [2, 2] },
+  garden: { name: 'Garden', inputs: [], outputs: [], ring: 99, size: [2, 2] },
+  quarry: { name: 'Stoneworks', inputs: [['tools', 3, 'boost']], outputs: [['stone', 40]], ring: 0, size: [3, 2] },
   post: { name: 'Post office', inputs: [], outputs: [['mail', 14]], ring: 0, size: [2, 2] },
   coalpit: { name: 'Coal pit', inputs: [['tools', 3, 'boost']], outputs: [['coal', 40]], ring: 0, size: [2, 2] },
   forester: { name: 'Forester', inputs: [], outputs: [['logs', 36]], ring: 0, size: [2, 2] },
@@ -139,10 +150,28 @@ export const TOWN = {
   boost: 1.5,
 };
 /**
- * A town that's kept supplied builds a house at a time, and never loses one. A minute is a good one when trains bring
- * `need` goods of any kind, plus `each` for every house already added. What's over carries on for a while.
+ * A town that's kept supplied builds a little at a time, and never loses any of it. A minute is a good one when trains
+ * bring `need` goods of any kind, more for every building already added, up to `top`. What's over carries on for a while.
+ * It starts as a hamlet. With enough buildings, and enough planks and stone brought to build with, it becomes a village
+ * and then a town, which put up bigger things.
  */
-export const GROWTH = { need: 15, each: 3, /** Good minutes for the first house. */ minutes: 5, /** Added for each one after. */ longer: 2, most: 8 };
+export const GROWTH = { need: 15, each: 2, top: 60, /** Good minutes for each building, one more for every `slower` there are. */ minutes: 3, slower: 6, most: 40,
+  village: { added: 6, built: 40 }, town: { added: 16, built: 150 } };
+/** Goods that count towards what a town has to build with. */
+export const BUILDS_WITH: GoodId[] = ['planks', 'stone'];
+/** What an industry standing on its own is called, after the name of its place. */
+export const SITES: Partial<Record<BuildingId, string>> = {
+  coalpit: 'Pit', forester: 'Woods', sawmill: 'Sawmill', quarry: 'Quarry', farm: 'Farm', mill: 'Mill', bakery: 'Bakery', ironmine: 'Mine',
+  steelworks: 'Steelworks', furnitureworks: 'Workshop', toolworks: 'Toolworks', derrick: 'Wells', refinery: 'Refinery', engineworks: 'Engineworks', powerstation: 'Power',
+};
+/**
+ * What has to be brought to an industry before it opens: people to work it, and for one that works on something, some of
+ * that too. Further out asks more.
+ */
+export function siteNeed(id: BuildingId, ring: number): Partial<Record<GoodId, number>> {
+  const r = Math.max(1, ring), input = BUILDINGS[id].inputs.find(x => x[2] === 'needs')?.[0];
+  return input ? { passengers: 10 + 10 * r, [input]: 20 + 10 * r } : { passengers: 30 + 20 * r };
+}
 /**
  * Now and then a town with track to it pins up a special order. Filling it pays a bonus on top of the usual money and puts
  * something pretty up in the town. Leaving it costs nothing. Times are in seconds.

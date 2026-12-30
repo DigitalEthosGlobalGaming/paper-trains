@@ -56,17 +56,22 @@ export class Paper {
   private bright = 1;
   private surface?: { id: number; wide: number; high: number; tinted: boolean };
   private sf: number[] = [];
+  /** Set for a place that isn’t open yet: its colours go flat and nothing in it lights up. */
+  dull = false;
   height = 0;
   constructor(detail = 0) { this.detail = detail; }
 
   /** The colour for whatever comes next. `livery` takes the owner's. */
-  col(c: Colour | 'livery', bright = 1) { this.surface = undefined; this.bright = bright; if (c === 'livery') { this.own = 1; this.colour = [0.6, 0.6, 0.6]; } else { this.own = 0; this.colour = rgb(c); } return this; }
+  col(c: Colour | 'livery', bright = 1) { this.surface = undefined; this.bright = bright; if (c === 'livery') { this.own = 1; this.colour = [0.6, 0.6, 0.6]; } else { this.own = 0; this.colour = rgb(c); }
+    if (this.dull) { const [r, g, b] = this.colour, l = r * 0.3 + g * 0.6 + b * 0.1, k = (v: number, to: number) => v + (l * to - v) * 0.72; this.colour = [k(r, 1.07), k(g, 1), k(b, 0.9)]; }
+    return this;
+  }
   use(s: Skin) { this.skin = s; return this; }
   /**
    * Covers what comes next in brick, tiles or the like, until the next colour. It comes in the swatch's own colours, or
    * `tinted`, in the colour just chosen.
    */
-  surf(name: Surface | undefined, tinted = false) { this.surface = name ? { ...SURFACES[name], tinted: tinted || this.own === 1 } : undefined; return this; }
+  surf(name: Surface | undefined, tinted = false) { this.surface = name ? { ...SURFACES[name], tinted: tinted || this.own === 1 || this.dull } : undefined; return this; }
   /** Only drawn close up. */
   fine(f: () => void) { if (!this.detail) f(); return this; }
   at(x: number, y: number, z: number, f: () => void, yaw = 0, pitch = 0, roll = 0, s = 1) {
@@ -87,7 +92,7 @@ export class Paper {
   piece(full: number, f: () => void) { const was = this.shown; this.shown = full; f(); this.shown = was; return this; }
 
   /** Whatever's drawn here shines after dark. */
-  lit(f: () => void) { const was = this.glows; this.glows = 1; f(); this.glows = was; return this; }
+  lit(f: () => void) { const was = this.glows; this.glows = this.dull ? 0 : 1; f(); this.glows = was; return this; }
 
   /** A flat cut-out. Corners go round it either way, and `middle` is a point on the inner side. */
   face(pts: V[], middle?: V) {

@@ -25,6 +25,7 @@ export const CARGO_MODELS: Record<GoodId, Recipe> = {
   mail(p) { for (let i = 0; i < 8; i++) p.piece(i / 8, () => p.at(-0.27 + (i % 4) * 0.18, 0.2 + Math.floor(i / 4) * 0.09, 0, () => { p.col(i % 3 ? 'bone' : 'cream').box(0.16, 0.08, 0.36); p.col('brick').box(0.03, 0.01, 0.03, 0, 0.08, 0.06); }, (i % 3) * 0.12)); },
   coal: p => lumps(p, 'ink', 1),
   ore: p => lumps(p, 'rust', 2),
+  stone: p => lumps(p, 'liner', 3),
   grain(p) {
     p.col('gold').loft([[[-0.38, 0.38, -0.2], [0.38, 0.38, -0.2], [0.38, 0.38, 0.2], [-0.38, 0.38, 0.2]], [[-0.2, 0.55, -0.05], [0.2, 0.55, -0.05], [0.2, 0.55, 0.05], [-0.2, 0.55, 0.05]]]);
     p.fine(() => { for (let i = 0; i < 14; i++) { const h = (k: number) => { const x = Math.sin(i * 77.7 + k * 13.3) * 4871.3; return x - Math.floor(x); }; p.at(-0.3 + h(1) * 0.6, 0.45 + h(2) * 0.08, -0.13 + h(3) * 0.26, () => p.col(i % 2 ? 'brass' : 'bone').box(0.05, 0.01, 0.035), h(4) * 6, h(5)); } });

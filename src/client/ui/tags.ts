@@ -30,6 +30,9 @@ export class Tags {
     e.style.visibility = on ? 'visible' : 'hidden';
     return on ? ([px, py] as const) : undefined;
   }
+  /** A tick over a town for a while, when its special order is done. */
+  done(id: number) { this.finished.set(id, performance.now() + 6000); }
+  private finished = new Map<number, number>();
   /** Money earned by a train, counted up on one tag until it's done unloading. */
   pay(train: number, sum: number, mine: boolean) {
     if (!mine && !setting<boolean>('coins')) return;
@@ -75,11 +78,16 @@ export class Tags {
       if (slow || fresh || turned) {
         const wants = (Object.keys(t.shelf) as GoodId[]).map(g => { const f = w.flow(t, 'shelf', g); return { g, part: f.cap ? f.n / f.cap : 1 }; }), has = (Object.keys(t.wait) as GoodId[]).map(g => ({ g, n: Math.floor(w.flow(t, 'wait', g).n) }));
         const all = show === 'always' || (show === 'near' && v.cfar < 95), few = show !== 'never' && v.cfar < 330;
-        const l = all ? wants : few ? wants.filter(x => x.part < 0.12).slice(0, v.cfar > 210 ? 2 : 4) : [];
+        const l = t.closed ? [] : all ? wants : few ? wants.filter(x => x.part < 0.12).slice(0, v.cfar > 210 ? 2 : 4) : [];
+        // A closed industry says what will open it.
+        const shut = t.closed ? (Object.keys(t.shelf) as GoodId[]).map(g => ({ g, n: Math.floor(w.flow(t, 'shelf', g).n), of: t.shelf[g]!.cap })) : [];
         const asked = show === 'never' ? [] : (t.orders ?? []).filter(o => o.till > w.now);
-        fill(tag.e, `${asked.map(o => o.good + o.got).join()}${t.name}${all}${l.map(x => x.g + Math.round(x.part * 12))}${stock ? has.map(x => x.g + x.n) : ''}`, () => [
+        const thanks = (this.finished.get(t.id) ?? 0) > now;
+        fill(tag.e, `${shut.map(x => x.g + x.n)}${thanks}${asked.map(o => o.good + o.got).join()}${t.name}${all}${l.map(x => x.g + Math.round(x.part * 12))}${stock ? has.map(x => x.g + x.n) : ''}`, () => [
           span('name', t.name),
-          asked.length > 0 && div('pinned', ...asked.map(o => span('n', pic(picture(o.good), `Special order: ${GOODS[o.good].name}`), `${Math.floor(o.got)}/${o.n}`))),
+          shut.length > 0 && div('pinned shut', span('n', 'Closed'), ...shut.map(x => span('n', pic(picture(x.g), GOODS[x.g].name), `${Math.min(x.n, x.of)}/${x.of}`))),
+          thanks && div('pinned done', '✓ Order complete'),
+          !thanks && asked.length > 0 && div('pinned', ...asked.map(o => span('n', pic(picture(o.good), `Special order: ${GOODS[o.good].name}`), `${Math.floor(o.got)}/${o.n}`))),
           l.length > 0 && div('orders', ...l.map(x => { const b = el('i'); b.style.height = `${Math.round(Math.min(1, x.part) * 100)}%`; return div(`order${x.part < 0.12 ? ' droop' : x.part > 0.85 ? ' full' : ''}`, b, pic(picture(x.g), GOODS[x.g].name)); })),
           stock && has.length > 0 && div('has', ...has.map(x => span('n', pic(picture(x.g), GOODS[x.g].name), String(x.n)))),
         ]);

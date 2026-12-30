@@ -249,10 +249,12 @@ export class PlaceView {
 
   private town(t: Town, dt: number, distance: number, chosen = false) {
     const w = this.world;
+    // An industry that hasn't been opened yet stands still behind its fence.
+    const shut = !!t.closed;
     t.buildings.forEach((b, i) => {
-      const name = `b${t.id}.${i}`, look = b.id === 'houses' || b.id === 'cottage' ? b.look : 0, on = t.runs[i] ?? true;
+      const name = `b${t.id}.${i}`, look = b.id === 'houses' || b.id === 'cottage' ? b.look : 0, on = !shut && (t.runs[i] ?? true);
       const p = this.phase(name, on, SPEED[b.id] ?? 1, dt);
-      this.townBatch(building(b.id, look, version(b.x, b.y)), distance).push(b.x + (b.w - 1) / 2, 0, b.y + (b.h - 1) / 2, (b.turn * Math.PI) / 2, this.tints[0], p.p, p.on, 1, this.popped(name, 1.1));
+      this.townBatch(building(b.id, look, version(b.x, b.y), shut), distance).push(b.x + (b.w - 1) / 2, 0, b.y + (b.h - 1) / 2, (b.turn * Math.PI) / 2, this.tints[0], p.p, p.on, 1, this.popped(name, 1.1));
       if (on && distance < 90 && Math.random() < dt * 1.3) this.fume(b.id, b.x + (b.w - 1) / 2, b.y + (b.h - 1) / 2, b.turn);
     });
     // The island between the platforms runs along x, or down the board.

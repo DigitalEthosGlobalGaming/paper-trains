@@ -18,6 +18,8 @@ const S = SHEET.size;
 /** How far off, at usual detail, they're full size, and how far off the last of them has gone. */
 const FULL = 58, GONE = 74;
 const WALK = 0.3;
+/** How many live in each kind of home. */
+const FOLK: Record<string, number> = { houses: 3, cottage: 2, terrace: 3, townhouse: 3, shop: 1, inn: 2 };
 
 const ball = (p: Paper, r: number, y: number, x = 0, z = 0) => p.stack(8, [[r * 0.55, -r], [r, -r * 0.35], [r, r * 0.35], [r * 0.55, r]], x, y, z);
 /** A peg: a coat in the colour it's given, a round head, and now and then something on it. Looks along +x. */
@@ -113,8 +115,9 @@ export class LivesView {
   }
   private people(t: Town, dt: number, shown: number) {
     t.buildings.forEach((b, i) => {
-      if (b.id !== 'houses' && b.id !== 'cottage') return;
-      const key = `${t.id}.${i}.${b.x}.${b.y}`, many = b.id === 'cottage' ? 2 : 3;
+      const many = FOLK[b.id];
+      if (!many) return;
+      const key = `${t.id}.${i}.${b.x}.${b.y}`;
       let list = this.folk.get(key);
       if (!list) this.folk.set(key, (list = []));
       while (list.length < many) {
@@ -206,7 +209,7 @@ export class LivesView {
   private sheep(t: Town, shown: number) {
     const w = this.world;
     for (const b of t.buildings) {
-      if (b.id !== 'farm') continue;
+      if (b.id !== 'farm' || t.closed) continue;
       // The squares round the farm that are open grass, the ones furthest from the line first.
       const field: [number, number, number][] = [];
       for (let x = b.x - 1; x <= b.x + b.w; x++) for (let y = b.y - 1; y <= b.y + b.h; y++) {

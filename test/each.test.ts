@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { compile, readLine, writeLine, type Line } from '../src/sim/routine.ts';
-import { firstLine, must, nodeOnLine } from './helpers.ts';
+import { firstLine, must, nodeOnLine, dig } from './helpers.ts';
 
 /** A first line with three coal stops along it, all called "coal", holding this much. */
 function coalLine(held: number[]) {
   const g = firstLine(), { s, p } = g;
   p.has.push('fuel', 'if', 'each');
+  dig(s, 'Cindermoor');
   const stops = [5, 25, 45].map((from, i) => {
     const n = nodeOnLine(s, p, from, true), { id } = must(s, p, { k: 'stop', kind: 'fuel', node: n.node, dir: n.side }) as { id: number };
     must(s, p, { k: 'rename', what: 'stop', id, name: 'coal' });

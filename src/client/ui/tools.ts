@@ -1,4 +1,5 @@
 /** What the pointer does: laying track, placing signals and buildings, copying, clearing away, and choosing things to look at. */
+import { added } from '../../sim/growth.ts';
 import * as T from 'three';
 import { COSTS, DECOR_IDS, PAY, SHEET, TERRAIN, type DecorId, type SignalKind, type StopKind } from '../../sim/data.ts';
 import { back, cell, cellOf, DX, DY, going, goingDir, goingNode, node, nx, ny, nz, step, turn } from '../../sim/grid.ts';
@@ -227,7 +228,7 @@ export class Tools {
     const box = (x0: number, z0: number, x1: number, z1: number, high: number, what: { town?: number; gate?: Stop }, base = 0) => { const d = scene.view.hits(px, py, x0, base - 0.1, z0, x1, base + high, z1); if (d !== undefined && d < least) { least = d; best = what; } };
     for (const t of w.towns.values()) {
       if (Math.abs(t.x - at.x) > 24 || Math.abs(t.y - at.z) > 24) continue;
-      for (const b of t.buildings) box(b.x - 0.4, b.y - 0.4, b.x + b.w - 0.6, b.y + b.h - 0.6, b.id === 'houses' || b.id === 'cottage' ? 0.9 : 1.3, { town: t.id });
+      for (const b of t.buildings) box(b.x - 0.4, b.y - 0.4, b.x + b.w - 0.6, b.y + b.h - 0.6, b.id === 'houses' || added(b.id) ? 0.9 : 1.3, { town: t.id });
       // The station down the middle, between its two platforms.
       const x = t.along ? t.x : t.x - t.length / 2, z = t.along ? t.y - t.length / 2 : t.y;
       if (t.along) box(x - 0.5, z - 0.2, x + 0.5, z + t.length + 0.2, 1, { town: t.id }); else box(x - 0.2, z - 0.5, x + t.length + 0.2, z + 0.5, 1, { town: t.id });

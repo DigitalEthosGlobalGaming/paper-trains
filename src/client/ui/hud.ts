@@ -28,7 +28,8 @@ export class Hud {
   readonly root = div('hud');
   readonly left = div('top-left');
   private purse = span('sum'); private points = span('points'); private rate = span('rate'); private warnings = div('warnings');
-  private tray = div('tray'); private options = div('options');
+  private tray = div('tray'); private corner = div('tray corner'); private options = div('options');
+  private earlier = button('Messages', () => this.talk.classList.toggle('open'), 'earlier', { title: 'Show earlier messages', 'aria-pressed': 'false' });
   private toasts = div('toasts'); private saying = div('saying'); private busyKey = div('use-key'); private busyButton!: HTMLButtonElement; private log = div('log'); private big = div('big');
   private speed = div('speed');
   private stage = div('stage-cards');
@@ -54,17 +55,16 @@ export class Hud {
     for (const [t, name, image] of TRAY) {
       const b = button('', () => game.act(t), `slot-btn${t === 'remove' ? ' brick' : ''}`, { 'data-tool': t, title: name });
       b.append(image ? pic(picture(image)) : el('i', { className: icon('close') }), span('name', name), span('key', ''));
-      this.tray.append(b);
+      // Taking things away, and taking copies of them, live apart in the corner.
+      (t === 'copy' || t === 'remove' ? this.corner : this.tray).append(b);
     }
-    const undo = button('', () => void game.undo(), 'slot-btn', { title: 'Undo (Ctrl+Z)' });
-    undo.append(svg('M9 5 4 10l5 5M4 10h9a5 5 0 0 1 0 10h-3'), span('name', 'Undo'));
-    this.tray.append(undo);
     const form = el('form', { className: 'say', onsubmit: (e: Event) => { e.preventDefault(); const t = this.input.value.trim(); if (t) game.world.say({ k: 'chat', text: t }); this.input.value = ''; this.input.blur(); } }, this.input);
     this.input.onkeydown = e => { e.stopPropagation(); if (e.key === 'Escape') this.input.blur(); };
-    const talk = this.talk = div('talk', this.log, form);
-    talk.hidden = !game.mates;
-    this.root.append(this.left, right, talk, div('bottom', this.options, this.tray), versionTag(() => this.news()), this.saying, this.busyKey, this.toasts, this.speed, this.big, this.stage);
-    onSetting(() => { this.root.style.setProperty('zoom', String(setting('uiScale') / 100)); for (const b of this.tray.querySelectorAll<HTMLElement>('[data-tool]')) b.querySelector('.key')!.textContent = keyName(keyOf(b.dataset.tool!)); });
+    const talk = this.talk = div('talk', this.log, this.earlier, form);
+    form.hidden = !game.mates;
+    this.earlier.hidden = true;
+    this.root.append(this.left, right, talk, div('bottom', this.options, this.tray), this.corner, versionTag(() => this.news()), this.saying, this.busyKey, this.toasts, this.speed, this.big, this.stage);
+    onSetting(() => { this.root.style.setProperty('zoom', String(setting('uiScale') / 100)); for (const b of this.root.querySelectorAll<HTMLElement>('.tray [data-tool]')) b.querySelector('.key')!.textContent = keyName(keyOf(b.dataset.tool!)); });
     this.shown = game.world.money;
     this.refresh();
   }
@@ -89,7 +89,16 @@ export class Hud {
   chat(who: number, text: string) {
     const p = this.game.world.players.get(who), e = div('line', span('who', p?.name ?? 'Someone'), text);
     e.style.setProperty('--livery', LIVERIES[p?.livery ?? 0]);
+    this.line(e);
+  }
+  /** Something that has happened, kept with the chat. `act` goes and looks at it. */
+  note(text: string, good = false, act?: () => void) {
+    const cls = `line ${good ? 'said-done' : 'said'}`;
+    this.line(act ? button(text, act, `${cls} look`, { title: 'Show me' }) : div(cls, text));
+  }
+  private line(e: HTMLElement) {
     this.log.append(e); this.log.scrollTop = 1e6;
+    this.earlier.hidden = false;
     while (this.log.children.length > 60) this.log.firstChild!.remove();
     setTimeout(() => e.classList.add('old'), 12000);
   }
@@ -133,13 +142,13 @@ export class Hud {
   refresh() {
     const { world: w, tools: t } = this.game, me = w.me;
     if (!me) return;
-    this.talk.hidden = !this.game.mates;
+    this.input.form!.hidden = !this.game.mates;
     const income = me.income.slice(-4, -1), mean = income.length ? income.reduce((a, b) => a + b, 0) / income.length : 0;
     this.rate.textContent = income.length ? `${mean >= 0 ? '+' : ''}${money(mean)} a minute` : '';
     let low = 0, flagged = 0;
     for (const x of w.trains.values()) if (w.mine(x)) { if (this.passes(x, 'fuel')) low++; if (x.flag) flagged++; }
     fill(this.warnings, `${low},${flagged}`, () => [low > 0 && this.warn(picture('coalstop'), `${low} low on fuel`, 'fuel'), flagged > 0 && this.warn(picture('flag'), `${flagged} flagged`, 'flagged')]);
-    for (const b of this.tray.querySelectorAll<HTMLElement>('[data-tool]')) {
+    for (const b of this.root.querySelectorAll<HTMLElement>('.tray [data-tool]')) {
       const id = b.dataset.tool as Tool, on = t.tool === id || (id === 'copy' && t.tool === 'paste'), lock = (id === 'land' && !w.has('terraform') && 'terraform') || (id === 'wires' && !w.has('wire') && 'wire') || (id === 'signals' && !w.has('block') && 'block') || '';
       b.setAttribute('aria-pressed', String(on)); b.classList.toggle('locked', !!lock);
       b.title = lock ? this.game.lockText(lock) : b.querySelector('.name')!.textContent!;

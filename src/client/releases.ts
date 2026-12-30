@@ -5,6 +5,29 @@
 export interface Release { version: string; date: string; name: string; notes: string[] }
 export const RELEASES: Release[] = [
   {
+    version: '0.30', date: '30 December 2026', name: 'Industries and towns',
+    notes: [
+      'Industries now stand out on their own, away from the towns: coal pits, woods, stoneworks, farms, mines and more.',
+      'They start closed, fenced off with a padlock. Bring one what it asks for and it opens.',
+      'In a new world, coal comes from Sootwell Pit. Bring it some passengers to open it.',
+      'Stone is new.',
+      'Towns grow much further: from a hamlet to a village to a town, with terraces, shops, inns, town houses, chapels, town halls and gardens.',
+      'Bring planks or stone to help a town build.',
+      'Worlds you’ve already started keep their towns as they are, and grow the new way.',
+    ],
+  },
+  {
+    version: '0.29', date: '30 December 2026', name: 'News corner',
+    notes: [
+      'News now collects in the bottom left, with the chat: special orders, when they’re done, new houses and more. Press one to go and look.',
+      'Special orders no longer pop up. They sit over the town that wants them.',
+      'Copy and Remove have moved to the bottom right. Undo is still on Ctrl+Z.',
+      'Trains pass over a place that has been removed and carry on with their routine.',
+      'Tidied up the numbers on the building buttons.',
+      'Typing in a routine card is no longer interrupted when the train moves on to its next step.',
+    ],
+  },
+  {
     version: '0.28', date: '29 December 2026', name: 'Growing towns',
     notes: [
       'Charts now follow each good: what’s made, used, delivered and earned, over 10 minutes, an hour, 10 hours or all time.',

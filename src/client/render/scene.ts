@@ -257,7 +257,7 @@ export class Scene {
       for (const t of w.towns.values()) {
         if (!seen(t.x, t.y) || this.flipping(t.sx, t.sy)) continue;
         for (const u of [-0.2, t.length + 0.2]) l.lamp(t.along ? t.x : t.x - t.length / 2 + u, 0.21, t.along ? t.y - t.length / 2 + u : t.y, 2.6, 0.7);
-        for (const b of t.buildings) l.lamp(b.x + (b.w - 1) / 2, 0.09, b.y + (b.h - 1) / 2, Math.max(b.w, b.h) * 1.25, 0.6);
+        if (!t.closed) for (const b of t.buildings) l.lamp(b.x + (b.w - 1) / 2, 0.09, b.y + (b.h - 1) / 2, Math.max(b.w, b.h) * 1.25, 0.6);
       }
       for (const s of w.track.stops.values()) if (s.kind === 'depot' && seen(nx(s.node), ny(s.node))) l.lamp(nx(s.node), nz(s.node) * STEP + 0.2, ny(s.node), 2.4);
       for (const s of w.track.stops.values()) {

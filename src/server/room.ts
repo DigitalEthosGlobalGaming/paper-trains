@@ -204,7 +204,7 @@ export class Room {
     const { sim } = this;
     return {
       t: sim.now, edges: [...sim.track.edges.values()].map(packEdge), signals: [...sim.track.signals.values()].map(s => ({ ...s })), stops: structuredClone([...sim.track.stops.values()]),
-      towns: structuredClone([...sim.towns.values()]), sheets: [...sim.sheets.values()].map(s => this.sheet(s)), players: structuredClone([...sim.players.values()]), past: structuredClone(sim.past),
+      towns: structuredClone([...sim.towns.values()]), sheets: [...sim.sheets.values()].map(s => this.sheet(s)), players: structuredClone([...sim.players.values()]), past: structuredClone(sim.past), gone: [...sim.gone],
       trains: [...sim.trains.values()].map(t => this.train(t, NEW.all)), powered: [...sim.powered],
     };
   }
@@ -235,6 +235,7 @@ export class Room {
     }
     if (n.events.length) d.events = n.events;
     if (n.minutes.length) d.minutes = n.minutes;
+    if (n.gone) d.gone = [...sim.gone];
     if (sim.powered !== this.lastPower) { if (sim.powered.size || this.lastPower?.size) d.powered = [...sim.powered]; this.lastPower = sim.powered; }
     return d;
   }

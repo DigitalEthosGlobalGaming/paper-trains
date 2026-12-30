@@ -66,6 +66,7 @@ export class Guide {
       { title: 'Give it a route', picture: 'passengers', text: 'Click your train and open its routine. Have it load and unload at both towns.', done: () => mine().some(t => t.on), at: () => { const t = mine()[0], m = t && game.scene.trains.middle(t.id); return m && { ...m, y: m.y + 1.6 }; } },
       { title: 'Watch it earn', picture: 'coin', text: 'You’re paid when cargo arrives. Longer and quicker trips pay more.', done: () => !!w.me?.done.includes('first:1') },
       { title: 'Fuel your train', picture: 'coalstop', text: 'A train that runs out of coal crawls at half speed. A coal stop fills it up again, and your first one comes full.', list: fed, done: () => fed.slice(1).every(([, is]) => is()) },
+      { title: 'Open the coal pit', picture: 'coal', text: 'Sootwell Pit is closed until it has workers. Lay track to it and bring it passengers, then it digs coal your coal stop can be filled with.', done: () => ![...w.towns.values()].some(t => t.closed && t.name.startsWith('Sootwell')), at: () => { const t = town('Sootwell Pit'); return t && { x: t.x, y: 2.5, z: t.y }; } },
       { title: 'There’s more table', picture: 'arrow', text: 'The sheets around yours are face down. Click one to see what it costs to turn over.', done: () => false, button: 'Got it' },
     ];
     const signals = () => [...w.track.signals.values()].filter(s => s.owner === w.you).length;

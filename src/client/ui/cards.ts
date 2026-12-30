@@ -1,6 +1,6 @@
 /** The card on the right, about whatever is chosen: a train, a depot, a building, a town or a sheet. */
 import { GROWTH } from '../../sim/data.ts';
-import { growMinutes, growNeed, houses } from '../../sim/growth.ts';
+import { added, growMinutes, growNeed, houses, stage } from '../../sim/growth.ts';
 import { BUILDINGS, DECOR, ENGINE_IDS, ENGINES, FUEL_STOP, GOODS, LIVERIES, MAX_WAGONS, PAY, WAGON_IDS, WAGONS, YARD, goodsFor, type EngineId, type GoodId, type WagonId } from '../../sim/data.ts';
 import { cell } from '../../sim/grid.ts';
 import { boost, inUnit, SQUARE_KM } from '../../sim/progress.ts';
@@ -178,23 +178,36 @@ export class Cards {
   }
   private town(t?: Town) {
     if (!t) return;
-    const w = this.game.world, wants = div('goods'), has = div('goods'), work = div('works'), house = div('goods'), asks = div('goods'), asked = el('h3', {}, 'Special orders');
+    const w = this.game.world, wants = div('goods'), has = div('goods'), work = div('works'), house = div('goods'), asks = div('goods'), asked = el('h3', {}, 'Special orders'), growth = el('h3'), shut = div('note', 'Closed. Bring it everything below to open it.'), wanting = el('h3', {}, 'Wants'), having = el('h3', {}, 'Has');
     this.live = () => {
       const n = w.towns.get(t.id)!, row = (what: 'shelf' | 'wait') => (Object.keys(n[what]) as GoodId[]).map(g => ({ g, ...w.flow(n, what, g) }));
       const a = row('shelf'), b = row('wait');
-      fill(wants, a.map(x => x.g + Math.floor(x.n)).join(), () => a.map(x => div('good', pic(picture(x.g)), span('name', GOODS[x.g].name), bar(x.cap ? x.n / x.cap : 1, x.n / x.cap > 0.88 ? 'full' : ''), span('n', x.cap - x.n < 1 ? 'Full' : `room for ${Math.floor(x.cap - x.n)}`))));
+      fill(wants, a.map(x => x.g + Math.floor(x.n)).join(), () => a.map(x => div('good', pic(picture(x.g)), span('name', GOODS[x.g].name), bar(x.cap ? x.n / x.cap : 1, x.n / x.cap > 0.88 ? 'full' : ''), span('n', n.closed ? `${Math.min(x.cap, Math.floor(x.n))} of ${x.cap}` : x.cap - x.n < 1 ? 'Full' : `room for ${Math.floor(x.cap - x.n)}`))));
+      shut.hidden = !n.closed;
+      wanting.hidden = !a.length;
+      having.hidden = !b.length;
+      growth.hidden = house.hidden = !!n.site;
       fill(has, b.map(x => x.g + Math.floor(x.n)).join(), () => b.map(x => div('good', pic(picture(x.g)), span('name', GOODS[x.g].name), bar(x.cap ? x.n / x.cap : 0), span('n', `${Math.floor(x.n)} waiting`))));
       const up = (n.orders ?? []).filter(o => o.till > w.now);
       asked.hidden = !up.length;
       fill(asks, up.map(o => `${o.good}${o.got}${Math.ceil((o.till - w.now) / 60)}`).join(), () => up.flatMap(o => [div('good', pic(picture(o.good)), span('name', GOODS[o.good].name), bar(o.got / o.n), span('n', `${Math.floor(o.got)} of ${o.n}`)), div('note', `Bonus of ${money(o.bonus)}. ${Math.ceil((o.till - w.now) / 60)} minutes left.`)]));
-      const added = houses(n), most = added >= GROWTH.most, good = n.fed ?? 0, of = growMinutes(added), got = Math.floor(n.got ?? 0), need = growNeed(added);
-      fill(house, `${added}.${good}.${got}`, () => (most ? [div('note', `This town has built all ${GROWTH.most} of its new houses.`)] : [
-        div('good', pic(picture('houses')), span('name', 'This minute'), bar(got / need, got >= need ? 'full' : ''), span('n', `${Math.min(got, need)} of ${need} goods`)),
-        div('good', pic(picture('houses')), span('name', 'Good minutes'), bar(good / of), span('n', good >= of ? 'No room to build' : `${good} of ${of}`)),
-      ]));
+      const count = houses(n), most = count >= GROWTH.most, good = n.fed ?? 0, of = growMinutes(count), got = Math.floor(n.got ?? 0), need = growNeed(count), at = stage(n), built = n.built ?? 0;
+      growth.textContent = ['Hamlet', 'Village', 'Town'][at - 1];
+      const next = at === 1 ? GROWTH.village : at === 2 ? GROWTH.town : undefined, name = at === 1 ? 'village' : 'town';
+      fill(house, `${count}.${good}.${got}.${at}.${built}`, () => [
+        ...(most ? [div('note', 'This town is as big as it gets.')] : [
+          div('good', pic(picture('houses')), span('name', 'This minute'), bar(got / need, got >= need ? 'full' : ''), span('n', `${Math.min(got, need)} of ${need} goods`)),
+          div('good', pic(picture('houses')), span('name', 'Good minutes'), bar(good / of), span('n', good >= of ? 'No room to build' : `${good} of ${of}`)),
+        ]),
+        ...(next ? [
+          div('good', pic(picture('houses')), span('name', 'Buildings'), bar(count / next.added), span('n', `${Math.min(count, next.added)} of ${next.added}`)),
+          div('good', pic(picture('stone')), span('name', 'To build with'), bar(built / next.built), span('n', `${Math.min(Math.floor(built), next.built)} of ${next.built}`)),
+          div('note', `To become a ${name}, bring planks or stone and keep it growing.`),
+        ] : []),
+      ]);
       fill(work, n.runs.join() + n.buildings.length, () => n.buildings.filter((x, i) => n.buildings.findIndex(y => y.id === x.id) === i).map(x => { const d = BUILDINGS[x.id], i = n.buildings.indexOf(x), needs = d.inputs.filter(q => q[2] === 'needs').map(q => GOODS[q[0]].name.toLowerCase()), more = d.inputs.filter(q => q[2] === 'boost').map(q => GOODS[q[0]].name.toLowerCase()); return div(`work${n.runs[i] === false ? ' still' : ''}`, pic(picture(x.id)), span('name', d.name), span('', [needs.length && `${n.runs[i] === false ? 'Stopped, needs' : 'Uses'} ${needs.join(' and ')}`, d.outputs.length && `makes ${d.outputs.map(q => GOODS[q[0]].name.toLowerCase()).join(', ')}`, more.length && `faster with ${more.join(', ')}`].filter(Boolean).join('. ').replace(/(^|\. )[a-z]/g, c => c.toUpperCase()))); }));
     };
-    return this.frame(t.name, picture(t.buildings.find(b => b.id !== 'houses' && b.id !== 'cottage')?.id ?? 'houses'), el('h3', {}, 'Wants'), wants, asked, asks, el('h3', {}, 'Has'), has, el('h3', {}, 'New house'), house, el('h3', {}, 'Buildings'), work);
+    return this.frame(t.name, picture(t.buildings.find(b => b.id !== 'houses' && !added(b.id))?.id ?? 'houses'), shut, wanting, wants, asked, asks, having, has, growth, house, el('h3', {}, 'Buildings'), work);
   }
   private sheet(k: string) {
     const { game } = this, w = game.world, [sx, sy] = k.split(',').map(Number), body = div('goods'), acts = div('row'), gates = [...w.track.stops.values()].filter(s => s.kind === 'gate' && s.of === cell(sx, sy));

@@ -12,9 +12,9 @@ import { MOVE, type Colour, type Paper, type Skinned } from './paper.ts';
 type V = [number, number, number];
 type Draw = (p: Paper) => void;
 /** The top of the card a building stands on. */
-const G = 0.05;
-const part = (name: string, pivot: V, draw: Draw, more: Partial<Part> = {}): Part => ({ name, pivot, draw, ...more });
-const lot = (w: number, d: number) => base(w - 0.12, d - 0.12, G);
+export const G = 0.05;
+export const part = (name: string, pivot: V, draw: Draw, more: Partial<Part> = {}): Part => ({ name, pivot, draw, ...more });
+export const lot = (w: number, d: number) => base(w - 0.12, d - 0.12, G);
 const noise = (i: number, k: number) => { const x = Math.sin(i * 91.7 + k * 47.3) * 9871.3; return x - Math.floor(x); };
 
 // ---- Pieces that many buildings share
@@ -28,7 +28,7 @@ const end = (p: Paper, along: 'x' | 'z', at: number, way: number, y: number, c: 
 };
 
 /** A window on a wall that faces the way `yaw` turns +z. It lights up after dark. */
-const win = (p: Paper, x: number, y: number, z: number, w = 0.15, h = 0.17, yaw = 0, frame: Colour = 'bone', shutters?: Colour) => p.at(x, y, z, () => {
+export const win = (p: Paper, x: number, y: number, z: number, w = 0.15, h = 0.17, yaw = 0, frame: Colour = 'bone', shutters?: Colour) => p.at(x, y, z, () => {
   p.pane(w, h, 0, 0, 0, 'slate', 0.014);
   p.fine(() => {
     p.col(frame).box(w + 0.045, h + 0.045, 0.008, 0, -0.022, -0.004);
@@ -38,37 +38,37 @@ const win = (p: Paper, x: number, y: number, z: number, w = 0.15, h = 0.17, yaw 
   });
 }, yaw);
 /** A door on a wall that faces +z, with a step. */
-const doorway = (p: Paper, x: number, z: number, c: Colour, w = 0.16, h = 0.31, y = G) => {
+export const doorway = (p: Paper, x: number, z: number, c: Colour, w = 0.16, h = 0.31, y = G) => {
   p.col(c).box(w, h, 0.025, x, y, z);
   p.fine(() => { p.col('bone').box(w + 0.05, 0.03, 0.035, x, y + h, z); p.col('gold').box(0.022, 0.022, 0.012, x + w * 0.28, y + h * 0.48, z + 0.018); p.col('liner').box(w + 0.09, 0.035, 0.09, x, y, z + 0.05).box(w + 0.03, 0.035, 0.04, x, y + 0.035, z + 0.025); });
 };
 /** Walls and a folded roof with its ridge along x. */
-const shell = (p: Paper, w: number, h: number, d: number, roof: number, walls: Colour, tiles: Colour, wall: Skinned = ['plaster', true], tile?: Skinned, x = 0, z = 0) => {
+export const shell = (p: Paper, w: number, h: number, d: number, roof: number, walls: Colour, tiles: Colour, wall: Skinned = ['plaster', true], tile?: Skinned, x = 0, z = 0) => {
   p.house(w, h, d, roof, walls, tiles, x, G, z, wall, tile);
   p.fine(() => p.col(tiles).box(w + 0.16, 0.035, 0.06, x, G + h + roof + 0.02, z));
 };
 /** A chimney with a lip, its foot at y. */
-const flue = (p: Paper, x: number, y: number, z: number, h: number, c: Colour = 'liner') => { p.col(c).box(0.12, h, 0.12, x, y, z); p.col('wood').box(0.15, 0.04, 0.15, x, y + h - 0.05, z); p.fine(() => p.col('ink').box(0.08, 0.02, 0.08, x, y + h - 0.01, z)); };
-const bushes = (p: Paper, list: [number, number, number][]) => p.fine(() => list.forEach(([x, z, s], i) => p.col(i % 2 ? 'leafD' : 'leaf').stack(6, [[0.08 * s, 0], [0.11 * s, 0.05 * s], [0.04 * s, 0.13 * s]], x, G, z)));
+export const flue = (p: Paper, x: number, y: number, z: number, h: number, c: Colour = 'liner') => { p.col(c).box(0.12, h, 0.12, x, y, z); p.col('wood').box(0.15, 0.04, 0.15, x, y + h - 0.05, z); p.fine(() => p.col('ink').box(0.08, 0.02, 0.08, x, y + h - 0.01, z)); };
+export const bushes = (p: Paper, list: [number, number, number][]) => p.fine(() => list.forEach(([x, z, s], i) => p.col(i % 2 ? 'leafD' : 'leaf').stack(6, [[0.08 * s, 0], [0.11 * s, 0.05 * s], [0.04 * s, 0.13 * s]], x, G, z)));
 /** A striped awning sloping out from a wall that faces +z. */
-const awning = (p: Paper, x: number, y: number, z: number, w: number, deep = 0.17, stripe: Colour = 'brick') => {
+export const awning = (p: Paper, x: number, y: number, z: number, w: number, deep = 0.17, stripe: Colour = 'brick') => {
   const n = Math.max(3, Math.round(w / 0.09)) | 1, s = w / n;
   for (let i = 0; i < n; i++) p.col(i % 2 ? 'bone' : stripe).loft([[[x - w / 2 + i * s, y, z], [x - w / 2 + (i + 1) * s, y, z], [x - w / 2 + (i + 1) * s, y - 0.09, z + deep], [x - w / 2 + i * s, y - 0.09, z + deep]], [[x - w / 2 + i * s, y + 0.018, z], [x - w / 2 + (i + 1) * s, y + 0.018, z], [x - w / 2 + (i + 1) * s, y - 0.072, z + deep], [x - w / 2 + i * s, y - 0.072, z + deep]]]);
 };
 /** A log lying along x or z, with pale ends. */
-const log = (p: Paper, along: 'x' | 'z', a: number, b: number, y: number, c: number, r = 0.055) => {
+export const log = (p: Paper, along: 'x' | 'z', a: number, b: number, y: number, c: number, r = 0.055) => {
   p.col('wood');
   if (along === 'x') p.tubeX(6, r, r, a, b, y, c); else p.tubeZ(6, r, r, a, b, y, c);
   p.fine(() => { p.col('liner'); end(p, along, a - 0.004, -1, y, c, r * 0.66); end(p, along, b + 0.004, 1, y, c, r * 0.66); });
 };
 /** A short run of fence along x or z. */
-const fence = (p: Paper, x0: number, z0: number, x1: number, z1: number) => {
+export const fence = (p: Paper, x0: number, z0: number, x1: number, z1: number) => {
   const long = Math.hypot(x1 - x0, z1 - z0), n = Math.max(1, Math.round(long / 0.3));
   p.col('wood');
   for (let i = 0; i <= n; i++) p.box(0.035, 0.2, 0.035, x0 + ((x1 - x0) * i) / n, G, z0 + ((z1 - z0) * i) / n);
   for (const y of [G + 0.08, G + 0.15]) stick(p, [x0, y, z0], [x1, y, z1], 0.014, 0.028);
 };
-const heap = (p: Paper, x: number, z: number, n: number, spread: number, c: Colour, r = 0.075, y = G) => {
+export const heap = (p: Paper, x: number, z: number, n: number, spread: number, c: Colour, r = 0.075, y = G) => {
   for (let i = 0; i < n; i++) {
     const t = i / n, a = i * 2.4, q = Math.sqrt(t) * spread, s = r * (0.75 + noise(i, 1) * 0.5);
     p.at(x + Math.cos(a) * q, y + s * 0.4 + (1 - t) * spread * 0.55, z + Math.sin(a) * q * 0.8, () => p.col(c, 0.8 + noise(i, 2) * 0.45).stack(5, [[0.5 * s, -0.5 * s], [s, 0.1 * s], [0.45 * s, 0.9 * s]]), noise(i, 3) * 3, noise(i, 4) * 0.8);
@@ -616,7 +616,7 @@ const powerstation = (v: number): Model => [
   part('pipes', [0.1, G, 0.6], p => { p.col('grey'); cord(p, [[-0.05, G, 0.6], [-0.05, G + 0.22, 0.6], [0.22, G + 0.22, 0.56], [0.22, G + 0.22, 0.35]], 0.08); }),
 ];
 
-export const TOWN: Record<BuildingId, (v: number) => Model> = { houses, cottage: newHouse, post, farm, mill, bakery, sawmill, forester, coalpit, ironmine, steelworks, furnitureworks, toolworks, derrick, refinery, engineworks, powerstation };
+export const TOWN: Record<BuildingId, (v: number) => Model> = { houses, cottage: newHouse, quarry: ironmine, terrace: newHouse, shop: newHouse, inn: newHouse, townhouse: newHouse, chapel: newHouse, townhall: newHouse, garden: newHouse, post, farm, mill, bakery, sawmill, forester, coalpit, ironmine, steelworks, furnitureworks, toolworks, derrick, refinery, engineworks, powerstation };
 
 // ---- The platform
 

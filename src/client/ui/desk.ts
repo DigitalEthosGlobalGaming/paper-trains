@@ -100,7 +100,8 @@ export class Desk {
     if (!text.trim()) return 'Add a card';
     const bad = this.ed!.faults[0];
     if (bad) return `Line ${bad.line}: ${bad.msg}`;
-    const known = new Set(this.game.places().map(p => p.name.toLowerCase())), lost = namesIn(text).find(p => !known.has(p.name.trim().toLowerCase()));
+    const known = new Set(this.game.places().map(p => p.name.toLowerCase())), // A place that's been removed is passed over, so it needn't be taken out first.
+    lost = namesIn(text).find(p => !known.has(p.name.trim().toLowerCase()) && !this.game.world.gone.has(p.name.trim().toLowerCase()));
     if (lost) return lost.name ? `Line ${lost.line}: there’s no place called “${lost.name}”` : `Line ${lost.line} needs a place`;
   }
   private async give() {

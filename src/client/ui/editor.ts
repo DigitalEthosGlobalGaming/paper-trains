@@ -115,12 +115,26 @@ export class Editor {
   get faults() { return this.text.trim() ? compile(this.text, { has: k => this.host.has(k) }).faults : []; }
   private held?: string;
   /** Says that what's written isn't what the train is doing yet, and why. */
-  hold(why?: string) { if (why === this.held) return; this.held = why; this.draw(); }
-  mark(line: number, fault?: { line: number; msg: string }) { if (line === this.line && fault?.msg === this.fault?.msg && fault?.line === this.fault?.line) return; this.line = line; this.fault = fault; this.draw(); }
+  hold(why?: string) { if (why === this.held) return; this.held = why; this.report(this.faults); }
+  mark(line: number, fault?: { line: number; msg: string }) {
+    if (line === this.line && fault?.msg === this.fault?.msg && fault?.line === this.fault?.line) return;
+    this.line = line;
+    this.fault = fault;
+    // The cards stay as they are, so that whatever is being typed or dragged isn't lost as the train moves on.
+    const faults = this.faults;
+    this.report(faults);
+    for (const c of this.cards.querySelectorAll<HTMLElement>('.card[data-line]')) {
+      const n = Number(c.dataset.line) + 1, wrong = faults.find(f => f.line === n) ?? (fault?.line === n ? fault : undefined);
+      c.classList.toggle('here', line === n);
+      c.classList.toggle('wrong', !!wrong);
+      c.title = wrong?.msg ?? '';
+    }
+  }
 
   private get lines() { return this.text.split('\n'); }
-  private draw() {
-    const faults = this.faults, bad = this.fault ?? faults[0];
+  /** What's wrong, if anything, and the line numbers beside the text. */
+  private report(faults: { line: number; msg: string }[]) {
+    const bad = this.fault ?? faults[0];
     const says = this.held ?? (bad && `Line ${bad.line}: ${bad.msg}`);
     fill(this.why, says ?? '', () => (says ? [span('bad', says)] : []));
     {
@@ -134,6 +148,10 @@ export class Editor {
         return d;
       }));
     }
+  }
+  private draw() {
+    const faults = this.faults;
+    this.report(faults);
     const open = NEW.filter(([kind, , text]) => !this.lockOf(text) && (kind !== 'refuel' || this.host.has('fuel')));
     fill(this.tray, open.map(o => o[0]).join(), () => GROUPS.flatMap(([title, kinds]) => {
       const l = open.filter(o => kinds.includes(o[0]));
