@@ -17,6 +17,8 @@ export interface Edge {
   dz: number;
   owner: number;
   wire: boolean;
+  /** Wide, smooth curves, and trains go faster on it. */
+  fast?: boolean;
   /** What was paid, for refunds. */
   cost: number;
   block?: Block;
@@ -141,6 +143,10 @@ export class Track {
   setWire(k: number, on: boolean) {
     const e = this.edges.get(k);
     if (e) { e.wire = on; this.touched.add(e.a); this.touched.add(e.b); }
+  }
+  setFast(k: number) {
+    const e = this.edges.get(k);
+    if (e) { e.fast = true; this.touched.add(e.a); this.touched.add(e.b); }
   }
   setSignal(s: Signal) {
     const n = goingNode(s.at);

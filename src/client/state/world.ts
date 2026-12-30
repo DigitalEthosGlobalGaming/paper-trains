@@ -16,7 +16,7 @@ import type { Link } from '../net/link.ts';
 import { Playhead } from './playhead.ts';
 
 interface Turn { t: number; path: Path; motion: Motion; fuel: number; fs: number; stored: boolean }
-export interface Carriage { kind: WagonId; good?: GoodId; n: number }
+export interface Carriage { kind: WagonId; good?: GoodId; n: number; big?: boolean }
 /** A train as this screen knows it. */
 export interface Seen extends Turn {
   id: number; owner: number; name: string; engine: EngineId; cars: Carriage[]; routine: string;
@@ -109,7 +109,9 @@ export class World {
   has(what: string) { return this.me?.has.includes(what) ?? false; }
   mine(t: { owner: number }) { return t.owner === this.you; }
   /** How much one of a player's wagons holds. */
-  holds(owner: number, kind: WagonId) { return holds(this.players.get(owner)?.has ?? [], kind); }
+  /** Whether a player has come across a good: carried it, or had somewhere open that makes it. */
+  seenGood(g: GoodId) { return !!this.me.got[g] || [...this.towns.values()].some(t => !!t.wait[g] || !!t.shelf[g]); }
+  holds(owner: number, kind: WagonId, big?: boolean) { return holds(this.players.get(owner)?.has ?? [], kind, big); }
   sheet(sx: number, sy: number) { return this.sheets.get(`${sx},${sy}`); }
   livery(owner: number) { return this.players.get(owner)?.livery ?? 0; }
   say(m: ToServer) { this.link.send(m); }
@@ -183,7 +185,7 @@ export class World {
     }
     for (const w of d.edges ?? []) {
       const e = unpackEdge(w), was = t.edges.get(e.k);
-      if (was && was.dz === e.dz) { Object.assign(was, { owner: e.owner, cost: e.cost }); if (was.wire !== e.wire) t.setWire(e.k, e.wire); for (const p of this.pending.values()) p.edges = p.edges.filter(x => x.k !== e.k); }
+      if (was && was.dz === e.dz) { Object.assign(was, { owner: e.owner, cost: e.cost }); if (was.wire !== e.wire) t.setWire(e.k, e.wire); if (e.fast && !was.fast) t.setFast(e.k); for (const p of this.pending.values()) p.edges = p.edges.filter(x => x.k !== e.k); }
       else { if (was) t.removeEdge(e.k); t.addEdge(e); }
     }
     for (const s of d.signals ?? []) { t.setSignal(s); for (const p of this.pending.values()) p.signals = p.signals.filter(x => x.s.at !== s.at); }
@@ -234,7 +236,7 @@ export class World {
       this.trains.set(w.id, t);
       first = true;
     }
-    if (w.i) { t.owner = w.i.owner; t.name = w.i.name; t.engine = w.i.engine; t.routine = w.i.routine; t.cars = w.i.cars.map((kind, i) => (t!.cars[i]?.kind === kind ? t!.cars[i] : { kind: kind as WagonId, n: 0 })); }
+    if (w.i) { t.owner = w.i.owner; t.name = w.i.name; t.engine = w.i.engine; t.routine = w.i.routine; t.cars = w.i.cars.map((s, i) => { const big = s.endsWith('+'), kind = (big ? s.slice(0, -1) : s) as WagonId, was = t!.cars[i]; return was?.kind === kind && !!was.big === big ? was : { kind, n: was?.kind === kind ? was.n : 0, good: was?.kind === kind ? was.good : undefined, ...(big ? { big } : {}) }; }); }
     if (w.g) w.g.forEach(([g, n], i) => { const c = t!.cars[i]; if (c) { c.good = g || undefined; c.n = n; } });
     if (w.m) {
       const last = t.next.at(-1) ?? t;
@@ -253,7 +255,7 @@ export class World {
     this.now = this.clock.advance(at);
     if (away) {
       // What happened meanwhile isn't acted out. Only the news worth reading is kept.
-      this.coming = this.coming.filter(e => e.t > this.now || e.k === 'milestone' || e.k === 'researched' || e.k === 'jam' || e.k === 'filled' || e.k === 'opened');
+      this.coming = this.coming.filter(e => e.t > this.now || e.k === 'milestone' || e.k === 'researched' || e.k === 'jam' || e.k === 'filled' || e.k === 'opened' || e.k === 'upgraded');
       this.tell('resumed', undefined);
     }
     if (this.coming.length) {
@@ -289,11 +291,11 @@ export class World {
   private guess(c: Command, p: Pending, seq: number): string | undefined {
     const t = this.track, poor = 'Not enough money';
     if (c.k === 'build') {
-      const plan: Plan = planTrack(this.board, this.you, c.edges, c.signals);
+      const plan: Plan = planTrack(this.board, this.you, c.edges, c.signals, k => this.has(k));
       if (!plan.ok) return plan.why;
       if (plan.cost > this.money) return poor;
       p.cost = plan.cost;
-      for (const e of plan.edges) if (t.edges.has(e.k)) t.setWire(e.k, true); else { t.addEdge(e); p.edges.push(e); }
+      for (const e of plan.edges) if (t.edges.has(e.k)) { if (e.wire) t.setWire(e.k, true); if (e.fast) t.setFast(e.k); } else { t.addEdge(e); p.edges.push(e); }
       for (const s of plan.signals) { t.setSignal(s); p.signals.push({ s }); }
     } else if (c.k === 'signal') {
       const r = planSignal(this.board, this.you, c.at, c.kind);

@@ -11,7 +11,7 @@ export function dress(root: Element, seen?: { line: number; part?: number; truth
 }
 const unfit = (name: string, n: Need) => (n.refuel ? `${name} has no fuel for this train` : n.load !== undefined && n.unload !== undefined ? `This train can’t both unload and load at ${name}` : `This train can’t ${n.load !== undefined ? 'load' : 'unload'} that at ${name}`);
 /** The routine editor: one routine seen as cards or as text. The text is the truth, and cards are a way of writing it. */
-import { GOOD_IDS, GOODS, type GoodId } from '../../sim/data.ts';
+import { GOOD_IDS, GOODS, RARE, type GoodId } from '../../sim/data.ts';
 import { compile, FUNCTIONS, goodNamed, hasBody, LOCKED_WORDS, readLine, show, writeLine, type Expr, type Line, type LineKind } from '../../sim/routine.ts';
 import { button, div, el, fill, pic, span } from './dom.ts';
 import { picture } from './icons.ts';
@@ -330,7 +330,7 @@ export class Editor {
     this.menu(at, ...l.map(o => { if (o.head) return div('head', o.label); const b = button('', () => { this.close(); o.do?.(); }, 'option'); if (o.pic) b.append(pic(o.pic)); b.append(o.label); if (o.hint) { b.classList.add('told'); b.append(el('small', {}, o.hint)); } return b; }));
   }
   private good(g: GoodId | undefined, none: string, set: (g?: GoodId) => void) {
-    return this.slot(g ? GOODS[g].name.toLowerCase() : none, b => this.pick(b, [...(none ? [{ label: none, do: () => set(undefined) }] : []), ...GOOD_IDS.map(x => ({ label: GOODS[x].name, pic: picture(x), do: () => set(x) }))]), g ? picture(g) : '');
+    return this.slot(g ? GOODS[g].name.toLowerCase() : none, b => this.pick(b, [...(none ? [{ label: none, do: () => set(undefined) }] : []), ...GOOD_IDS.filter(x => !RARE.includes(x) || this.host.has(`good:${x}`)).map(x => ({ label: GOODS[x].name, pic: picture(x), do: () => set(x) }))]), g ? picture(g) : '');
   }
   private place(e: Expr, set: (e: Expr) => void, need?: Need, here = false): HTMLElement {
     const label = e.t === 'str' ? e.v || 'choose a place' : e.t === 'call' ? `${{ closest: 'the closest', most_waiting: 'most waiting:', most_wanted: 'most wanted:' }[e.f] ?? e.f}` : show(e);

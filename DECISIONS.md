@@ -174,3 +174,19 @@ These weren't settled in the design, or differ from it. Most are quick to change
 - The starting sheet has a coal pit, Sootwell Pit, which needs 40 passengers. Cindermoor no longer digs coal.
 - Stone is a new good, from stoneworks. Towns build with planks and stone.
 - A town is a hamlet, then a village, then a town, by how many buildings it has added and how much planks and stone it has been brought (`GROWTH`). It puts up one building at a time, near what's there, and now and then rebuilds an old cottage as something bigger (`src/sim/growth.ts`).
+
+## Research, fast track and station upgrades (0.31)
+
+- Nothing is shown before it can be reached: the research map draws stations whose way is open (with a short end of track where a line goes on), and tools, engines and choices appear once unlocked.
+- Research takes 45 seconds a Prestige, and half as much again for each station before it, up to two hours. Up to five more can wait in a queue, paid for up front and refunded if taken out.
+- Bridges (over water too), slopes and tunnels are research. Saves from before (no `gen` in the file) give every player all three, and all the decoration packs.
+- Fast track is a flag on a piece of track. No piece of it may bend at both ends. Trains on it have 1.5 times the top speed.
+- A station upgrade is built at a town or industry by delivering its bill (`STATION_UPGRADES` in progress.ts). One at a time at each place. Industry upgrades should reuse this.
+- Larger wagons hold 1.6 times as much, cost twice as much, and only diesel and electric engines pull them.
+
+## Far lands, rare goods and industry upgrades (0.32)
+
+- From two sheets out, some are a city (several streets of tenements, shops and gardens round an emporium; it starts full and does not grow) or a single industry among lakes. From three out, some hold a rare industry, only where what it needs is already being made somewhere. Which is which follows from the seed. Sheets drawn before this keep what they had.
+- Gold, silk and crystal aren't mentioned anywhere until a player has come across them. Sheet orders never ask for them.
+- A rare industry needs a lot to open (`siteNeed`) and stops without passengers and several goods.
+- Machinery (half as much again) and then masterworks (twice) are built at industries the way station upgrades are. A grand station follows a station house. The last two need rare goods.

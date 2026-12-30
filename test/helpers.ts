@@ -7,6 +7,8 @@ export function game(seed = 1) {
   const s = Sim.fresh(seed);
   const p = s.join('Tester');
   p.money = 1e6;
+  // Most tests lay track wherever suits them.
+  p.has.push('bridges', 'slopes', 'tunnels');
   return { s, p };
 }
 export const must = (s: Sim, p: Player, c: Command) => { const r = s.command(p.id, c); if (typeof r === 'string') throw new Error(`${c.k}: ${r}`); return r; };

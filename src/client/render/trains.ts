@@ -6,7 +6,7 @@ import { placeAt, speedAt } from '../../sim/motion.ts';
 import type { Block } from '../../sim/track.ts';
 import { setting } from '../settings.ts';
 import { PAPER_ENGINES } from './engines.ts';
-import { looks, PAPER_WAGONS } from './wagons.ts';
+import { BIG_WAGONS, looks, PAPER_WAGONS } from './wagons.ts';
 import { whole } from './crafted.ts';
 import type { Seen, World } from '../state/world.ts';
 import type { Effects } from './effects.ts';
@@ -41,6 +41,7 @@ export class TrainView {
   private string: Strings;
   private engines = {} as Record<EngineId, Batch[]>;
   private wagons = {} as Record<WagonId, Batch[]>;
+  private larger = {} as Record<WagonId, Batch[]>;
   private cargo = {} as Record<GoodId, Batch[]>;
   private flags = new Batch(fold(TROUBLE), 8);
   private rings = new Batch(fold(p => { p.col('gold', 1.3).loft([[[0, 0, -0.001], [0.26, 0.4, 0], [-0.26, 0.4, 0]], [[0, 0, 0.05], [0.26, 0.4, 0.05], [-0.26, 0.4, 0.05]]]); }), 8);
@@ -56,9 +57,9 @@ export class TrainView {
     this.world = world; this.effects = effects;
     const two = (r: Parameters<typeof fold>[0]) => [new Batch(fold(r), 16), new Batch(fold(r, 1), 32, { shadow: false })];
     for (const id of ENGINE_IDS) this.engines[id] = two(whole(PAPER_ENGINES[id]));
-    for (const id of WAGON_IDS) this.wagons[id] = two(whole(PAPER_WAGONS[id]));
+    for (const id of WAGON_IDS) { this.wagons[id] = two(whole(PAPER_WAGONS[id])); this.larger[id] = two(whole(BIG_WAGONS[id])); }
     for (const id of GOOD_IDS) this.cargo[id] = two(CARGO_MODELS[id]);
-    this.all = [...Object.values(this.engines).flat(), ...Object.values(this.wagons).flat(), ...Object.values(this.cargo).flat(), this.flags, this.rings];
+    this.all = [...Object.values(this.engines).flat(), ...Object.values(this.wagons).flat(), ...Object.values(this.larger).flat(), ...Object.values(this.cargo).flat(), this.flags, this.rings];
     for (const b of this.all) this.group.add(b.mesh);
     this.string = new Strings(world);
     this.group.add(this.string.mesh);
@@ -174,8 +175,11 @@ export class TrainView {
         const c = t.cars[car];
         // Turned end for end, its wheels and leaning go the other way round too, and so does what's in it.
         const like = looks(t.id, car), e = like.turned ? -1 : 1, face = e < 0 ? yaw + Math.PI : yaw;
-        this.wagons[c.kind][plain].push(x, y, z, face, tint, e * roll, 1, like.fittings, 1, e * pitch, e * lean, big);
-        if (c.good && c.n > 0) this.cargo[c.good][plain].push(x, y, z, face, tint, 0, 1, Math.min(1, c.n / this.world.holds(t.owner, c.kind)), 1, e * pitch, e * lean, big);
+        const large = !!c.big;
+        (large ? this.larger : this.wagons)[c.kind][plain].push(x, y, z, face, tint, e * roll, 1, like.fittings, 1, e * pitch, e * lean, big);
+        // A larger wagon's load is heaped higher, without lifting off its deck.
+        const heap = !large ? 1 : c.kind === 'tanker' ? 1.2 : 1.3;
+        if (c.good && c.n > 0) this.cargo[c.good][plain].push(x, y - (large && c.kind === 'flat' ? 0.07 * big : 0), z, face, tint, 0, 1, Math.min(1, c.n / this.world.holds(t.owner, c.kind, c.big)), 1, e * pitch, e * lean, big, big * heap, big);
       }
       yaw = 0;
     }

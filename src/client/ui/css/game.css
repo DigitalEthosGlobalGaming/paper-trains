@@ -38,6 +38,7 @@ img { pointer-events: none; }
 .tray, .options { display: flex; gap: 5px; align-items: center; border: 1px solid #0000; border-image: var(--panel-navy); padding: 12px 14px; filter: drop-shadow(0 6px 7px #0007); }
 .corner { position: absolute; right: 12px; bottom: 12px; }
 .options { border-image: var(--panel-navy-small); padding: 9px 12px; flex-wrap: wrap; justify-content: center; width: max-content; max-width: calc(100vw - 24px); }
+.packs { flex-basis: 100%; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
 .tip, .high { color: var(--cream); font-size: 13px; max-width: 330px; padding: 0 6px; }
 .high { min-width: 92px; text-align: center; }
 .slot-btn { flex: none; position: relative; width: 74px; height: 66px; display: grid; justify-items: center; align-content: end; padding: 3px 2px 5px; border: 1px solid #0000; border-image: var(--slot-cream); color: var(--ink); transition: transform .09s; }
@@ -495,7 +496,11 @@ input[type='checkbox']:checked { background: var(--mustard) var(--image-tick) ce
 .place .getting { display: flex; align-items: center; gap: 6px; width: 100%; } .place .getting .meter { width: auto; } .place .have { font-size: 12px; }
 .wrapped { position: relative; display: grid; place-items: center; }
 
+.tray-options .btn[aria-pressed='true'], .row .btn[aria-pressed='true'] { background: var(--ink); color: var(--cream); }
+
 /* ---- The research map */
+.research-queue { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.research-queue:empty { display: none; }
 .points { display: inline-flex; align-items: center; gap: 4px; font-weight: 900; }
 .points.big { font-size: 20px; } .points.big .note { font-weight: 700; }
 i.point { width: 11px; height: 11px; background: #3f6f80; border: 2px solid var(--ink); rotate: 45deg; flex: none; margin-right: 2px; }

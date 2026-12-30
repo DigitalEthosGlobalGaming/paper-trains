@@ -4,6 +4,7 @@
  */
 import { cord, crate, flat, stick, type Model, type Part } from './crafted.ts';
 import { MOVE, type Colour, type Paper } from './paper.ts';
+import { RARE_BUILDINGS } from './rare.ts';
 import { awning, bushes, doorway, fence, flue, G, heap, lot, part, shell, win } from './town.ts';
 
 type V = [number, number, number];
@@ -269,12 +270,12 @@ const quarry = (v: number): Model => {
   ];
 };
 
-export const VILLAGE: Record<string, (v: number) => Model> = { terrace, shop, inn, townhouse, chapel, townhall, garden, quarry };
+export const VILLAGE: Record<string, (v: number) => Model> = { terrace, shop, inn, townhouse, chapel, townhall, garden, quarry, ...RARE_BUILDINGS };
 
 // ---- Not open yet
 
 /** The places that stand on three squares by two. The rest stand on two by two. */
-const WIDE = new Set(['farm', 'quarry', 'steelworks', 'refinery', 'engineworks', 'powerstation']);
+export const WIDE = new Set(['farm', 'quarry', 'goldmine', 'silkfarm', 'crystalcave', 'steelworks', 'refinery', 'engineworks', 'powerstation']);
 
 /**
  * An industry that hasn't been opened: still and faded, fenced off, its gate boarded, with a padlock on a sign that can

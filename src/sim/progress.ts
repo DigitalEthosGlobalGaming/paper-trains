@@ -111,7 +111,7 @@ export const boost = (has: readonly string[], u: Upgrade) => 1 + gain(u, levelOf
 /** A card for routines. */
 export interface Card { name: string; does: string; looks: string }
 
-export type LineId = 'engines' | 'cards' | 'land' | Upgrade;
+export type LineId = 'engines' | 'cards' | 'land' | 'works' | 'stations' | 'decor' | 'industry' | Upgrade;
 export const LINES: Record<LineId, { name: string; colour: string }> = {
   engines: { name: 'Engines', colour: '#a34d2a' },
   speed: { name: 'Top speed', colour: '#3f6f80' },
@@ -119,7 +119,29 @@ export const LINES: Record<LineId, { name: string; colour: string }> = {
   load: { name: 'Bigger loads', colour: '#54793d' },
   cards: { name: 'Routine cards', colour: '#6c4b93' },
   land: { name: 'The land', colour: '#8a5a3a' },
+  works: { name: 'Workshop', colour: '#4a5568' },
+  stations: { name: 'Stations', colour: '#b0552f' },
+  decor: { name: 'Decorations', colour: '#8c4f6b' },
+  industry: { name: 'Industry', colour: '#6b6f2a' },
 };
+// ---- Station upgrades
+
+export type StationUpgrade = 'crane' | 'store' | 'hall' | 'grand' | 'machinery' | 'masterworks';
+/** Research unlocks them. Each is then built at a town by bringing it what's on the bill. */
+export const STATION_UPGRADES: Record<StationUpgrade, { name: string; does: string; /** At a town, or at an industry. */ at: 'town' | 'site'; after?: StationUpgrade; bill: Partial<Record<GoodId, number>> }> = {
+  crane: { at: 'town', name: 'Crane', does: 'Trains load and unload there twice as fast.', bill: { planks: 30, stone: 20, tools: 10 } },
+  store: { at: 'town', name: 'Warehouse', does: 'The town holds twice as much, both waiting and wanted.', bill: { planks: 30, stone: 30 } },
+  hall: { at: 'town', name: 'Station house', does: 'Everything delivered there pays a quarter more.', bill: { stone: 40, planks: 30, furniture: 15 } },
+  grand: { at: 'town', after: 'hall', name: 'Grand station', does: 'Everything delivered there pays half as much again.', bill: { stone: 60, gold: 15, silk: 15 } },
+  machinery: { at: 'site', name: 'Machinery', does: 'The industry makes half as much again.', bill: { planks: 40, stone: 30, tools: 10 } },
+  masterworks: { at: 'site', after: 'machinery', name: 'Masterworks', does: 'The industry makes twice what it first did.', bill: { tools: 20, gold: 10, crystal: 15 } },
+};
+export const billText = (u: StationUpgrade) => Object.entries(STATION_UPGRADES[u].bill).map(([g, n]) => `${n} ${GOODS[g as GoodId].name.toLowerCase()}`).join(', ');
+/** Trains on fast track, and how much more a larger wagon holds. */
+export const FAST = 1.5, BIG = 1.6;
+/** Whether a pack of decorations can be placed yet. */
+export const packOpen = (world: { has(id: string): boolean }, pack: string) => pack === 'starter' || world.has(`pack_${pack}`);
+
 /** A station on the research map. `x` counts stops along the map and `y` lines down it. */
 export interface Station { id: string; line: LineId; name: string; does: string; cost: number; needs: string[]; gives: string[]; picture: string; x: number; y: number; card?: Card }
 const engine = (id: string, name: string, does: string, cost: number, needs: string[], x: number, y: number, gives = [id]): Station => ({ id, line: 'engines', name, does, cost, needs, gives, picture: id, x, y });
@@ -133,6 +155,9 @@ function further(u: Upgrade, level: number): Station {
   return { id: `${u}${level}`, line: u, name: `${line.name} ${level}`, does, cost: Math.round(upgradeCost(u, line.levels) * ENDLESS.dearer ** over), needs: [`${u}${level - 1}`], gives: [`${u}${level}`], picture: line.picture, x: line.levels + 1, y: ['speed', 'accel', 'load'].indexOf(u) + 1 };
 }
 
+function land(id: string, name: string, does: string, cost: number, needs: string[], x: number, picture: string): Station {
+  return { id, line: 'land', name, does, cost, needs, gives: [id], picture, x, y: 5 };
+}
 export const STATIONS: Station[] = [
   engine('steam2', 'Big steam', 'Faster than the little one, and pulls 7 wagons.', 4, [], 1, 0),
   engine('diesel', 'Diesel', 'Fast, and goes a long way on a tank. Burns diesel.', 12, ['steam2'], 3, 0),
@@ -146,7 +171,18 @@ export const STATIONS: Station[] = [
   card('closest', 3, ['waypoint'], 2, 4, { name: 'The closest', does: 'Goes to the nearest place for something, without you naming it.', looks: "go(closest('coal'))" }),
   card('most', 5, ['closest'], 3, 4, { name: 'Most waiting, most wanted', does: 'Goes wherever there’s most to pick up, or wherever it’s needed most.', looks: "go(most_waiting('coal'))" }),
   card('let', 6, ['most'], 4, 4, { name: 'Remember and While', does: 'Keeps a place by name for later, and goes round cards for as long as something is true.', looks: "let place = closest('coal')" }, ['let', 'while']),
-  { id: 'terraform', line: 'land', name: 'Terraforming', does: 'Raise, lower and level the ground.', cost: 15, needs: [], gives: ['terraform'], picture: 'terraform', x: 1, y: 5 },
+  land('bridges', 'Bridges', 'Carry track over water and over other lines.', 2, [], 1, 'bridge'),
+  land('slopes', 'Slopes', 'Track can climb and come down.', 3, ['bridges'], 2, 'terraform'),
+  land('tunnels', 'Tunnels', 'Take track through hills.', 5, ['slopes'], 3, 'tunnel'),
+  land('terraform', 'Terraforming', 'Raise, lower and level the ground.', 15, ['tunnels'], 4, 'terraform'),
+  { id: 'fasttrack', line: 'works', name: 'Fast track', does: 'Smooth track with wide curves. Trains go half as fast again on it.', cost: 16, needs: ['diesel'], gives: ['fasttrack'], picture: 'track', x: 4, y: 6 },
+  { id: 'bigwagons', line: 'works', name: 'Larger wagons', does: 'Diesel and electric trains can pull wagons that hold much more.', cost: 20, needs: ['diesel'], gives: ['bigwagons'], picture: 'hopper', x: 6, y: 6 },
+  ...(['crane', 'store', 'hall'] as const).map((u, i): Station => ({ id: u, line: 'stations', name: STATION_UPGRADES[u].name, does: `${STATION_UPGRADES[u].does} Build it at a town with ${billText(u)}.`, cost: [6, 9, 14][i], needs: i ? [(['crane', 'store'] as const)[i - 1]] : [], gives: [u], picture: 'platform', x: i + 1, y: 7 })),
+  { id: 'grand', line: 'stations', name: STATION_UPGRADES.grand.name, does: `${STATION_UPGRADES.grand.does} Build it where there’s a station house, with ${billText('grand')}.`, cost: 20, needs: ['hall'], gives: ['grand'], picture: 'platform', x: 4, y: 7 },
+  ...(['machinery', 'masterworks'] as const).map((u, i): Station => ({ id: u, line: 'industry', name: STATION_UPGRADES[u].name, does: `${STATION_UPGRADES[u].does} Build it at an industry with ${billText(u)}.`, cost: [8, 22][i], needs: i ? ['machinery'] : [], gives: [u], picture: 'parts', x: i + 1, y: 9 })),
+  /** Each pack hangs off a different part of the map. */
+  ...([['garden', 'Garden pack', 'bridges'], ['square', 'Town square pack', 'waypoint'], ['evening', 'Evening pack', 'speed2'], ['fair', 'Fair pack', 'load2'], ['country', 'Country pack', 'steam2']] as const)
+    .map(([p, name, need], i): Station => ({ id: `pack_${p}`, line: 'decor', name, does: 'Five more decorations.', cost: 3 + i, needs: [need], gives: [`pack_${p}`], picture: 'decor', x: i + 1, y: 8 })),
 ];
 export const STATION: Record<string, Station> = Object.fromEntries(STATIONS.map(s => [s.id, s]));
 /** The station of that name, including the ones past the end of a line. */
@@ -158,10 +194,19 @@ export function station(id: string): Station | undefined {
 /** The stations to show: all the fixed ones, and the next step past the end of each upgrade line. */
 export const shown = (has: readonly string[]): Station[] => [...STATIONS, ...(Object.keys(UPGRADES) as Upgrade[]).map(u => further(u, Math.max(UPGRADES[u].levels, levelOf(has, u)) + 1))];
 export const owns = (has: readonly string[], s: Station) => s.gives.every(g => has.includes(g));
-/** How long research takes, in seconds of the game, for each Prestige it costs. One thing is researched at a time. */
-export const SECONDS_PER_PRESTIGE = 15;
-export const LONGEST_RESEARCH = 30 * 60;
-export const researchSeconds = (s: Station) => Math.min(LONGEST_RESEARCH, s.cost * SECONDS_PER_PRESTIGE);
+/**
+ * How long research takes, in seconds of the game, for each Prestige it costs, and how much longer for each station that
+ * had to be reached before it. One thing is researched at a time, and more can wait their turn.
+ */
+export const SECONDS_PER_PRESTIGE = 45;
+export const FURTHER = 0.5;
+export const LONGEST_RESEARCH = 2 * 60 * 60;
+export const QUEUE_MOST = 5;
+function depth(s: Station): number {
+  const m = /^(speed|accel|load)(\d+)$/.exec(s.id);
+  return m ? Number(m[2]) - 1 : Math.max(0, ...s.needs.map(n => 1 + depth(station(n)!)));
+}
+export const researchSeconds = (s: Station) => Math.min(LONGEST_RESEARCH, Math.round(s.cost * SECONDS_PER_PRESTIGE * (1 + FURTHER * depth(s))));
 /** What a player is researching, and the times on the world's clock it began and will be done. */
 export interface Researching { what: string; from: number; till: number }
 /** Whether the stations before it have been reached. */

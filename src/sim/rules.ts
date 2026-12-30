@@ -6,6 +6,9 @@ import { FOREST, ROCK, WATER, type Ground } from './terrain.ts';
 import { isPlatform, platformEnd, type Edge, type Signal, type Stop, type Track } from './track.ts';
 
 export interface Board { track: Track; ground: Ground }
+/** What a player has, for the things that have to be unlocked. */
+export type Can = (lock: string) => boolean;
+const all: Can = () => true;
 export type Plan = { ok: true; cost: number; edges: Edge[]; signals: Signal[] } | { ok: false; why: string; at?: number };
 
 export function squareCost(b: Board, n: number) {
@@ -37,11 +40,37 @@ function badSquare(b: Board, n: number, d: number): string | undefined {
   if (b.track.stopAt.get(n)?.some(s => s.kind === 'depot') ) return 'That’s inside a depot';
 }
 
+/** Why one end of some new track needs something that hasn't been unlocked. */
+function lockedSquare(b: Board, n: number, can: Can): string | undefined {
+  const x = nx(n), y = ny(n), z = nz(n), h = b.ground.high(x, y);
+  if (z < h && !can('tunnels')) return `${LOCKS.tunnels} to go through a hill`;
+  if ((z > h || b.ground.kind(x, y) === WATER) && !can('bridges')) return `${LOCKS.bridges} to cross that`;
+}
+/** Which ways fast track runs out of a place, counting what's about to be laid. */
+function fastOut(b: Board, fresh: Map<number, Edge>, n: number): { d: number; to: number }[] {
+  const out: { d: number; to: number }[] = [];
+  for (let d = 0; d < 8; d++) {
+    const e = b.track.edgeAt(n, d);
+    if (e && (e.fast || fresh.get(e.k)?.fast)) out.push({ d, to: e.a === n ? e.b : e.a });
+  }
+  for (const e of fresh.values()) {
+    if (!e.fast || b.track.edges.has(e.k)) continue;
+    if (e.a === n) out.push({ d: e.d, to: e.b });
+    else if (e.b === n) out.push({ d: back(e.d), to: e.a });
+  }
+  return out;
+}
+/** A fast curve is wide: no piece of it may bend at both its ends. */
+function tight(b: Board, fresh: Map<number, Edge>, n: number): boolean {
+  const out = fastOut(b, fresh, n);
+  return out.some(one => out.some(two => turn(one.d, two.d) === 3) && fastOut(b, fresh, one.to).some(on => turn(one.d, on.d) === 1));
+}
+
 /**
  * Checks some new track. `list` holds four numbers for each square laid: where from, which way, how much it climbs, and
- * whether to string wire over it.
+ * what kind: 1 for wire over it, 2 for fast track, or both added.
  */
-export function planTrack(b: Board, owner: number, list: number[], signals: [number, SignalKind][] = []): Plan {
+export function planTrack(b: Board, owner: number, list: number[], signals: [number, SignalKind][] = [], can: Can = all): Plan {
   const fresh = new Map<number, Edge>();
   const levels = new Map<number, number[]>();
   let cost = 0;
@@ -49,7 +78,8 @@ export function planTrack(b: Board, owner: number, list: number[], signals: [num
   if (list.length > 4 * 600) return fail('That’s a lot of track in one go');
   for (let i = 0; i + 3 < list.length; i += 4) {
     let a = list[i], d = list[i + 1], dz = list[i + 2];
-    const wire = !!list[i + 3];
+    const wire = !!(list[i + 3] & 1), fast = !!(list[i + 3] & 2);
+    if (fast && !can('fasttrack')) return fail(`${LOCKS.fasttrack} first`, a);
     if (nz(a) + dz < 0) return fail('Too low', a);
     let z = step(a, d, dz);
     if (d > 3) { [a, z] = [z, a]; d = back(d); dz = -dz; }
@@ -57,12 +87,14 @@ export function planTrack(b: Board, owner: number, list: number[], signals: [num
     const there = b.track.edges.get(k);
     if (there) {
       if (there.dz !== dz) return fail('There’s track in the way', a);
-      if (wire && !there.wire && !fresh.has(k)) { fresh.set(k, { ...there, block: undefined, wire: true }); cost += TRACK.wire; }
+      const stringing = wire && !there.wire, smoothing = fast && !there.fast;
+      if ((stringing || smoothing) && !fresh.has(k)) { fresh.set(k, { ...there, block: undefined, wire: there.wire || wire, fast: there.fast || fast }); cost += (stringing ? TRACK.wire : 0) + (smoothing ? TRACK.fast : 0); }
       continue;
     }
     if (fresh.has(k)) continue;
+    if (dz && !can('slopes')) return fail(`${LOCKS.slopes} to climb`, a);
     for (const [n, dir] of [[a, d], [z, back(d)]]) {
-      const why = badSquare(b, n, dir);
+      const why = badSquare(b, n, dir) ?? lockedSquare(b, n, can);
       if (why) return fail(why, n);
       const c = cellOf(n);
       for (const l of [...(b.track.levels.get(c) ?? []), ...(levels.get(c) ?? [])])
@@ -71,11 +103,12 @@ export function planTrack(b: Board, owner: number, list: number[], signals: [num
       if (l) l.push(nz(n)); else levels.set(c, [nz(n)]);
       if (b.track.hasSignal(n) && b.track.degree(n) >= 2) return fail('Move the signal first', n);
     }
-    const e: Edge = { k, a, b: z, d, dz, owner, wire, cost: edgeCost(b, a, z, d) + (wire ? TRACK.wire : 0) };
+    const e: Edge = { k, a, b: z, d, dz, owner, wire, ...(fast ? { fast } : {}), cost: edgeCost(b, a, z, d) + (wire ? TRACK.wire : 0) + (fast ? TRACK.fast : 0) };
     for (const x of b.track.crossing(e)) if (x.dz || dz || nz(x.a) !== nz(a)) return fail('Slopes can’t cross', a);
     fresh.set(k, e);
     cost += e.cost;
   }
+  for (const e of fresh.values()) if (e.fast && [e.a, e.b].some(n => tight(b, fresh, n) || fastOut(b, fresh, n).some(o => tight(b, fresh, o.to)))) return fail('Fast track needs a wider curve', e.a);
   const put: Signal[] = [];
   const count = (n: number) => {
     let c = 0;
@@ -218,7 +251,7 @@ export const lockText = (what: string) => LOCKS[what] ?? '';
  * `up` is how high the far end should be. Existing track is free to follow, unless it should keep
  * `apart`. Gives a list for `planTrack`.
  */
-export function findWay(b: Board, from: number, to: [number, number], up: number, wire = false, heading = -1, apart = false): number[] | undefined {
+export function findWay(b: Board, from: number, to: [number, number], up: number, wire = false, heading = -1, apart = false, can: Can = all, fast = false): number[] | undefined {
   const [tx, ty] = to;
   const ends = b.track.levels.get(cell(tx, ty));
   const goal = ends?.length && !ends.includes(up) ? ends[0] : up;
@@ -236,7 +269,7 @@ export function findWay(b: Board, from: number, to: [number, number], up: number
     let p = free.get(g);
     if (p === undefined) {
       p = squareCost(b, n);
-      if (badSquare(b, n, d)) p = Infinity;
+      if (badSquare(b, n, d) || lockedSquare(b, n, can)) p = Infinity;
       else {
         const ls = b.track.levels.get(cellOf(n));
         if (ls) for (const l of ls) if (l !== nz(n) && Math.abs(l - nz(n)) < TRACK.clear) p = Infinity;
@@ -268,7 +301,7 @@ export function findWay(b: Board, from: number, to: [number, number], up: number
     for (const d of dirs)
       for (let dz = -1; dz <= 1; dz++) {
         const z = nz(n) + dz;
-        if (z < 0 || z > TRACK.top) continue;
+        if (z < 0 || z > TRACK.top || (dz && !can('slopes'))) continue;
         const m = step(n, d, dz);
         const e = b.track.edgeAt(n, d);
         let add: number;
@@ -292,7 +325,7 @@ export function findWay(b: Board, from: number, to: [number, number], up: number
     const list: number[] = [];
     for (let k = g; k !== -1; k = prev.get(k)!) {
       const dir = goingDir(k), m = goingNode(k), p = prev.get(k)!, was = p === -1 ? from : goingNode(p);
-      list.unshift(was, dir, nz(m) - nz(was), wire ? 1 : 0);
+      list.unshift(was, dir, nz(m) - nz(was), (wire ? 1 : 0) | (fast ? 2 : 0));
     }
     return list;
   };
@@ -309,7 +342,9 @@ export function findWay(b: Board, from: number, to: [number, number], up: number
       if (!square) { square = trace(g); most = tries + 12000; }
       continue;
     }
-    expand(n, [d, (d + 1) & 7, (d - 1) & 7], cost.get(g)!, g, d);
+    // Fast track goes straight for a square after each bend.
+    const before = prev.get(g)!, bent = fast && (before === -1 ? heading >= 0 && heading !== d : goingDir(before) !== d);
+    expand(n, bent ? [d] : [d, (d + 1) & 7, (d - 1) & 7], cost.get(g)!, g, d);
   }
   return square;
 }

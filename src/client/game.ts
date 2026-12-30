@@ -1,7 +1,7 @@
 /** One world being played: the table, what the pointer and keys do, and everything that happens on it. */
 import { added, stage } from '../sim/growth.ts';
 import { BUILDINGS, ENGINES, GOODS, LIVERIES, SHEET, type EngineId, type GoodId } from '../sim/data.ts';
-import { LOCKS, MILESTONE, station } from '../sim/progress.ts';
+import { LOCKS, MILESTONE, station, STATION_UPGRADES } from '../sim/progress.ts';
 import { cell, nx, ny, nz } from '../sim/grid.ts';
 import type { Command, Town } from '../sim/sim.ts';
 import type { Stop } from '../sim/track.ts';
@@ -99,6 +99,7 @@ export class Game {
   lockText(k: string) {
     const me = this.world.me, doing = me?.research && station(me.research.what);
     if (doing?.gives.includes(k)) return `${doing.name} is still being researched`;
+    if (me?.queue?.some(id => station(id)?.gives.includes(k))) return 'It’s waiting in the research queue';
     return LOCKS[k] ? `${LOCKS[k]} to unlock` : '';
   }
   toast(text: string, bad = false) { this.hud.toast(text, bad); }
@@ -254,6 +255,9 @@ export class Game {
         const m = MILESTONE[e.id];
         if (m && e.player === w.you) { this.hud.sticker(m); this.hud.note(`You reached a milestone: ${m.family.name}`, true, () => this.hud.book()); }
         else if (m) this.hud.note(`${w.players.get(e.player)?.name ?? 'Someone'} reached a milestone: ${m.family.name}`);
+      } else if (e.k === 'upgraded') {
+        const t = w.towns.get(e.town), u = STATION_UPGRADES[e.what];
+        if (t) { this.hud.note(`${t.name} has its ${u.name.toLowerCase()}`, true, () => this.flyTo({ k: 'town', id: t.id })); feel.play('researched', 'small', { x: t.x, z: t.y }, { sound: 'done', mine: false }); }
       } else if (e.k === 'researched') {
         const s = station(e.what);
         if (s && e.player === w.you) { this.hud.toast(`${s.name} is yours`, false, () => this.hud.research()); this.hud.note(`Research finished: ${s.name}`, true, () => this.hud.research()); feel.play('researched', 'small', undefined, { sound: 'done', mine: false, burst: { x: innerWidth / 2, y: innerHeight * 0.22 } }); }

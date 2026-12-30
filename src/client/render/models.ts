@@ -1,5 +1,6 @@
 /** The recipe for everything made of card. Vehicles look along +x and are one square long. Buildings look along +z. */
 import type { BuildingId, EngineId, GoodId, WagonId } from '../../sim/data.ts';
+import { RARE_CARGO } from './rare.ts';
 import { MOVE, type Colour, type Paper, type Skinned } from './paper.ts';
 
 export type Recipe = (p: Paper) => void;
@@ -15,6 +16,7 @@ const lumps = (p: Paper, c: Colour, seed: number, r = 0.075) => {
 };
 /** What a wagon has in it, to be drawn over the wagon. Platforms and yards stack the same things. */
 export const CARGO_MODELS: Record<GoodId, Recipe> = {
+  ...RARE_CARGO,
   passengers(p) {
     const c: Colour[] = ['brick', 'teal', 'brass', 'leaf', 'slate', 'bone'];
     for (let i = 0; i < 10; i++) p.piece(i / 10, () => {

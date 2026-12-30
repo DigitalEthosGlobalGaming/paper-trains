@@ -3,6 +3,9 @@ import * as T from 'three';
 import { BUILDING_IDS, DECOR_IDS, ENGINE_IDS, GOOD_IDS, WAGON_IDS, type GoodId } from '../../sim/data.ts';
 import { ARROW, CARGO_MODELS, COIN, TROUBLE, type Recipe } from '../render/models.ts';
 import { building, structure } from '../render/structures.ts';
+import { RARE_PICTURES } from '../render/rare.ts';
+import { upgrade } from '../render/upgrades.ts';
+import { whole } from '../render/crafted.ts';
 import { engineRecipe } from '../render/engines.ts';
 import { wagonRecipe } from '../render/wagons.ts';
 import { decoration } from '../render/scenery.ts';
@@ -16,7 +19,7 @@ const rail = (p: Paper) => {
 const people = (p: Paper) => { for (const [x, z, s, c] of [[-0.16, 0, 1, 'brick'], [0.17, 0.08, 0.82, 'teal']] as [number, number, number, Colour][]) { p.col(c).drum(7, 0.2 * s, 0.11 * s, 0.5 * s, x, 0, z); p.col('liner').stack(7, [[0.11 * s, 0], [0.17 * s, 0.13 * s], [0.1 * s, 0.29 * s]], x, 0.5 * s, z); } };
 const mail = (p: Paper) => { p.col('bone').box(0.9, 0.6, 0.06); p.at(0, 0, 0.04, () => p.col('cream').loft([[[-0.44, 0.59, 0], [0.44, 0.59, 0], [0, 0.2, 0]], [[-0.44, 0.59, 0.04], [0.44, 0.59, 0.04], [0, 0.2, 0.04]]])); p.col('brick').tubeZ(8, 0.08, 0.08, 0.06, 0.11, 0.24); };
 const PICTURES: Partial<Record<GoodId, Recipe>> = {
-  passengers: people, mail,
+  passengers: people, mail, ...RARE_PICTURES,
   flour: p => { p.col('bone').stack(7, [[0.24, 0], [0.31, 0.2], [0.27, 0.5], [0.1, 0.6], [0.17, 0.74]]); p.col('gold').box(0.22, 0.2, 0.02, 0, 0.18, 0.29); },
   bread: p => { p.col('rust').loft([[[-0.42, 0.1, 0.2], [0.42, 0.1, 0.2], [0.5, 0.28, 0.2], [0.34, 0.5, 0.2], [-0.34, 0.5, 0.2], [-0.5, 0.28, 0.2]], [[-0.42, 0.1, -0.2], [0.42, 0.1, -0.2], [0.5, 0.28, -0.2], [0.34, 0.5, -0.2], [-0.34, 0.5, -0.2], [-0.5, 0.28, -0.2]]]); p.col('gold'); for (const x of [-0.24, 0, 0.24]) p.at(x, 0.5, 0, () => p.box(0.08, 0.05, 0.42), 0.35); },
   furniture: p => { p.col('brick'); for (const x of [-0.22, 0.22]) for (const z of [-0.2, 0.2]) p.box(0.09, 0.36, 0.09, x, 0, z); p.box(0.56, 0.09, 0.52, 0, 0.36); for (const x of [-0.22, 0.22]) p.box(0.09, 0.5, 0.09, x, 0.45, -0.2); p.col('brass').box(0.42, 0.13, 0.06, 0, 0.78, -0.2).box(0.42, 0.1, 0.06, 0, 0.56, -0.2); },
@@ -26,7 +29,17 @@ const PICTURES: Partial<Record<GoodId, Recipe>> = {
   diesel: p => { p.col('brass').drum(10, 0.32, 0.32, 0.72).col('navy').drum(10, 0.34, 0.34, 0.06, 0, 0.2).drum(10, 0.34, 0.34, 0.06, 0, 0.48); },
 };
 const wagonFor = (g: GoodId): Recipe => p => p.at(0, -0.2, 0, () => CARGO_MODELS[g](p));
+/** A hill of cut card with a way through it. */
+const tunnel = (p: Paper) => {
+  p.col('leaf').stack(9, [[0.78, 0], [0.68, 0.36], [0.42, 0.62], [0.08, 0.74]], 0, 0, -0.22);
+  p.col('liner').box(0.62, 0.52, 0.16, 0, 0, 0.5).col('soot').box(0.4, 0.4, 0.02, 0, 0, 0.59);
+  p.col('woodD').box(0.72, 0.09, 0.2, 0, 0.5, 0.5);
+  p.at(0, 0, 0.82, () => { for (const x of [-0.11, 0.11]) p.col('greyD').box(0.04, 0.05, 0.46, x, 0); });
+};
+// What a station can have built, as it stands on a short platform.
+const built = (what: 'crane' | 'store' | 'hall' | 'grand'): Recipe => whole(upgrade(what, what === 'grand' ? 4 : 1.2));
 const tools = (): Record<string, Recipe> => ({
+  tunnel, crane: built('crane'), store: built('store'), hall: built('hall'), grand: built('grand'),
   ...Object.fromEntries(DECOR_IDS.map(id => [id, decoration(id).make])),
   track: rail,
   wire: p => { rail(p); p.col('wood').box(0.07, 1.2, 0.07, -0.3, 0, -0.5).box(0.07, 0.07, 0.6, -0.3, 1.1, -0.25); p.col('cyan', 1.5).box(1.5, 0.04, 0.05, 0, 1.06, 0); },

@@ -20,7 +20,7 @@ export interface WireTrain {
   g?: [GoodId | '', number][];
   s?: { on: boolean; state: Train['state']; here: number; line: number; flag?: Train['flag']; /** The train it's waiting for. */ behind?: number; full?: string; made: number; spent: number; recent: number };
 }
-export type WireSheet = Pick<Sheet, 'sx' | 'sy' | 'open' | 'biome' | 'paid' | 'got' | 'clear' | 'hint' | 'shaped'> & { price: number; order: [GoodId, number][] };
+export type WireSheet = Pick<Sheet, 'sx' | 'sy' | 'open' | 'biome' | 'paid' | 'got' | 'clear' | 'hint' | 'shaped' | 'land'> & { price: number; order: [GoodId, number][] };
 export interface Delta {
   /** The moment all of this is true. */
   t: number;
@@ -86,10 +86,10 @@ export function unpackPath(w: WirePath): Path {
   }
   return out;
 }
-export const packEdge = (e: Edge): WireEdge => [e.k, e.owner, e.dz, Number(e.wire), e.cost];
+export const packEdge = (e: Edge): WireEdge => [e.k, e.owner, e.dz, Number(e.wire) | (e.fast ? 2 : 0), e.cost];
 export function unpackEdge([k, owner, dz, wire, cost]: WireEdge): Edge {
   const a = Math.floor(k / 8), d = k % 8;
-  return { k, a, b: step(a, d, dz), d, dz, owner, wire: !!wire, cost };
+  return { k, a, b: step(a, d, dz), d, dz, owner, wire: !!(wire & 1), ...(wire & 2 ? { fast: true } : {}), cost };
 }
 export const unpackMotion = (m: NonNullable<WireTrain['m']>): Motion => ({ t: m[0], s: m[1], v: m[2], a: m[3], b: m[4], m: m[5], x: m[6] });
 
@@ -105,7 +105,7 @@ export function goodCommand(c: any): c is Command {
   if (!c || typeof c !== 'object') return false;
   switch (c.k) {
     case 'build':
-      return ints(c.edges, 2400) && c.edges.length % 4 === 0 && c.edges.every((v: number, i: number) => (i % 4 === 0 ? int(v, 0, 2 ** 33) : i % 4 === 1 ? int(v, 0, 7) : i % 4 === 2 ? int(v, -1, 1) : int(v, 0, 1)))
+      return ints(c.edges, 2400) && c.edges.length % 4 === 0 && c.edges.every((v: number, i: number) => (i % 4 === 0 ? int(v, 0, 2 ** 33) : i % 4 === 1 ? int(v, 0, 7) : i % 4 === 2 ? int(v, -1, 1) : int(v, 0, 3)))
         && (c.signals === undefined || (Array.isArray(c.signals) && c.signals.length <= 600 && c.signals.every((s: any) => Array.isArray(s) && int(s[0]) && KINDS.includes(s[1]))));
     case 'remove': return ints(c.edges, 4000) && ints(c.signals, 4000) && ints(c.stops, 400);
     case 'signal': return int(c.at) && KINDS.includes(c.kind);
@@ -113,14 +113,15 @@ export function goodCommand(c: any): c is Command {
     case 'rename': return (c.what === 'stop' || c.what === 'train') && int(c.id) && str(c.name, 60);
     case 'undo': return true;
     case 'terrain': return int(c.x, -1e5, 1e5) && int(c.y, -1e5, 1e5) && int(c.w, 1, 64) && int(c.h, 1, 64) && ['up', 'down', 'level'].includes(c.how) && (c.to === undefined || int(c.to, 0, 6));
-    case 'buy': return int(c.depot) && str(c.engine, 12) && strs(c.cars, 20) && (c.name === undefined || str(c.name, 60)) && (c.routine === undefined || str(c.routine, 8000)) && (c.count === undefined || int(c.count, 1, 10));
-    case 'edit': return int(c.train) && strs(c.cars, 20);
+    case 'buy': return int(c.depot) && str(c.engine, 12) && strs(c.cars, 20) && (c.name === undefined || str(c.name, 60)) && (c.routine === undefined || str(c.routine, 8000)) && (c.count === undefined || int(c.count, 1, 10)) && (c.big === undefined || typeof c.big === 'boolean');
+    case 'edit': return int(c.train) && strs(c.cars, 20) && (c.big === undefined || typeof c.big === 'boolean');
+    case 'upgrade': return int(c.town) && str(c.what, 12);
     case 'sell': case 'lift': return int(c.train);
     case 'routine': return ints(c.trains, 3000) && str(c.text, 8001);
     case 'run': return ints(c.trains, 3000) && typeof c.on === 'boolean';
     case 'give': return int(c.sx, -200, 200) && int(c.sy, -200, 200) && num(c.money, 0, 1e12);
     case 'guide': return int(c.step, 0, 100) && (c.signals === undefined || typeof c.signals === 'boolean');
-    case 'research': return str(c.what, 20);
+    case 'research': case 'unqueue': return str(c.what, 20);
     case 'cheat': return (c.money === undefined || num(c.money, 0, 1e9)) && (c.points === undefined || num(c.points, 0, 1e6)) && (c.hurry === undefined || typeof c.hurry === 'boolean');
   }
   return false;

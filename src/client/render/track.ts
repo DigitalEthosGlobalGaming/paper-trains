@@ -204,7 +204,8 @@ export class TrackView {
     const shed = t.stopAt.get(n)?.some(q => q.kind === 'depot');
     const low = wet ? -0.2 : h * STEP, under = (t.levels.get(Math.floor(n / 16)) ?? []).some(l => l < nz(n)), all = curves(n, out, ys);
     for (const c of all) {
-      this.piece(s, f, c.at, c.segs, c.length, c.lift, raised, c.end && !shed && out.length === 1);
+      const fast = [c.p, c.q].every(d => a[d]!.fast);
+      this.piece(s, f, c.at, c.segs, c.length, c.lift, raised, c.end && !shed && out.length === 1, fast);
       // Parapets and arches, where only one line crosses. More would wall each other off.
       if (raised && all.length === 1) railway.span(s, c.at, c.length, low, !under);
     }
@@ -243,8 +244,8 @@ export class TrackView {
   }
 
   /** One curve's worth of bed, rails and sleepers. */
-  private piece(s: Strip, f: Strip, at: (t: number) => P3, segs: number, length: number, lift: number, raised: boolean, stop: boolean) {
-    railway.piece(s, f, at, segs, length, lift, raised, this.fine);
+  private piece(s: Strip, f: Strip, at: (t: number) => P3, segs: number, length: number, lift: number, raised: boolean, stop: boolean, fast = false) {
+    railway.piece(s, f, at, segs, length, lift, raised, this.fine, fast);
     if (stop) {
       const p = at(1), a = at(0.9), l = Math.hypot(p[0] - a[0], p[2] - a[2]), ux = (p[0] - a[0]) / l, uz = (p[2] - a[2]) / l;
       const c = (u: number, v: number, y: number): P3 => [p[0] + ux * u - uz * v, p[1] + y, p[2] + uz * u + ux * v];

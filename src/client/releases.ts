@@ -5,6 +5,28 @@
 export interface Release { version: string; date: string; name: string; notes: string[] }
 export const RELEASES: Release[] = [
   {
+    version: '0.32', date: '30 December 2026', name: 'Far lands',
+    notes: [
+      'Some lands further out are different: one industry among lakes, a busy city, or somewhere rare.',
+      'Rare goods are out there to find. Keeping them coming takes work, and they sell well.',
+      'Industries can be upgraded to make more, and the best upgrades need rare goods.',
+    ],
+  },
+  {
+    version: '0.31', date: '30 December 2026', name: 'Bigger ambitions',
+    notes: [
+      'New things now appear as you reach them. The research map shows what you can work on next, and tools turn up once you have them.',
+      'Research takes longer the further along it is, and you can line up what comes next.',
+      'Bridges, slopes and tunnels are now researched. Worlds you’ve already started keep them.',
+      'Fast track: wide curves, and trains go half as fast again on it.',
+      'Larger wagons for diesel and electric trains.',
+      'Build a crane, a warehouse or a station house by bringing a place what it needs.',
+      'More decorations come in packs from research, shown a pack at a time. Eleven are new.',
+      'A decoration now keeps the way you turned it for the next one.',
+      'Townspeople come to use them: sitting on benches, warming by the fire and looking over the stall.',
+    ],
+  },
+  {
     version: '0.30', date: '30 December 2026', name: 'Industries and towns',
     notes: [
       'Industries now stand out on their own, away from the towns: coal pits, woods, stoneworks, farms, mines and more.',

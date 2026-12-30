@@ -1,4 +1,5 @@
 /** The big routine editor: the cards to choose from, the routine itself, and the same thing as text, with a lesson the first time. */
+import type { GoodId } from '../../sim/data.ts';
 import type { Game } from '../game.ts';
 import { change, setting } from '../settings.ts';
 import type { Seen } from '../state/world.ts';
@@ -44,7 +45,7 @@ export class Desk {
     if (!t) return;
     this.id = id; this.was = t.routine; this.sent = [];
     const ed = (this.ed = new Editor({
-      has: k => w.has(k), no: s => game.no(s), places: need => game.places(need && { ...need, engine: this.train?.engine }), choose: f => this.point(f), runFrom: line => void this.go(line),
+      has: k => (k.startsWith('good:') ? w.seenGood(k.slice(5) as GoodId) : w.has(k)), no: s => game.no(s), places: need => game.places(need && { ...need, engine: this.train?.engine }), choose: f => this.point(f), runFrom: line => void this.go(line),
       // Cards take over at once. Typing is given a moment, so that half a word doesn't send a train off.
       changed: (s, typed) => {
         const now = this.train;

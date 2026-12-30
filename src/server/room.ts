@@ -190,10 +190,10 @@ export class Room {
     if (full || this.quiet >= 0.1) this.quiet = 0;
   }
 
-  private sheet(s: Sheet): WireSheet { const a = this.sim.asks(s); return { sx: s.sx, sy: s.sy, open: s.open, biome: s.biome, paid: s.paid, got: { ...s.got }, clear: s.open ? s.clear : [], hint: s.hint, ...(s.shaped ? { shaped: { ...s.shaped } } : {}), ...a }; }
+  private sheet(s: Sheet): WireSheet { const a = this.sim.asks(s); return { sx: s.sx, sy: s.sy, open: s.open, biome: s.biome, paid: s.paid, got: { ...s.got }, clear: s.open ? s.clear : [], hint: s.hint, ...(s.land ? { land: s.land } : {}), ...(s.shaped ? { shaped: { ...s.shaped } } : {}), ...a }; }
   private train(t: Train, w: number): WireTrain {
     const o: WireTrain = { id: t.id };
-    if (w & NEW.info) o.i = { owner: t.owner, name: t.name, engine: t.engine, cars: t.cars.map(c => c.kind), routine: t.routine };
+    if (w & NEW.info) o.i = { owner: t.owner, name: t.name, engine: t.engine, cars: t.cars.map(c => (c.big ? `${c.kind}+` : c.kind)), routine: t.routine };
     if (w & NEW.path) o.p = packPath(t.path);
     if (w & (NEW.motion | NEW.path)) { const m = t.motion; o.m = [m.t, m.s, m.v, m.a, m.b, m.m, m.x, t.fuel, t.fs, Number(t.stored)]; }
     if (w & NEW.cargo) o.g = t.cars.map(c => [c.good ?? '', c.n]);

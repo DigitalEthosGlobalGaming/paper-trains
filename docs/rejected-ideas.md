@@ -31,3 +31,14 @@ An idea is added only once it's been turned down, with the reason if one was giv
 | Points that move | Junction levers throw and rails swing as a train approaches | 29 December 2026 | None given |
 | Storm damage | Heavy rain sometimes closes a stretch until a train brings planks | 29 December 2026 | None given |
 | River barges | Player-built docks where paper barges bring goods in | 29 December 2026 | None given |
+| Choose a path | A research stop that makes you pick one of two | 30 December 2026 | Trent doesn’t like anything that locks people out of things |
+| Call a train | Ask for a train to come to a place when you want one | 30 December 2026 | None given |
+| Printing works | A new industry that prints | 30 December 2026 | None given |
+| Town specialities | Each town is known for something of its own | 30 December 2026 | None given |
+| Express goods | Goods that pay more if delivered quickly | 30 December 2026 | None given |
+| Stations that grow | Stations get bigger by themselves as they are used | 30 December 2026 | None given |
+| Turntable | A turntable that turns engines round | 30 December 2026 | None given |
+| Helper engines | Extra engines that push trains up hills | 30 December 2026 | None given |
+| Survey trips | Send a train to find out what is on new land | 30 December 2026 | None given |
+| Forests that change | Forests shrink and grow back with use | 30 December 2026 | None given |
+| Town fairs | Towns hold fairs that want extra deliveries | 30 December 2026 | None given |

@@ -24,6 +24,8 @@ export interface Sheet {
   hint: BuildingId;
   /** What's on it. Screens aren't told until it's open. */
   plan?: TownPlan[];
+  /** A far-off land of its own kind: much water round one industry, a city, or somewhere rare. */
+  land?: 'lake' | 'city' | 'rare';
 }
 export const GATE = { length: 8, inset: 3 };
 const S = SHEET.size;
@@ -45,6 +47,7 @@ export function gateName(seed: number, used: (name: string) => boolean): string 
 
 /** Lays a town out: two platforms either side of an island, with buildings above and below. */
 export function planTown(name: string, x: number, y: number, along: 0 | 2, length: number, ids: BuildingId[], seed: number): TownPlan {
+  if (ids.includes('tenement')) return planCity(name, x, y, along, length, ids, seed);
   const buildings: Placed[] = [];
   // Rows above and below the platforms, filled from the middle.
   const rows = [{ v: -4, u: 0, turn: 0 }, { v: 5, u: 0, turn: 2 }];
@@ -60,6 +63,25 @@ export function planTown(name: string, x: number, y: number, along: 0 | 2, lengt
     const start = Math.floor((length - 5) / 2) - (houses > 2 ? 2 : 0);
     const [px, py, pw, ph] = along === 0 ? [x + start + u, y + v, w, h] : [x + v, y + start + u, h, w];
     buildings.push({ id, x: px, y: py, w: pw, h: ph, turn: along === 0 ? (r ? 2 : 0) : r ? 1 : 3, look: Math.floor(hash(seed, i, 5) * 3) });
+  });
+  return { name, x, y, along, length, buildings };
+}
+/** A city is several streets deep on both sides of its station: the first listed stand nearest the middle. */
+function planCity(name: string, x: number, y: number, along: 0 | 2, length: number, ids: BuildingId[], seed: number): TownPlan {
+  const spots: [number, number, number, number][] = [];
+  // Four streets, two a side, each set a little off the last so that nothing lines up like a chessboard.
+  [-4, 5, -7, 8].forEach((v, row) => {
+    for (let c = 0; c < 6; c++) {
+      // In pairs that share a wall, with an alley between one pair and the next.
+      const u = Math.floor(length / 2) - 7 + c * 2 + Math.floor(c / 2) + Math.floor(hash(seed, row, 41) * 2);
+      spots.push([Math.abs(u + 1 - length / 2) + (row > 1 ? 4 : 0) + 3 * hash(seed, row * 8 + c, 43), u, v, row]);
+    }
+  });
+  spots.sort((a, b) => a[0] - b[0]);
+  const buildings = ids.map((id, i): Placed => {
+    const [, u, v, row] = spots[i], [w, h] = BUILDINGS[id].size, far = row % 2;
+    const [px, py, pw, ph] = along === 0 ? [x + u, y + v, w, h] : [x + v, y + u, h, w];
+    return { id, x: px, y: py, w: pw, h: ph, turn: along === 0 ? (far ? 2 : 0) : far ? 1 : 3, look: Math.floor(hash(seed, i, 5) * 3) };
   });
   return { name, x, y, along, length, buildings };
 }

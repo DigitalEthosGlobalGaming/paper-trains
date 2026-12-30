@@ -50,7 +50,6 @@ describe('research', () => {
     expect(s.command(p.id, { k: 'research', what: 'speed2' })).toBeTypeOf('string');
     must(s, p, { k: 'research', what: 'speed1' });
     expect(p.points).toBe(100 - STATION.speed1.cost);
-    expect(s.command(p.id, { k: 'research', what: 'accel1' })).toBe('Top speed 1 is still being researched');
     s.advance(researchSeconds(STATION.speed1) - 1);
     expect(boost(p.has, 'speed')).toBe(1);
     s.advance(researchSeconds(STATION.speed1));
@@ -58,6 +57,21 @@ describe('research', () => {
     expect(p.research).toBeUndefined();
     must(s, p, { k: 'research', what: 'speed1' });
     expect(p.points).toBe(100 - STATION.speed1.cost);
+  });
+  it('lines up what’s next, and gives the Prestige back for what’s taken out', () => {
+    const { s, p } = firstLine();
+    p.points = 100;
+    must(s, p, { k: 'research', what: 'speed1' });
+    must(s, p, { k: 'research', what: 'speed2' });
+    must(s, p, { k: 'research', what: 'speed3' });
+    must(s, p, { k: 'research', what: 'accel1' });
+    must(s, p, { k: 'unqueue', what: 'speed2' });
+    expect(p.queue).toEqual(['accel1']);
+    expect(p.points).toBe(100 - STATION.speed1.cost - STATION.accel1.cost);
+    s.advance(researchSeconds(STATION.speed1) + 1);
+    expect(p.research?.what).toBe('accel1');
+    expect(p.queue).toEqual([]);
+    expect(researchSeconds(STATION.speed2)).toBeGreaterThan(researchSeconds(STATION.speed1) * 1.5);
   });
   it('speeds up trains that are already out, the same at any tick rate', () => {
     const run = (hz: number, upgrade: boolean) => {
@@ -142,7 +156,7 @@ describe('research past the end of a line', () => {
     const a = station('speed11')!, b = station('speed12')!;
     expect(a.cost).toBeGreaterThan(station('speed10')!.cost);
     expect(b.cost).toBeGreaterThan(a.cost);
-    expect(researchSeconds(station('speed40')!)).toBe(1800);
+    expect(researchSeconds(station('speed40')!)).toBe(7200);
     expect(station('speed0')).toBeUndefined();
     expect(station('constructor')).toBeUndefined();
     expect(shown(has('accel', 9)).some(s => s.id === 'accel10')).toBe(true);

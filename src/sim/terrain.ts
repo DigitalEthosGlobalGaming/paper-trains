@@ -10,9 +10,10 @@ export type Shaped = Record<number, number>;
 const S = SHEET.size;
 
 /** The land on one sheet. The same seed and clear spots always give the same land, so it's never sent or saved. */
-export function makeLand(seed: number, sx: number, sy: number, clear: Rect[], biome: number): Land {
+export type Kind = 'lake' | 'city' | 'rare';
+export function makeLand(seed: number, sx: number, sy: number, clear: Rect[], biome: number, land?: Kind): Land {
   const kind = new Uint8Array(S * S), high = new Uint8Array(S * S);
-  const wet = [0.27, 0.2, 0.34, 0.24][biome & 3], hilly = [0.67, 0.6, 0.73, 0.64][biome & 3], woody = [0.6, 0.64, 0.6, 0.5][biome & 3];
+  const wet = land === 'lake' ? 0.53 : [0.27, 0.2, 0.34, 0.24][biome & 3], hilly = land === 'rare' ? 0.56 : [0.67, 0.6, 0.73, 0.64][biome & 3], woody = [0.6, 0.64, 0.6, 0.5][biome & 3];
   for (let j = 0; j < S; j++)
     for (let i = 0; i < S; i++) {
       const x = sx * S + i, y = sy * S + j;
@@ -48,8 +49,8 @@ export function makeLand(seed: number, sx: number, sy: number, clear: Rect[], bi
 }
 
 /** A sheet's land as it is now: what it was made with, and then whatever has been done to it. Shaped water is dry. */
-export function landOf(seed: number, s: { sx: number; sy: number; clear: Rect[]; biome: number; shaped?: Shaped }): Land {
-  const l = makeLand(seed, s.sx, s.sy, s.clear, s.biome);
+export function landOf(seed: number, s: { sx: number; sy: number; clear: Rect[]; biome: number; shaped?: Shaped; land?: Kind }): Land {
+  const l = makeLand(seed, s.sx, s.sy, s.clear, s.biome, s.land);
   if (!s.shaped) return l;
   l.shaped = new Uint8Array(S * S);
   for (const [k, h] of Object.entries(s.shaped)) {

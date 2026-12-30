@@ -1,4 +1,5 @@
 /** The milestones: each one, how far along it is, and what comes next. Each shows what it has given so far. Stickers without a picture are blank. */
+import { RARE } from '../../sim/data.ts';
 import { earning, FAMILIES, inUnit, MILESTONE, needText, reached, UNLOCKS, type Family, type Milestone, type Tally } from '../../sim/progress.ts';
 import { setting } from '../settings.ts';
 import type { World } from '../state/world.ts';
@@ -38,7 +39,8 @@ export function bookPage(w: World): { body: HTMLElement; live(): void } {
   const body = div('stickers');
   const live = () => {
     const me = w.me, t = tally(w), far = miles();
-    const rows = FAMILIES.map(f => {
+    // A rare good has no milestone to show until it's been carried.
+    const rows = FAMILIES.filter(f => !f.good || !RARE.includes(f.good) || !!me.got[f.good]).map(f => {
       const level = f.steps.findIndex((_, i) => !me.done.includes(`${f.id}:${i + 1}`)), done = level < 0;
       const m = MILESTONE[`${f.id}:${done ? f.steps.length : level + 1}`], have = reached(m, t);
       const had = f.steps.map((_, i) => MILESTONE[`${f.id}:${i + 1}`]).filter(x => me.done.includes(x.id));

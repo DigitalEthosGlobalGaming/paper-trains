@@ -9,6 +9,7 @@ const PLANTED: Partial<Record<DecorId, [cell: number, x: number, z: number, size
 };
 import { BUILDINGS, FUEL_STOP, GOODS, LIVERIES, LOAD, SHEET, YARD, type BuildingId, type DecorId, type GoodId, type SignalKind } from '../../sim/data.ts';
 import { cell, cellOf, DX, DY, goingDir, goingNode, hash, nx, ny, nz, step } from '../../sim/grid.ts';
+import type { StationUpgrade } from '../../sim/progress.ts';
 import type { Town } from '../../sim/sim.ts';
 import type { Signal, Stop } from '../../sim/track.ts';
 import type { World } from '../state/world.ts';
@@ -19,6 +20,9 @@ import { Batch, fold, paperMaterial, rgb, swaying, type Colour } from './paper.t
 import { version } from './crafted.ts';
 import { building, platform, structure, type Structure } from './structures.ts';
 import { DAY } from './sky.ts';
+import { scaffold, upgrade, type UpgradeId } from './upgrades.ts';
+/** The buildings that machinery and masterworks are added to. */
+const WORKS = new Set(['coalpit', 'forester', 'sawmill', 'quarry', 'farm', 'mill', 'bakery', 'ironmine', 'steelworks', 'furnitureworks', 'toolworks', 'derrick', 'refinery', 'engineworks', 'powerstation']);
 import { sizeOf } from '../../sim/rules.ts';
 import { decoration, type Scrub } from './scenery.ts';
 import type { TrainView } from './trains.ts';
@@ -251,15 +255,24 @@ export class PlaceView {
     const w = this.world;
     // An industry that hasn't been opened yet stands still behind its fence.
     const shut = !!t.closed;
+    // How far an industry has been built up. Only industries take these two, so towns stay at nothing.
+    const had = t.upgrades, level = had?.includes('masterworks') ? 2 : had?.includes('machinery') ? 1 : 0;
     t.buildings.forEach((b, i) => {
       const name = `b${t.id}.${i}`, look = b.id === 'houses' || b.id === 'cottage' ? b.look : 0, on = !shut && (t.runs[i] ?? true);
       const p = this.phase(name, on, SPEED[b.id] ?? 1, dt);
-      this.townBatch(building(b.id, look, version(b.x, b.y), shut), distance).push(b.x + (b.w - 1) / 2, 0, b.y + (b.h - 1) / 2, (b.turn * Math.PI) / 2, this.tints[0], p.p, p.on, 1, this.popped(name, 1.1));
+      this.townBatch(building(b.id, look, version(b.x, b.y), shut, WORKS.has(b.id) ? level : 0), distance).push(b.x + (b.w - 1) / 2, 0, b.y + (b.h - 1) / 2, (b.turn * Math.PI) / 2, this.tints[0], p.p, p.on, 1, this.popped(name, 1.1));
       if (on && distance < 90 && Math.random() < dt * 1.3) this.fume(b.id, b.x + (b.w - 1) / 2, b.y + (b.h - 1) / 2, b.turn);
     });
     // The island between the platforms runs along x, or down the board.
     const x0 = t.along ? t.x : t.x - t.length / 2, z0 = t.along ? t.y - t.length / 2 : t.y, yaw = t.along ? Math.PI / 2 : 0, up = this.popped(`p${t.id}`, 1.1);
     this.townBatch(platform(t.length, version(t.x, t.y)), distance).push(x0, 0, z0, yaw, this.tints[0], 0, 1, 1, up);
+    // What the station has had built on it, and what's going up now.
+    const extras = t;
+    // Machinery and masterworks are built onto the industry itself, so only the station's own go on the platform.
+    const onPlatform = (u?: StationUpgrade): u is UpgradeId => !!u && u !== 'machinery' && u !== 'masterworks';
+    for (const u of (extras.upgrades ?? []).filter(onPlatform)) this.batch(`up-${u}${t.length}`, () => whole(upgrade(u, t.length))).push(x0, 0, z0, yaw, this.tints[0], this.clock, 1, 1, this.popped(`u${t.id}${u}`, 1.3));
+    const rising = extras.building?.what;
+    if (onPlatform(rising)) this.batch(`scaffold-${rising}${t.length}`, () => whole(scaffold(rising, t.length))).push(x0, 0, z0, yaw, this.tints[0], 0, 1, 1, up);
     const shelves = Object.keys(t.shelf) as GoodId[];
     if (shelves.length && shelves.every(g => { const f = w.flow(t, 'shelf', g); return f.n > f.cap * 0.25; })) this.batch(`bunting${t.length}`, () => BUNTING(t.length)).push(x0, 0.16, z0, yaw, this.tints[0], 0, 1, 1, up);
     // Lit up to be chosen, it's only the buildings that glow.
@@ -319,7 +332,7 @@ export class PlaceView {
       case 'decor': {
         const look = s.look ?? 'flowers';
         const { name: model, make, parted } = decoration(look, s.node), small = parted && distance > 48 ? 1 : 0;
-        const phase = look === 'clock' ? this.hour : look === 'fountain' || look === 'campfire' ? this.clock * (look === 'campfire' ? 1.7 : 1) + x : 0;
+        const phase = look === 'clock' ? this.hour : this.clock * (look === 'campfire' || look === 'brazier' ? 1.7 : look === 'carousel' ? 0.6 : 1) + x;
         const [wide, deep] = sizeOf(look, s.dir);
         this.batch(small ? `${model}~` : model, () => make, small).push(x + (wide - 1) / 2, y, z + (deep - 1) / 2, yaw, tint, phase, 1, 1, up);
         // Lit up to be chosen, it's only the folded part that glows.

@@ -1,6 +1,6 @@
 /** Everything around the edge of the screen: money and warnings, the building tray, lists, books and settings. */
 import { statsPage } from './stats.ts';
-import { TERRAIN, BUILDINGS, DECOR, DECOR_IDS, ENGINE_IDS, ENGINES, GOOD_IDS, GOODS, LIVERIES, WAGON_IDS, WAGONS, type BuildingId } from '../../sim/data.ts';
+import { TERRAIN, BUILDINGS, DECOR, DECOR_IDS, PACK_IDS, PACKS, type PackId, ENGINE_IDS, ENGINES, GOOD_IDS, GOODS, LIVERIES, WAGON_IDS, WAGONS, type BuildingId } from '../../sim/data.ts';
 import { open, owns, rewardText, STATIONS, type Milestone } from '../../sim/progress.ts';
 import { prestigeIcon } from './art.ts';
 import { bookPage, reward, sticker, title } from './book.ts';
@@ -150,8 +150,10 @@ export class Hud {
     fill(this.warnings, `${low},${flagged}`, () => [low > 0 && this.warn(picture('coalstop'), `${low} low on fuel`, 'fuel'), flagged > 0 && this.warn(picture('flag'), `${flagged} flagged`, 'flagged')]);
     for (const b of this.root.querySelectorAll<HTMLElement>('.tray [data-tool]')) {
       const id = b.dataset.tool as Tool, on = t.tool === id || (id === 'copy' && t.tool === 'paste'), lock = (id === 'land' && !w.has('terraform') && 'terraform') || (id === 'wires' && !w.has('wire') && 'wire') || (id === 'signals' && !w.has('block') && 'block') || '';
-      b.setAttribute('aria-pressed', String(on)); b.classList.toggle('locked', !!lock);
-      b.title = lock ? this.game.lockText(lock) : b.querySelector('.name')!.textContent!;
+      // A tool appears once there's something to do with it.
+      b.hidden = !!lock;
+      b.setAttribute('aria-pressed', String(on));
+      b.title = b.querySelector('.name')!.textContent!;
     }
     fill(this.points, String(me.points), () => [prestigeIcon(), String(me.points)]);
     this.points.title = 'Prestige';
@@ -165,14 +167,22 @@ export class Hud {
   /** The small tray over the big one: which signal, which building, how high. */
   private choices() {
     const { tools: t, world: w } = this.game, k = (id: string) => keyName(keyOf(id));
-    const key = `${t.tool},${t.how},${t.kind},${t.built},${t.decor},${t.up},${w.me.has.length},${k('raise')},${k('lower')},`;
+    const key = `${t.tool},${t.how},${t.kind},${t.built},${t.fast},${t.decor},${t.up},${w.me.has.length},${k('raise')},${k('lower')},`;
     this.options.hidden = t.tool === 'look';
     const slot = (image: string, name: string, cost: string, on: boolean, lock: string, act: () => void) => { const b = button('', () => { if (lock) this.game.no(lock); else { act(); this.refresh(); } }, `slot-btn${lock ? ' locked' : ''}`, { 'aria-pressed': String(on), title: lock || name }); b.append(pic(picture(image)), span('name', name), lock ? el('i', { className: `lock ${icon('lock')}` }) : span('cost', cost)); return b; };
     fill(this.options, key, () => {
-      if (t.tool === 'signals') return [...KINDS.map(([id, name]) => slot(id, name.replace(' signal', ''), String({ block: 15, chain: 25, priority: 35 }[id]), t.kind === id, w.has(id) ? '' : this.game.lockText(id), () => { t.kind = id; t.stale_(); })), span('tip', TIPS[t.kind])];
-      if (t.tool === 'structures') return [...BUILT.map(([, , name, image, lock], i) => slot(image, name, String([100, 120, 120, 20, 150, 10, 500][i]), t.built === i, this.game.unlocked(lock) ? '' : this.game.lockText(lock), () => { t.next(i - t.built); })), span('tip', WHAT[t.built])];
-      if (t.tool === 'decor') return DECOR_IDS.map((id, i) => slot(id, DECOR[id].name, String(DECOR[id].cost), t.decor === i, '', () => { t.next(i - t.decor); }));
-      if (t.tool === 'track' || t.tool === 'wires') return [button('−', () => { t.raise(-1); this.refresh(); }, 'btn small light', { title: `Lower (${k('lower')})` }), span('high', t.up ? `${t.up} up` : 'On the ground'), button('+', () => { t.raise(1); this.refresh(); }, 'btn small light', { title: `Higher (${k('raise')})` }), span('tip', t.tool === 'wires' ? 'Drag along track to wire it. A substation must be near.' : 'Drag to lay. Hold Shift to keep it off other track. Raise it 3 to pass over.')];
+      if (t.tool === 'signals') return [...KINDS.filter(([id]) => w.has(id)).map(([id, name]) => slot(id, name.replace(' signal', ''), String({ block: 15, chain: 25, priority: 35 }[id]), t.kind === id, w.has(id) ? '' : this.game.lockText(id), () => { t.kind = id; t.stale_(); })), span('tip', TIPS[t.kind])];
+      if (t.tool === 'structures') return [...BUILT.flatMap(([, , name, image, lock], i) => (this.game.unlocked(lock) ? [slot(image, name, String([100, 120, 120, 20, 150, 10, 500][i]), t.built === i, '', () => { t.next(i - t.built); })] : [])), span('tip', WHAT[t.built])];
+      if (t.tool === 'decor') {
+        // A pack at a time: its name along the top, and its pieces under it.
+        // Packs you haven't researched aren't shown at all.
+        const at = DECOR[DECOR_IDS[t.decor]].pack, open = PACK_IDS.filter(p => this.game.unlocked(p === 'starter' ? '' : `pack_${p}`));
+        const tab = (p: PackId) => button(PACKS[p], () => { t.next(DECOR_IDS.findIndex(id => DECOR[id].pack === p) - t.decor); this.refresh(); }, `btn small pack${p === at ? '' : ' light'}`, { 'aria-pressed': String(p === at) });
+        return [...(open.length > 1 ? [div('packs', ...open.map(tab))] : []), ...DECOR_IDS.flatMap((id, i) => (DECOR[id].pack === at ? [slot(id, DECOR[id].name, String(DECOR[id].cost), t.decor === i, '', () => { t.next(i - t.decor); })] : []))];
+      }
+      if (t.tool === 'track' && !w.has('bridges')) return [span('tip', 'Drag to lay. Hold Shift to keep it off other track.')];
+      if (t.tool === 'track' || t.tool === 'wires') return [button('−', () => { t.raise(-1); this.refresh(); }, 'btn small light', { title: `Lower (${k('lower')})` }), span('high', t.up ? `${t.up} up` : 'On the ground'), button('+', () => { t.raise(1); this.refresh(); }, 'btn small light', { title: `Higher (${k('raise')})` }),
+        ...(t.tool === 'track' && w.has('fasttrack') ? [button('Fast track', () => { t.fast = !t.fast; t.stale_(); this.refresh(); }, 'btn small light', { 'aria-pressed': String(t.fast), title: 'Wide curves, and trains go faster on it' })] : []), span('tip', t.tool === 'wires' ? 'Drag along track to wire it. A substation must be near.' : 'Drag to lay. Hold Shift to keep it off other track. Raise it 3 to pass over.')];
       if (t.tool === 'land') return [...SHAPES.map(([how, name, image]) => slot(image, name, String(TERRAIN.step), t.how === how, w.has('terraform') ? '' : this.game.lockText('terraform'), () => { t.how = how; t.stale_(); })), span('tip', t.how === 'level' ? 'Drag from the height you want.' : 'Click or drag. Each square costs this much a step.')];
       if (t.tool === 'copy') return [span('tip', 'Drag over track to copy it with its signals.')];
       if (t.tool === 'paste') return [span('tip', 'Click to lay it down.')];

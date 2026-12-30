@@ -1,7 +1,7 @@
 /** What the pointer does: laying track, placing signals and buildings, copying, clearing away, and choosing things to look at. */
 import { added } from '../../sim/growth.ts';
 import * as T from 'three';
-import { COSTS, DECOR_IDS, PAY, SHEET, TERRAIN, type DecorId, type SignalKind, type StopKind } from '../../sim/data.ts';
+import { COSTS, DECOR, DECOR_IDS, PAY, SHEET, TERRAIN, type DecorId, type SignalKind, type StopKind } from '../../sim/data.ts';
 import { back, cell, cellOf, DX, DY, going, goingDir, goingNode, node, nx, ny, nz, step, turn } from '../../sim/grid.ts';
 import { findWay, meets, planShape, planSignal, planStop, planTrack, sizeOf, squaresOf, standsOn, stopCost, type Shaping } from '../../sim/rules.ts';
 import type { Command } from '../../sim/sim.ts';
@@ -41,6 +41,8 @@ export class Tools {
   private to = 0;
   /** How many steps above the ground new track ends. */
   up = 0;
+  /** Whether new track is the fast kind. */
+  fast = false;
   hint?: Hint;
   /** What's under the pointer, when only looking. */
   over: { train?: number; stop?: number; town?: number; gate?: number; sheet?: string; /** Its name in routines. */ place?: string } = {};
@@ -50,7 +52,7 @@ export class Tools {
   private heading = -1;
   private dragged = false;
   private corner?: [number, number];
-  private spun?: number;
+  private spun?: number; private turned?: number;
   /** How many sides round from the nearest one something beside the track has been turned. */
   private sides = 0;
   private at?: { x: number; z: number; y: number };
@@ -72,7 +74,9 @@ export class Tools {
     game.world.on('track', () => { this.stale = true; });
   }
   pick(t: Tool) {
-    this.tool = t; this.from = undefined; this.heading = -1; this.corner = undefined; this.spun = undefined; this.sides = 0; this.stale = true; this.plan = undefined; this.seen = '';
+    // The way decorations face is remembered while you're off doing something else.
+    if (this.tool === 'decor') this.turned = this.spun;
+    this.tool = t; this.from = undefined; this.heading = -1; this.corner = undefined; this.spun = t === 'decor' ? this.turned : undefined; this.sides = 0; this.stale = true; this.plan = undefined; this.seen = '';
     this.game.scene.building = t !== 'look';
     this.game.scene.track.xray(t !== 'look');
     this.game.overlay();
@@ -91,7 +95,13 @@ export class Tools {
   /** The next kind of signal or structure. */
   next(by: number) {
     if (this.tool === 'signals') { const l = KINDS.filter(([k]) => this.game.world.has(k)); if (l.length) this.kind = l[(l.findIndex(([k]) => k === this.kind) + by + l.length) % l.length][0]; }
-    else if (this.tool === 'decor') this.decor = (this.decor + by + DECOR_IDS.length) % DECOR_IDS.length;
+    else if (this.tool === 'decor') {
+      // Stepping through them passes over packs you haven't got.
+      const has = (i: number) => DECOR[DECOR_IDS[i]].pack === 'starter' || this.game.unlocked(`pack_${DECOR[DECOR_IDS[i]].pack}`), n = DECOR_IDS.length;
+      let i = (((this.decor + by) % n) + n) % n;
+      while (!has(i)) i = (i + (by < 0 ? n - 1 : 1)) % n;
+      this.decor = i;
+    }
     else if (this.tool === 'land') this.how = SHAPES[(SHAPES.findIndex(([h]) => h === this.how) + by + SHAPES.length) % SHAPES.length][0];
     else if (this.tool === 'structures') { this.built = (this.built + by + BUILT.length) % BUILT.length; this.spun = undefined; this.sides = 0; }
     this.stale = true;
@@ -147,7 +157,8 @@ export class Tools {
       return;
     }
     if (this.tool === 'remove') { this.corner = undefined; this.stale = true; if (c) game.build(c); else this.refuse(this.hint?.text ?? 'There’s nothing of yours there'); return; }
-    if (c) { game.build(c); this.spun = undefined; this.stale = true; } else if (this.hint?.bad) this.refuse(this.hint.text);
+    // Decorations keep the way you turned them, for the next one.
+    if (c) { game.build(c); if (this.tool !== 'decor') this.spun = undefined; this.stale = true; } else if (this.hint?.bad) this.refuse(this.hint.text);
   }
   private refuse(why: string) { this.game.no(why); }
   private begin(x: number, z: number) {
@@ -261,16 +272,16 @@ export class Tools {
     const fx = nx(this.from), fz = ny(this.from);
     if (fx === x && fz === z) { this.shape(); return; }
     this.dragged = true;
-    const apart = this.game.shift, key = `${this.from},${x},${z},${this.up},${apart},${w.track.version}`;
+    const apart = this.game.shift, fast = this.fast && !wire && w.has('fasttrack'), can = (k: string) => w.has(k), key = `${this.from},${x},${z},${this.up},${apart},${fast},${w.track.version}`;
     if (key !== this.seen) {
       this.seen = key;
       // The way may start in a new direction if the old one leads nowhere good.
-      this.found = findWay(w.board, this.from, [x, z], up, wire, this.heading, apart) ?? (this.heading >= 0 ? findWay(w.board, this.from, [x, z], up, wire, -1, apart) : undefined);
-      if (this.found && this.heading >= 0 && this.found.length / 4 > Math.max(Math.abs(fx - x), Math.abs(fz - z)) * 1.6 + 4) this.found = findWay(w.board, this.from, [x, z], up, wire, -1, apart) ?? this.found;
+      this.found = findWay(w.board, this.from, [x, z], up, wire, this.heading, apart, can, fast) ?? (this.heading >= 0 ? findWay(w.board, this.from, [x, z], up, wire, -1, apart, can, fast) : undefined);
+      if (this.found && this.heading >= 0 && this.found.length / 4 > Math.max(Math.abs(fx - x), Math.abs(fz - z)) * 1.6 + 4) this.found = findWay(w.board, this.from, [x, z], up, wire, -1, apart, can, fast) ?? this.found;
     }
     const list = this.found;
     if (!list) { this.shape(); this.hint = { text: 'There’s no way to lay track there', bad: true, at: { x, y: y + 0.6, z } }; return; }
-    const plan = planTrack(w.board, w.you, list), poor = plan.ok && plan.cost > w.money;
+    const plan = planTrack(w.board, w.you, list, [], k => w.has(k)), poor = plan.ok && plan.cost > w.money;
     this.shape(TrackView.ghost(list, plan.ok && !poor));
     if (!plan.ok) { this.hint = { text: plan.why, bad: true, at: { x, y: y + 0.6, z } }; return; }
     let bridge = 0, tunnel = 0;
@@ -448,7 +459,7 @@ export class Tools {
   private lay_(): Layout | undefined {
     const w = this.game.world, [x, z] = [Math.round(this.at!.x), Math.round(this.at!.z)], r = this.rect(x, z), inside = (n: number) => nx(n) >= r[0] && nx(n) <= r[2] && ny(n) >= r[1] && ny(n) <= r[3];
     const edges: Layout['edges'] = [], signals: Layout['signals'] = [];
-    for (const e of w.track.edges.values()) if (e.owner >= 0 && inside(e.a) && inside(e.b)) edges.push([nx(e.a) - r[0], ny(e.a) - r[1], nz(e.a), e.d, e.dz, Number(e.wire)]);
+    for (const e of w.track.edges.values()) if (e.owner >= 0 && inside(e.a) && inside(e.b)) edges.push([nx(e.a) - r[0], ny(e.a) - r[1], nz(e.a), e.d, e.dz, Number(e.wire) | (e.fast ? 2 : 0)]);
     for (const s of w.track.signals.values()) { const n = goingNode(s.at); if (inside(n)) signals.push([nx(n) - r[0], ny(n) - r[1], nz(n), goingDir(s.at), s.kind]); }
     return edges.length ? { edges, signals, w: r[2] - r[0] + 1, h: r[3] - r[1] + 1 } : undefined;
   }
@@ -456,9 +467,9 @@ export class Tools {
     const w = this.game.world, l = this.lay;
     if (!l) return;
     const ox = x - Math.floor(l.w / 2), oz = z - Math.floor(l.h / 2), wires = w.has('wire');
-    const edges = l.edges.flatMap(([a, b, c, d, dz, wire]) => [node(ox + a, oz + b, c), d, dz, wires ? wire : 0]);
+    const edges = l.edges.flatMap(([a, b, c, d, dz, wire]) => [node(ox + a, oz + b, c), d, dz, wire & ((wires ? 1 : 0) | (w.has('fasttrack') ? 2 : 0))]);
     const signals = l.signals.filter(s => w.has(s[4])).map(([a, b, c, d, kind]) => [going(node(ox + a, oz + b, c), d), kind] as [number, SignalKind]);
-    const plan = planTrack(w.board, w.you, edges, signals), poor = plan.ok && plan.cost > w.money, bad = !plan.ok || poor;
+    const plan = planTrack(w.board, w.you, edges, signals, k => w.has(k)), poor = plan.ok && plan.cost > w.money, bad = !plan.ok || poor;
     this.shape(TrackView.ghost(edges, !bad));
     for (const [k, kind] of signals.slice(0, 200)) { const n = goingNode(k), yaw = Math.atan2(DY[goingDir(k)], DX[goingDir(k)]) + Math.PI / 2; this.model(structure(kind).name, structure(kind).make).push(nx(n) + Math.cos(yaw) * 0.5, nz(n) * STEP + 0.05, ny(n) + Math.sin(yaw) * 0.5, yaw, rgb(bad ? 'brick' : 'bone'), 0, 1, 1, 1); }
     this.hint = { text: plan.ok ? (poor ? 'Not enough money' : '') : plan.why, cost: plan.ok ? plan.cost : undefined, bad, at: { x, y: 1.2, z } };

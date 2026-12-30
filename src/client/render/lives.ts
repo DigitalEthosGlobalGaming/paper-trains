@@ -5,9 +5,13 @@
  */
 import * as T from 'three';
 import { SHEET } from '../../sim/data.ts';
-import { cell, hash } from '../../sim/grid.ts';
+import { cell, hash, nx, ny, nz } from '../../sim/grid.ts';
 import { GRASS, WATER } from '../../sim/terrain.ts';
 import type { Town } from '../../sim/sim.ts';
+import { sizeOf } from '../../sim/rules.ts';
+import type { Stop } from '../../sim/track.ts';
+import { decoration } from './scenery.ts';
+import { SPOTS } from './visits.ts';
 import type { World } from '../state/world.ts';
 import type { Recipe } from './models.ts';
 import { Batch, fold, rgb, type Paper } from './paper.ts';
@@ -61,7 +65,11 @@ interface Walker {
   home: boolean; back: boolean; wait: number; step: number;
   /** How big they're drawn, for stepping out of a door or onto a train. */
   size: number; boarding?: Point;
+  /** Set while they're off to enjoy a decoration rather than catch a train. */
+  visit?: { stop: number; key: string; yaw: number; sit: boolean };
 }
+/** How far from home someone will stroll to see something. */
+const STROLL = 9;
 
 export class LivesView {
   readonly group = new T.Group();
@@ -69,6 +77,9 @@ export class LivesView {
   private clock = 0;
   private folk = new Map<string, Walker[]>();
   private ponds = new Map<string, [number, number][]>();
+  /** Seats and standing places someone's already on their way to. */
+  private taken = new Set<string>();
+  private pretty: Stop[] = [];
   private world: World; private trains: TrainView;
   /** How far off things stay detailed: 1 is usual. */
   detail = 1;
@@ -87,6 +98,8 @@ export class LivesView {
     for (const b of Object.values(this.batches)) b.clear();
     const shown = Math.min(1, (GONE - distance / this.detail) / (GONE - FULL));
     if (shown > 0) {
+      this.pretty.length = 0;
+      for (const s of this.world.track.stops.values()) if (s.kind === 'decor' && s.look && SPOTS[s.look] && Math.abs(nx(s.node) - cx) < distance * 1.3 + 40 && Math.abs(ny(s.node) - cz) < distance * 1.3 + 40) this.pretty.push(s);
       const reach = Math.max(30, distance * 1.3), seen = (x: number, z: number, r = 0) => Math.abs(x - cx) < reach + r && Math.abs(z - cz) < reach + r;
       for (const t of this.world.towns.values()) if (seen(t.x, t.y, 10) && !this.waiting(t.sx, t.sy)) { this.people(t, dt, shown); this.sheep(t, shown); }
       for (const s of this.world.sheets.values()) if (s.open && seen((s.sx + 0.5) * S, (s.sy + 0.5) * S, S / 2) && !this.waiting(s.sx, s.sy)) this.ducks(s.sx, s.sy, seen, shown);
@@ -128,8 +141,9 @@ export class LivesView {
         this.walk(t, w, dt, () => this.way(t, b, n));
         if (w.home) return;
         const s = 1.15 * shown * w.size, moving = w.wait <= 0 || !!w.boarding;
-        // Hopping along like a peg moved by hand, or shifting about while they wait.
-        const hop = moving ? Math.abs(Math.sin(w.step)) * 0.022 : 0, roll = moving ? Math.sin(w.step) * 0.13 : Math.sin(this.clock * 0.9 + w.step) * 0.03;
+        // Hopping along like a peg moved by hand, or shifting about while they wait. Sat down, they keep still.
+        const sat = !moving && w.visit?.sit;
+        const hop = moving ? Math.abs(Math.sin(w.step)) * 0.022 : 0, roll = moving ? Math.sin(w.step) * 0.13 : Math.sin(this.clock * 0.9 + w.step) * (sat ? 0.015 : 0.03);
         this.batches[`person${w.look}` as 'person0'].push(w.at[0], w.at[1] + hop, w.at[2], w.yaw, COATS[w.coat], 0, 1, 1, 1, 0, roll, s);
       });
     });
@@ -137,8 +151,13 @@ export class LivesView {
   private walk(t: Town, w: Walker, dt: number, again: () => Point[]) {
     if (w.home) {
       if ((w.wait -= dt) > 0) return;
-      w.way = again(); w.home = false; w.back = false; w.to = 1; w.at = [...w.way[0]]; w.size = 0; w.wait = 0;
+      w.way = again(); w.home = false; w.back = false; w.to = 1;
+      // Half the time, if there's something nice nearby with room, that's where they go.
+      if (Math.random() < 0.5) this.visit(t, w);
+      w.at = [...w.way[0]]; w.size = 0; w.wait = 0;
     }
+    // It's been taken away, so back they go.
+    if (w.visit && !w.back && !this.world.track.stops.has(w.visit.stop)) { w.back = true; w.to = Math.min(w.to, w.way.length - 1) - 1; w.wait = 0; }
     if (w.boarding) {
       // Up to the carriage, getting small as they step in.
       w.size -= dt * 1.4;
@@ -149,6 +168,11 @@ export class LivesView {
     w.size = Math.min(1, w.size + dt * 3);
     const last = w.way.length - 1;
     if (!w.back && w.to > last) {
+      if (w.visit) {
+        w.yaw = w.visit.yaw;
+        if ((w.wait -= dt) <= 0) { w.back = true; w.to = last - 1; w.wait = 0; }
+        return;
+      }
       // On the platform, looking at the line until a train with coaches stands there.
       const coach = this.coach(w.at);
       if (coach && Math.random() < dt * 1.5) w.boarding = coach;
@@ -157,7 +181,7 @@ export class LivesView {
     }
     if (w.wait > 0) { w.wait -= dt; return; }
     // At the edge of the line, they let a train go by.
-    const crossing = w.back ? w.to === 2 : w.to === 3;
+    const crossing = !w.visit && (w.back ? w.to === 2 : w.to === 3);
     if (crossing) {
       const a = w.way[2], e = w.way[3], far = (p: Point) => Math.hypot(w.at[0] - p[0], w.at[2] - p[2]);
       if (far(w.back ? e : a) < 0.05 && this.near((a[0] + e[0]) / 2, (a[2] + e[2]) / 2, Math.max(1.1, far(w.back ? a : e) / 2 + 0.6))) { w.wait = 0.4; return; }
@@ -165,9 +189,41 @@ export class LivesView {
     if (!this.head(w, w.way[w.to], dt)) return;
     w.to += w.back ? -1 : 1;
     if (w.back && w.to < 0) this.goHome(w);
+    else if (!w.back && w.to > last && w.visit) w.wait = 20 + Math.random() * 35;
     else if (!w.back && w.to > last) { w.wait = 12 + Math.random() * 25; const line = w.way[last]; w.yaw = t.along ? (line[0] < t.x ? Math.PI : 0) : (line[2] < t.y ? -Math.PI / 2 : Math.PI / 2); }
   }
-  private goHome(w: Walker) { w.home = true; w.boarding = undefined; w.wait = 4 + Math.random() * 18; }
+  /** Sends them to a free place at a decoration they can walk straight to from their front path. */
+  private visit(t: Town, w: Walker) {
+    const [door, lane] = w.way, choices: (Walker['visit'] & { spot: Point; up: Point })[] = [];
+    for (const s of this.pretty) {
+      const look = s.look!, [wide, deep] = sizeOf(look, s.dir), mx = nx(s.node) + (wide - 1) / 2, mz = ny(s.node) + (deep - 1) / 2;
+      if (Math.abs(mx - lane[0]) > STROLL || Math.abs(mz - lane[2]) > STROLL || nz(s.node)) continue;
+      const a = (s.dir * Math.PI) / 4, c = Math.cos(a), n = Math.sin(a), at = (x: number, z: number, y: number): Point => [mx + x * c - z * n, y, mz + x * n + z * c];
+      const v = Number(decoration(look, s.node).name.split('+')[1] ?? 0);
+      SPOTS[look]!(v).forEach((p, i) => {
+        const key = `${s.id}.${i}`;
+        if (this.taken.has(key)) return;
+        const spot = at(p.x, p.z, p.y ?? 0.05), face = a + p.face * Math.PI * 2;
+        // The last step is taken on the ground, just short of the seat or the place.
+        const up = at(p.x + Math.cos(p.face * Math.PI * 2) * (p.y ? 0.2 : 0), p.z + Math.sin(p.face * Math.PI * 2) * (p.y ? 0.2 : 0), 0.05);
+        if (this.clear(lane, up, s.id, door)) choices.push({ stop: s.id, key, yaw: face, sit: !!p.y, spot, up });
+      });
+    }
+    if (!choices.length) return;
+    const { spot, up, ...visit } = choices[Math.floor(Math.random() * choices.length)];
+    this.taken.add(visit.key);
+    w.visit = visit; w.way = [door, lane, up, spot];
+  }
+  /** Whether the straight way between two places crosses no track, water, hill or anything built. */
+  private clear(a: Point, b: Point, stop: number, home: Point) {
+    const w = this.world, d = Math.hypot(b[0] - a[0], b[2] - a[2]), n = Math.ceil(d / 0.3), own = w.track.cells.get(cell(Math.round(home[0]), Math.round(home[2])));
+    for (let i = 1; i <= n; i++) {
+      const x = Math.round(a[0] + ((b[0] - a[0]) * i) / n), y = Math.round(a[2] + ((b[2] - a[2]) * i) / n), at = cell(x, y), on = w.track.cells.get(at);
+      if (w.track.levels.has(at) || w.ground.kind(x, y) === WATER || w.ground.high(x, y) || (on !== undefined && on !== stop && on !== own)) return false;
+    }
+    return true;
+  }
+  private goHome(w: Walker) { if (w.visit) this.taken.delete(w.visit.key); w.visit = undefined; w.home = true; w.boarding = undefined; w.wait = 4 + Math.random() * 18; }
   /** Takes a step towards a spot, and says whether it's there. */
   private head(w: Walker, p: Point, dt: number) {
     const dx = p[0] - w.at[0], dz = p[2] - w.at[2], l = Math.hypot(dx, dz), step = WALK * dt;

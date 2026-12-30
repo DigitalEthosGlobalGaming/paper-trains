@@ -10,6 +10,8 @@ import type { Rect } from './terrain.ts';
 /** The kinds of building a town adds as it grows. */
 const ADDED = new Set<BuildingId>(['cottage', 'terrace', 'shop', 'inn', 'townhouse', 'chapel', 'townhall', 'garden']);
 export const added = (id: BuildingId) => ADDED.has(id);
+/** A city is as built up as it gets, and doesn't grow. */
+export const isCity = (t: Town) => t.buildings.some(b => b.id === 'tenement');
 /** How many buildings a town has added. */
 export const houses = (t: Town) => t.buildings.filter(b => added(b.id)).length;
 /** The goods a minute that count as well supplied, with `n` buildings added. */

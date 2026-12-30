@@ -616,7 +616,7 @@ const powerstation = (v: number): Model => [
   part('pipes', [0.1, G, 0.6], p => { p.col('grey'); cord(p, [[-0.05, G, 0.6], [-0.05, G + 0.22, 0.6], [0.22, G + 0.22, 0.56], [0.22, G + 0.22, 0.35]], 0.08); }),
 ];
 
-export const TOWN: Record<BuildingId, (v: number) => Model> = { houses, cottage: newHouse, quarry: ironmine, terrace: newHouse, shop: newHouse, inn: newHouse, townhouse: newHouse, chapel: newHouse, townhall: newHouse, garden: newHouse, post, farm, mill, bakery, sawmill, forester, coalpit, ironmine, steelworks, furnitureworks, toolworks, derrick, refinery, engineworks, powerstation };
+export const TOWN: Record<BuildingId, (v: number) => Model> = { houses, cottage: newHouse, quarry: ironmine, goldmine: ironmine, silkfarm: newHouse, crystalcave: ironmine, tenement: newHouse, emporium: newHouse, terrace: newHouse, shop: newHouse, inn: newHouse, townhouse: newHouse, chapel: newHouse, townhall: newHouse, garden: newHouse, post, farm, mill, bakery, sawmill, forester, coalpit, ironmine, steelworks, furnitureworks, toolworks, derrick, refinery, engineworks, powerstation };
 
 // ---- The platform
 

@@ -22,8 +22,9 @@ function laid(s: Bed, name: Surface, col: Col, q: P3[], uv: [number, number][], 
 const flat = (q: P3[]): [number, number][] => q.map(p => [p[0], p[2]]);
 
 /** The bed's top and its sloping shoulders, grey paper rails, and card sleepers with their fixings. */
-export function piece(s: Bed, f: Bed, at: (t: number) => P3, segs: number, length: number, lift: number, raised: boolean, fine: boolean) {
-  const gravel = rgb('#a19e97'), rail = rgb('#b3b4b4'), web = rgb('#77767a'), card = rgb('#b58a5e'), pin = rgb('#55504c');
+export function piece(s: Bed, f: Bed, at: (t: number) => P3, segs: number, length: number, lift: number, raised: boolean, fine: boolean, fast = false) {
+  // Fast track lies on dark stone, with pale sleepers close together, bright rails and a red line along each edge.
+  const gravel = rgb(fast ? '#6d6b72' : '#a19e97'), rail = rgb(fast ? '#e8e9ea' : '#b3b4b4'), web = rgb('#77767a'), card = rgb(fast ? '#e6dcc4' : '#b58a5e'), pin = rgb('#55504c'), line = rgb('#b4473a');
   const y0 = 0.045 + lift, top = raised ? 0.42 : 0.33;
   const pts: { p: P3; x: number; z: number }[] = [];
   for (let i = 0; i <= segs; i++) {
@@ -40,12 +41,14 @@ export function piece(s: Bed, f: Bed, at: (t: number) => P3, segs: number, lengt
       const r = e * 0.2, out = 0.024, y1 = y0 + 0.075;
       s.quad(q(i, r + out, y1), q(i + 1, r + out, y1), q(i + 1, r - out, y1), q(i, r - out, y1), rail);
       for (const k of [-1, 1]) s.quad(q(i, r + k * out, y0), q(i + 1, r + k * out, y0), q(i + 1, r + k * out, y1), q(i, r + k * out, y1), web);
+      if (fast) s.quad(q(i, e * (top + 0.035), y0 + 0.004), q(i + 1, e * (top + 0.035), y0 + 0.004), q(i + 1, e * (top - 0.04), y0 + 0.004), q(i, e * (top - 0.04), y0 + 0.004), line);
     }
     // From far off: a grey bed with the sleepers run together.
     f.quad(q(i, 0.44, 0.05 + lift), q(i + 1, 0.44, 0.05 + lift), q(i + 1, -0.44, 0.05 + lift), q(i, -0.44, 0.05 + lift), gravel);
-    f.quad(q(i, 0.25, 0.07 + lift), q(i + 1, 0.25, 0.07 + lift), q(i + 1, -0.25, 0.07 + lift), q(i, -0.25, 0.07 + lift), rgb('#8d7358'));
+    f.quad(q(i, 0.25, 0.07 + lift), q(i + 1, 0.25, 0.07 + lift), q(i + 1, -0.25, 0.07 + lift), q(i, -0.25, 0.07 + lift), rgb(fast ? '#d8cfb8' : '#8d7358'));
+    if (fast) for (const e of [-1, 1]) f.quad(q(i, e * 0.44, 0.072 + lift), q(i + 1, e * 0.44, 0.072 + lift), q(i + 1, e * 0.33, 0.072 + lift), q(i, e * 0.33, 0.072 + lift), line);
   }
-  const many = Math.max(1, Math.round(length * 3));
+  const many = Math.max(1, Math.round(length * (fast ? 4 : 3)));
   for (let i = 0; i < many; i++) {
     const t = (i + 0.5) / many, p = at(t), a = at(Math.max(0, t - 0.03)), b = at(Math.min(1, t + 0.03)), l = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1;
     const ux = (b[0] - a[0]) / l, uz = (b[2] - a[2]) / l, slope = (b[1] - a[1]) / l;

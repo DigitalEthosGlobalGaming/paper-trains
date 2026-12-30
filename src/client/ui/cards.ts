@@ -1,9 +1,9 @@
 /** The card on the right, about whatever is chosen: a train, a depot, a building, a town or a sheet. */
 import { GROWTH } from '../../sim/data.ts';
-import { added, growMinutes, growNeed, houses, stage } from '../../sim/growth.ts';
+import { added, growMinutes, growNeed, houses, isCity, stage } from '../../sim/growth.ts';
 import { BUILDINGS, DECOR, ENGINE_IDS, ENGINES, FUEL_STOP, GOODS, LIVERIES, MAX_WAGONS, PAY, WAGON_IDS, WAGONS, YARD, goodsFor, type EngineId, type GoodId, type WagonId } from '../../sim/data.ts';
 import { cell } from '../../sim/grid.ts';
-import { boost, inUnit, SQUARE_KM } from '../../sim/progress.ts';
+import { billText, boost, inUnit, SQUARE_KM, STATION_UPGRADES, type StationUpgrade } from '../../sim/progress.ts';
 import { miles } from './book.ts';
 import { isFree, type Town } from '../../sim/sim.ts';
 import { canRemove, TOWN_OWNED, type Stop } from '../../sim/track.ts';
@@ -41,9 +41,9 @@ export function details(game: Game) {
   const w = game.world, wagons = part('Wagons', 'wagons'), fuel = part('Fuel', 'tank'), sums = part('Money', 'takings');
   const update = (t: Seen) => {
     const e = ENGINES[t.engine], s = game.scene.trains.drawn.get(t.id)?.s ?? t.motion.s, f = w.fuelOf(t, s);
-    const room = t.cars.reduce((a, c) => a + w.holds(t.owner, c.kind), 0), aboard = t.cars.reduce((a, c) => a + c.n, 0);
+    const room = t.cars.reduce((a, c) => a + w.holds(t.owner, c.kind, c.big), 0), aboard = t.cars.reduce((a, c) => a + c.n, 0);
     fill(wagons.aside, `${aboard}/${room}`, () => [room ? `${aboard} of ${room} aboard` : 'None yet']);
-    fill(wagons.body, t.cars.map(c => `${c.kind}${c.good}${c.n}`).join(), () => [div('strip', pic(picture(t.engine), e.name, 'pic engine'), ...t.cars.map(c => { const b = div('car', pic(picture(c.kind), WAGONS[c.kind].name), c.good && c.n > 0 ? pic(picture(c.good), GOODS[c.good].name, 'pic load') : undefined, span('n', `${c.n}/${w.holds(t.owner, c.kind)}`)); b.title = `${WAGONS[c.kind].name}: ${c.n ? `${c.n} ${GOODS[c.good!].name.toLowerCase()}` : `empty, takes ${carries(c.kind)}`}`; return b; }))]);
+    fill(wagons.body, t.cars.map(c => `${c.kind}${c.good}${c.n}`).join(), () => [div('strip', pic(picture(t.engine), e.name, 'pic engine'), ...t.cars.map(c => { const b = div('car', pic(picture(c.kind), WAGONS[c.kind].name), c.good && c.n > 0 ? pic(picture(c.good), GOODS[c.good].name, 'pic load') : undefined, span('n', `${c.n}/${w.holds(t.owner, c.kind, c.big)}`)); b.title = `${WAGONS[c.kind].name}: ${c.n ? `${c.n} ${GOODS[c.good!].name.toLowerCase()}` : `empty, takes ${carries(c.kind)}`}`; return b; }))]);
     if (e.fuel === 'wire') { fill(fuel.aside, 'wire', () => ['Runs on wires']); fill(fuel.body, 'wire', () => []); }
     else {
       const lots = Math.round(f * 60), stop = e.fuel;
@@ -61,7 +61,7 @@ export class Cards {
   readonly root = div('side');
   private game: Game;
   private live?: () => void;
-  private order = { engine: 'steam1' as EngineId, cars: ['coach', 'coach'] as WagonId[] };
+  private order = { engine: 'steam1' as EngineId, cars: ['coach', 'coach'] as WagonId[], big: false };
   constructor(game: Game) { this.game = game; this.root.hidden = true; }
 
   show(c?: Chosen) {
@@ -119,7 +119,7 @@ export class Cards {
         n.on && !n.flag ? button('Stop', () => void this.do({ k: 'run', trains: [id], on: false }), `btn wide ${icon('pause')}`) : button('Go', () => { if (!n.routine.trim() || game.desk.draft(id) !== undefined) return game.desk.open(id); void this.do({ k: 'run', trains: [id], on: true, restart: !!n.flag }); }, `btn main wide ${icon('play')}`),
         (!n.stored || following) && button(following ? 'Let go' : 'Follow', () => { game.follow(id); this.live?.(); }, `btn light ${icon('camera')}`),
         n.stored ? button(open ? 'Done' : 'Change wagons', change, 'btn light') : button('Lift out', () => void this.do({ k: 'lift', train: id }), 'btn light', { title: `Puts it back in the nearest depot, for ${PAY.rescue}` }),
-        n.stored && this.sell(id, (ENGINES[n.engine].cost + n.cars.reduce((a, c) => a + WAGONS[c.kind].cost, 0)) * PAY.refund),
+        n.stored && this.sell(id, (ENGINES[n.engine].cost + n.cars.reduce((a, c) => a + WAGONS[c.kind].cost * (c.big ? 2 : 1), 0)) * PAY.refund),
       ]);
       if (!n.stored) home.hidden = true; else if (!home.hidden) this.wagons(home, n);
       info.wagons.classList.toggle('editing', !home.hidden);
@@ -135,9 +135,11 @@ export class Cards {
   }
   private wagons(root: HTMLElement, t: Seen) {
     const kinds = t.cars.map(c => c.kind);
-    fill(root, kinds.join(), () => [
+    const w = this.game.world, big = t.cars.some(c => c.big), can = w.has('bigwagons') && ENGINES[t.engine].fuel !== 'coal';
+    fill(root, `${kinds}${big}${can}`, () => [
       div('strip edit', pic(picture(t.engine), '', 'pic engine'), ...kinds.map((k, i) => { const b = button('', () => void this.do({ k: 'edit', train: t.id, cars: kinds.filter((_, j) => j !== i) }), 'car', { title: `Take off the ${WAGONS[k].name.toLowerCase()}` }); b.append(pic(picture(k)), span('n', '×')); return b; })),
-      div('shelf', ...WAGON_IDS.map(k => { const b = button('', () => (kinds.length < MAX_WAGONS ? void this.do({ k: 'edit', train: t.id, cars: [...kinds, k] }) : this.game.no('That’s as long as trains get')), 'slot-btn', { title: `${WAGONS[k].name}: ${carries(k)}` }); b.append(pic(picture(k)), span('name', WAGONS[k].name), span('cost', String(WAGONS[k].cost))); return b; })),
+      div('shelf', ...WAGON_IDS.map(k => { const b = button('', () => (kinds.length < MAX_WAGONS ? void this.do({ k: 'edit', train: t.id, cars: [...kinds, k] }) : this.game.no('That’s as long as trains get')), 'slot-btn', { title: `${WAGONS[k].name}: ${carries(k)}` }); b.append(pic(picture(k)), span('name', WAGONS[k].name), span('cost', String(WAGONS[k].cost * (big ? 2 : 1)))); return b; })),
+      can && !!kinds.length && div('row', button('Larger wagons', () => void this.do({ k: 'edit', train: t.id, cars: kinds, big: !big }), 'btn light small', { 'aria-pressed': String(big), title: 'They hold much more, and cost twice as much' })),
     ]);
   }
 
@@ -148,13 +150,14 @@ export class Cards {
     const engines = div('shelf'), strip = div('strip edit'), shelf = div('shelf'), foot = div('row'), about = div('note');
     const again = () => { this.live?.(); };
     this.live = () => {
-      const mineT = [...w.trains.values()].filter(t => w.mine(t)), e = ENGINES[o.engine], cost = (e.cost + o.cars.reduce((a, c) => a + WAGONS[c].cost, 0)), stored = mineT.filter(t => t.stored && t.here === s.id), free = isFree({ ...w.me, money: w.money }, o.engine, o.cars.length, 1, cost);
-      fill(engines, `${o.engine}${w.me.has.length}`, () => ENGINE_IDS.map(id => { const lock = !game.unlocked(id), b = button('', () => { if (lock) return game.no(game.lockText(id)); o.engine = id; again(); }, `slot-btn${lock ? ' locked' : ''}`, { 'aria-pressed': String(o.engine === id), title: lock ? game.lockText(id) : ENGINES[id].name }); b.append(pic(picture(id)), span('name', ENGINES[id].name), lock ? el('i', { className: `lock ${icon('lock')}` }) : span('cost', String(ENGINES[id].cost))); return b; }));
+      const mineT = [...w.trains.values()].filter(t => w.mine(t)), e = ENGINES[o.engine], can = w.has('bigwagons') && e.fuel !== 'coal', big = can && o.big, cost = (e.cost + o.cars.reduce((a, c) => a + WAGONS[c].cost * (big ? 2 : 1), 0)), stored = mineT.filter(t => t.stored && t.here === s.id), free = isFree({ ...w.me, money: w.money }, o.engine, o.cars.length, 1, cost);
+      fill(engines, `${o.engine}${w.me.has.length}`, () => ENGINE_IDS.filter(id => game.unlocked(id)).map(id => { const lock = !game.unlocked(id), b = button('', () => { if (lock) return game.no(game.lockText(id)); o.engine = id; again(); }, `slot-btn${lock ? ' locked' : ''}`, { 'aria-pressed': String(o.engine === id), title: lock ? game.lockText(id) : ENGINES[id].name }); b.append(pic(picture(id)), span('name', ENGINES[id].name), lock ? el('i', { className: `lock ${icon('lock')}` }) : span('cost', String(ENGINES[id].cost))); return b; }));
       fill(strip, `${o.engine}${o.cars}`, () => [pic(picture(o.engine), '', 'pic engine'), ...o.cars.map((k, i) => { const b = button('', () => { o.cars.splice(i, 1); again(); }, 'car', { title: `Take off the ${WAGONS[k].name.toLowerCase()}` }); b.append(pic(picture(k)), span('n', '×')); return b; }), !o.cars.length && span('empty', 'Click wagons to add them')]);
-      fill(shelf, 'x', () => WAGON_IDS.map(k => { const b = button('', () => { if (o.cars.length >= MAX_WAGONS) return game.no('That’s as long as trains get'); o.cars.push(k); again(); }, 'slot-btn', { title: `${WAGONS[k].name}: ${carries(k)}` }); b.append(pic(picture(k)), span('name', WAGONS[k].name), span('cost', String(WAGONS[k].cost))); return b; }));
+      fill(shelf, `${big}${can}`, () => [...WAGON_IDS.map(k => { const b = button('', () => { if (o.cars.length >= MAX_WAGONS) return game.no('That’s as long as trains get'); o.cars.push(k); again(); }, 'slot-btn', { title: `${WAGONS[k].name}: ${carries(k)}` }); b.append(pic(picture(k)), span('name', WAGONS[k].name), span('cost', String(WAGONS[k].cost * (big ? 2 : 1)))); return b; }),
+        ...(can ? [button('Larger wagons', () => { o.big = !o.big; again(); }, 'btn light small', { 'aria-pressed': String(big), title: 'They hold much more, and cost twice as much' })] : [])]);
       fill(about, `${o.engine}${o.cars.length > e.pulls}${w.me.has.length}${miles()}`, () => [`Speed ${Math.round(e.speed * boost(w.me.has, 'speed') * 10) / 10}, pulls ${e.pulls} wagons, ${e.fuel === 'wire' ? 'needs wires' : `goes ${far(e.range)} on a tank`}, costs ${e.upkeep} a minute.`, o.cars.length > e.pulls && span('bad', ' That’s more than it can pull, so it’ll be slow.')]);
       fill(foot, `${cost > w.money}${cost}${free}`, () => [button(free ? 'Take it, it’s free' : `Buy for ${money(cost)}`, async () => {
-        const r = await this.do({ k: 'buy', depot: s.id, engine: o.engine, cars: [...o.cars] });
+        const r = await this.do({ k: 'buy', depot: s.id, engine: o.engine, cars: [...o.cars], ...(big ? { big } : {}) });
         if (r.why) return;
         game.feel.play('buy', 'medium', game.scene.trains.middle(r.id!) ?? undefined, { sound: 'build', mine: true, colours: [LIVERIES[w.livery(w.you)] as `#${string}`, 'navy', 'liner'] });
         setTimeout(() => { if (w.trains.has(r.id!)) game.choose({ k: 'train', id: r.id! }); }, 120);
@@ -178,16 +181,25 @@ export class Cards {
   }
   private town(t?: Town) {
     if (!t) return;
-    const w = this.game.world, wants = div('goods'), has = div('goods'), work = div('works'), house = div('goods'), asks = div('goods'), asked = el('h3', {}, 'Special orders'), growth = el('h3'), shut = div('note', 'Closed. Bring it everything below to open it.'), wanting = el('h3', {}, 'Wants'), having = el('h3', {}, 'Has');
+    const w = this.game.world, wants = div('goods'), has = div('goods'), work = div('works'), house = div('goods'), asks = div('goods'), asked = el('h3', {}, 'Special orders'), growth = el('h3'), shut = div('note', 'Closed. Bring it everything below to open it.'), wanting = el('h3', {}, 'Wants'), having = el('h3', {}, 'Has'), fitted = el('h3', {}, 'Upgrades'), station = div('goods');
     this.live = () => {
       const n = w.towns.get(t.id)!, row = (what: 'shelf' | 'wait') => (Object.keys(n[what]) as GoodId[]).map(g => ({ g, ...w.flow(n, what, g) }));
-      const a = row('shelf'), b = row('wait');
+      const a = row('shelf').filter(x => x.cap > 0), b = row('wait');
       fill(wants, a.map(x => x.g + Math.floor(x.n)).join(), () => a.map(x => div('good', pic(picture(x.g)), span('name', GOODS[x.g].name), bar(x.cap ? x.n / x.cap : 1, x.n / x.cap > 0.88 ? 'full' : ''), span('n', n.closed ? `${Math.min(x.cap, Math.floor(x.n))} of ${x.cap}` : x.cap - x.n < 1 ? 'Full' : `room for ${Math.floor(x.cap - x.n)}`))));
       shut.hidden = !n.closed;
       wanting.hidden = !a.length;
       having.hidden = !b.length;
-      growth.hidden = house.hidden = !!n.site;
+      growth.hidden = house.hidden = !!n.site || isCity(n);
       fill(has, b.map(x => x.g + Math.floor(x.n)).join(), () => b.map(x => div('good', pic(picture(x.g)), span('name', GOODS[x.g].name), bar(x.cap ? x.n / x.cap : 0), span('n', `${Math.floor(x.n)} waiting`))));
+      const done = n.upgrades ?? [], doing = n.building, spare = (Object.keys(STATION_UPGRADES) as StationUpgrade[]).filter(u => { const d = STATION_UPGRADES[u]; return w.has(u) && !done.includes(u) && doing?.what !== u && (d.at === 'site') === !!n.site && (!d.after || done.includes(d.after)); });
+      fitted.hidden = station.hidden = !!n.closed || !(done.length || doing || spare.length);
+      fill(station, `${done}.${doing?.what}${doing && JSON.stringify(doing.got)}.${spare}`, () => [
+        ...done.map(u => div('note', el('b', {}, STATION_UPGRADES[u].name), ` ${STATION_UPGRADES[u].does}`)),
+        ...(doing ? [div('note', el('b', {}, `${STATION_UPGRADES[doing.what].name}: `), 'bring these here.'),
+          ...(Object.entries(STATION_UPGRADES[doing.what].bill) as [GoodId, number][]).map(([g, need]) => div('good', pic(picture(g)), span('name', GOODS[g].name), bar((doing.got[g] ?? 0) / need), span('n', `${Math.floor(doing.got[g] ?? 0)} of ${need}`))),
+          button('Give up on it', () => void this.do({ k: 'upgrade', town: n.id, what: '' }), 'btn light small', { title: 'What has been brought is lost' })]
+          : spare.map(u => button(`Build a ${STATION_UPGRADES[u].name.toLowerCase()}`, () => void this.do({ k: 'upgrade', town: n.id, what: u }), 'btn small', { title: `${STATION_UPGRADES[u].does} Needs ${billText(u)}.` }))),
+      ]);
       const up = (n.orders ?? []).filter(o => o.till > w.now);
       asked.hidden = !up.length;
       fill(asks, up.map(o => `${o.good}${o.got}${Math.ceil((o.till - w.now) / 60)}`).join(), () => up.flatMap(o => [div('good', pic(picture(o.good)), span('name', GOODS[o.good].name), bar(o.got / o.n), span('n', `${Math.floor(o.got)} of ${o.n}`)), div('note', `Bonus of ${money(o.bonus)}. ${Math.ceil((o.till - w.now) / 60)} minutes left.`)]));
@@ -207,7 +219,7 @@ export class Cards {
       ]);
       fill(work, n.runs.join() + n.buildings.length, () => n.buildings.filter((x, i) => n.buildings.findIndex(y => y.id === x.id) === i).map(x => { const d = BUILDINGS[x.id], i = n.buildings.indexOf(x), needs = d.inputs.filter(q => q[2] === 'needs').map(q => GOODS[q[0]].name.toLowerCase()), more = d.inputs.filter(q => q[2] === 'boost').map(q => GOODS[q[0]].name.toLowerCase()); return div(`work${n.runs[i] === false ? ' still' : ''}`, pic(picture(x.id)), span('name', d.name), span('', [needs.length && `${n.runs[i] === false ? 'Stopped, needs' : 'Uses'} ${needs.join(' and ')}`, d.outputs.length && `makes ${d.outputs.map(q => GOODS[q[0]].name.toLowerCase()).join(', ')}`, more.length && `faster with ${more.join(', ')}`].filter(Boolean).join('. ').replace(/(^|\. )[a-z]/g, c => c.toUpperCase()))); }));
     };
-    return this.frame(t.name, picture(t.buildings.find(b => b.id !== 'houses' && !added(b.id))?.id ?? 'houses'), shut, wanting, wants, asked, asks, having, has, growth, house, el('h3', {}, 'Buildings'), work);
+    return this.frame(t.name, picture(t.buildings.find(b => b.id !== 'houses' && !added(b.id))?.id ?? 'houses'), shut, wanting, wants, asked, asks, having, has, fitted, station, growth, house, el('h3', {}, 'Buildings'), work);
   }
   private sheet(k: string) {
     const { game } = this, w = game.world, [sx, sy] = k.split(',').map(Number), body = div('goods'), acts = div('row'), gates = [...w.track.stops.values()].filter(s => s.kind === 'gate' && s.of === cell(sx, sy));

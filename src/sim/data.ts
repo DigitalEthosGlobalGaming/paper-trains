@@ -2,21 +2,27 @@
 
 export type GoodId =
   | 'passengers' | 'mail' | 'coal' | 'logs' | 'planks' | 'grain' | 'flour' | 'bread'
-  | 'ore' | 'steel' | 'furniture' | 'tools' | 'oil' | 'diesel' | 'parts' | 'stone';
+  | 'ore' | 'steel' | 'furniture' | 'tools' | 'oil' | 'diesel' | 'parts' | 'stone' | 'gold' | 'silk' | 'crystal';
 export type WagonId = 'coach' | 'mailvan' | 'hopper' | 'flat' | 'boxcar' | 'tanker';
 export type EngineId = 'steam1' | 'steam2' | 'diesel' | 'diesel2' | 'electric';
 export type SignalKind = 'block' | 'chain' | 'priority';
 export type StopKind = 'platform' | 'gate' | 'depot' | 'fuel' | 'siding' | 'yard' | 'waypoint' | 'substation' | 'decor';
 export type DecorId = 'flowers' | 'ferns' | 'reeds' | 'bench' | 'lamp' | 'fence' | 'fountain' | 'statue' | 'bandstand' | 'clock'
-  | 'lantern' | 'lanterns' | 'campfire' | 'stall' | 'seat' | 'well' | 'scarecrow' | 'balloon' | 'picnic';
+  | 'lantern' | 'lanterns' | 'campfire' | 'stall' | 'seat' | 'well' | 'scarecrow' | 'balloon' | 'picnic'
+  | 'birdbath' | 'arbour' | 'flag' | 'sundial' | 'brazier' | 'tent' | 'carousel' | 'cart' | 'bunting' | 'hay' | 'beehive';
+/** Decorations come in packs of about five. The first is everyone's from the start. */
+export const PACKS = { starter: 'Starter', garden: 'Garden', square: 'Town square', evening: 'Evening', fair: 'Fairground', country: 'Countryside' };
+export type PackId = keyof typeof PACKS;
+export const PACK_IDS = Object.keys(PACKS) as PackId[];
 /** Things that are only there to look nice. */
 /** `size` is how many squares it stands on, across and deep, when that's more than one. */
-export const DECOR: Record<DecorId, { name: string; cost: number; size?: [number, number] }> = {
-  flowers: { name: 'Flowers', cost: 10 }, ferns: { name: 'Ferns', cost: 10 }, reeds: { name: 'Reeds', cost: 10 }, bench: { name: 'Bench', cost: 20 }, lamp: { name: 'Lamp', cost: 30 },
-  fence: { name: 'Fence', cost: 10 }, fountain: { name: 'Fountain', cost: 60 }, statue: { name: 'Statue', cost: 80 }, bandstand: { name: 'Bandstand', cost: 100 }, clock: { name: 'Clock tower', cost: 120 },
-  lantern: { name: 'Street lantern', cost: 40 }, scarecrow: { name: 'Scarecrow', cost: 30 }, campfire: { name: 'Campfire', cost: 50 }, well: { name: 'Well', cost: 70 },
-  seat: { name: 'Bench and flowers', cost: 40, size: [2, 1] }, lanterns: { name: 'Lantern string', cost: 80, size: [3, 1] }, picnic: { name: 'Picnic table', cost: 90, size: [2, 2] },
-  stall: { name: 'Market stall', cost: 120, size: [2, 2] }, balloon: { name: 'Hot air balloon', cost: 250, size: [3, 3] },
+export const DECOR: Record<DecorId, { name: string; cost: number; pack: PackId; size?: [number, number] }> = {
+  flowers: { name: 'Flowers', cost: 10, pack: 'starter' }, ferns: { name: 'Ferns', cost: 10, pack: 'starter' }, bench: { name: 'Bench', cost: 20, pack: 'starter' }, fence: { name: 'Fence', cost: 10, pack: 'starter' }, lamp: { name: 'Lamp', cost: 30, pack: 'starter' },
+  reeds: { name: 'Reeds', cost: 10, pack: 'garden' }, birdbath: { name: 'Bird bath', cost: 30, pack: 'garden' }, seat: { name: 'Bench and flowers', cost: 40, pack: 'garden', size: [2, 1] }, fountain: { name: 'Fountain', cost: 60, pack: 'garden' }, arbour: { name: 'Rose arbour', cost: 70, pack: 'garden', size: [2, 1] },
+  flag: { name: 'Flagpole', cost: 30, pack: 'square' }, sundial: { name: 'Sundial', cost: 40, pack: 'square' }, statue: { name: 'Statue', cost: 80, pack: 'square' }, bandstand: { name: 'Bandstand', cost: 100, pack: 'square' }, clock: { name: 'Clock tower', cost: 120, pack: 'square' },
+  lantern: { name: 'Street lantern', cost: 40, pack: 'evening' }, brazier: { name: 'Brazier', cost: 40, pack: 'evening' }, campfire: { name: 'Campfire', cost: 50, pack: 'evening' }, lanterns: { name: 'Lantern string', cost: 80, pack: 'evening', size: [3, 1] }, tent: { name: 'Tent', cost: 90, pack: 'evening', size: [2, 2] },
+  bunting: { name: 'Bunting', cost: 50, pack: 'fair', size: [3, 1] }, cart: { name: 'Sweet cart', cost: 60, pack: 'fair', size: [2, 1] }, stall: { name: 'Market stall', cost: 120, pack: 'fair', size: [2, 2] }, balloon: { name: 'Hot air balloon', cost: 250, pack: 'fair', size: [3, 3] }, carousel: { name: 'Carousel', cost: 300, pack: 'fair', size: [3, 3] },
+  hay: { name: 'Hay bales', cost: 20, pack: 'country' }, scarecrow: { name: 'Scarecrow', cost: 30, pack: 'country' }, beehive: { name: 'Beehives', cost: 30, pack: 'country' }, well: { name: 'Well', cost: 70, pack: 'country' }, picnic: { name: 'Picnic table', cost: 90, pack: 'country', size: [2, 2] },
 };
 export const DECOR_IDS = Object.keys(DECOR) as DecorId[];
 /** What a town may put up when its special order is filled. */
@@ -48,8 +54,13 @@ export const GOODS: Record<GoodId, Good> = {
   diesel: { name: 'Diesel', wagon: 'tanker', value: 1.32, keeps: 240, colour: '#d29a36' },
   parts: { name: 'Machine parts', wagon: 'boxcar', value: 2.52, keeps: 240, colour: '#85878a' },
   stone: { name: 'Stone', wagon: 'hopper', value: 0.69, keeps: 240, colour: '#9a978c' },
+  gold: { name: 'Gold', wagon: 'boxcar', value: 4.2, keeps: 260, colour: '#e3b12c' },
+  silk: { name: 'Silk', wagon: 'boxcar', value: 4.5, keeps: 220, colour: '#b8477a' },
+  crystal: { name: 'Crystal', wagon: 'hopper', value: 4, keeps: 260, colour: '#6fc3d6' },
 };
 export const GOOD_IDS = Object.keys(GOODS) as GoodId[];
+/** Goods from far off, which aren't spoken of until a player has come across them. */
+export const RARE: GoodId[] = ['gold', 'silk', 'crystal'];
 
 export interface Wagon { name: string; cost: number; holds: number }
 export const WAGONS: Record<WagonId, Wagon> = {
@@ -110,7 +121,8 @@ export interface Building {
 export type BuildingId =
   | 'houses' | 'post' | 'coalpit' | 'forester' | 'sawmill' | 'farm' | 'mill' | 'bakery' | 'ironmine' | 'steelworks'
   | 'furnitureworks' | 'toolworks' | 'derrick' | 'refinery' | 'engineworks' | 'powerstation' | 'cottage'
-  | 'quarry' | 'terrace' | 'shop' | 'inn' | 'townhouse' | 'chapel' | 'townhall' | 'garden';
+  | 'quarry' | 'terrace' | 'shop' | 'inn' | 'townhouse' | 'chapel' | 'townhall' | 'garden'
+  | 'goldmine' | 'silkfarm' | 'crystalcave' | 'tenement' | 'emporium';
 export const BUILDINGS: Record<BuildingId, Building> = {
   houses: { name: 'Houses', inputs: [['passengers', 30, 'wants'], ['bread', 10, 'wants'], ['furniture', 6, 'wants'], ['mail', 7, 'wants']], outputs: [['passengers', 26]], ring: 0, size: [4, 2] },
   /** Added one at a time as a town grows. Its ring keeps it out of the trades a new sheet is given. */
@@ -139,7 +151,17 @@ export const BUILDINGS: Record<BuildingId, Building> = {
   refinery: { name: 'Refinery', inputs: [['oil', 36, 'needs']], outputs: [['diesel', 28]], ring: 2, size: [3, 2] },
   engineworks: { name: 'Engine works', inputs: [['steel', 16, 'needs'], ['tools', 10, 'needs']], outputs: [['parts', 14]], ring: 2, size: [3, 2] },
   powerstation: { name: 'Power station', inputs: [['coal', 30, 'needs'], ['parts', 3, 'boost']], outputs: [], ring: 2, size: [3, 2] },
+  // Only found on far-off lands of their own, and they stop without a lot of looking after.
+  goldmine: { name: 'Gold mine', inputs: [['passengers', 6, 'needs'], ['bread', 4, 'needs'], ['tools', 2, 'needs']], outputs: [['gold', 10]], ring: 99, size: [3, 2] },
+  silkfarm: { name: 'Silk farm', inputs: [['passengers', 5, 'needs'], ['grain', 12, 'needs'], ['bread', 3, 'needs'], ['furniture', 2, 'needs']], outputs: [['silk', 10]], ring: 99, size: [3, 2] },
+  crystalcave: { name: 'Crystal cave', inputs: [['passengers', 8, 'needs'], ['coal', 12, 'needs'], ['planks', 6, 'needs'], ['tools', 3, 'needs']], outputs: [['crystal', 8]], ring: 99, size: [3, 2] },
+  // What a city far out is made of.
+  tenement: { name: 'Tenements', inputs: [['passengers', 25, 'wants'], ['bread', 6, 'wants'], ['furniture', 3, 'wants']], outputs: [['passengers', 45]], ring: 99, size: [2, 2] },
+  emporium: { name: 'Emporium', inputs: [['gold', 3, 'wants'], ['silk', 3, 'wants'], ['crystal', 2, 'wants']], outputs: [['mail', 10]], ring: 99, size: [2, 2] },
 };
+/** What a city far out is built of, from the middle outwards. */
+export const CITY: BuildingId[] = ['emporium', 'tenement', 'tenement', 'post', 'tenement', 'tenement', 'shop', 'tenement', 'tenement', 'chapel', 'tenement', 'shop', 'tenement', 'garden', 'tenement', 'shop', 'tenement', 'garden', 'garden'];
+export const RARE_SITES: BuildingId[] = ['goldmine', 'silkfarm', 'crystalcave'];
 export const BUILDING_IDS = Object.keys(BUILDINGS) as BuildingId[];
 
 export const TOWN = {
@@ -163,12 +185,15 @@ export const BUILDS_WITH: GoodId[] = ['planks', 'stone'];
 export const SITES: Partial<Record<BuildingId, string>> = {
   coalpit: 'Pit', forester: 'Woods', sawmill: 'Sawmill', quarry: 'Quarry', farm: 'Farm', mill: 'Mill', bakery: 'Bakery', ironmine: 'Mine',
   steelworks: 'Steelworks', furnitureworks: 'Workshop', toolworks: 'Toolworks', derrick: 'Wells', refinery: 'Refinery', engineworks: 'Engineworks', powerstation: 'Power',
+  goldmine: 'Diggings', silkfarm: 'Silks', crystalcave: 'Caves',
 };
 /**
  * What has to be brought to an industry before it opens: people to work it, and for one that works on something, some of
  * that too. Further out asks more.
  */
 export function siteNeed(id: BuildingId, ring: number): Partial<Record<GoodId, number>> {
+  // A rare one is a long job: a crowd to work it, and plenty to set it up with.
+  if (RARE_SITES.includes(id)) return { passengers: 120, bread: 40, planks: 60, stone: 40 };
   const r = Math.max(1, ring), input = BUILDINGS[id].inputs.find(x => x[2] === 'needs')?.[0];
   return input ? { passengers: 10 + 10 * r, [input]: 20 + 10 * r } : { passengers: 30 + 20 * r };
 }
@@ -192,6 +217,8 @@ export const TRACK = {
   bridge: 16, step: 2,
   tunnel: 36,
   wire: 6,
+  /** More for each piece of fast track. */
+  fast: 8,
   /** Steps of height a train needs to pass under something. */
   clear: 3,
   top: 6,

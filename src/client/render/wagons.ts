@@ -242,4 +242,34 @@ const tanker: Model = [
 
 export const PAPER_WAGONS: Record<WagonId, Model> = { coach, mailvan, hopper, flat, boxcar, tanker };
 
+// ---- The larger ones
+
+/** Parts lifted up, to make room underneath. */
+const raised = (parts: Part[], by: number): Part[] => parts.map(q => ({ ...q, draw: (p: Paper) => p.at(0, by, 0, () => q.draw(p)) }));
+const named = (m: Model, ...names: string[]) => m.filter(q => names.includes(q.name) || names.some(n => q.name.startsWith(n + '-')));
+const without = (m: Model, ...names: string[]) => { const gone = named(m, ...names); return m.filter(q => !gone.includes(q)); };
+const bigger: Record<WagonId, Model> = {
+  // A second deck of windows.
+  coach: [...without(coach, 'roof', 'hatch', 'pipe'), { name: 'upper', pivot: [0, 0.6, 0], draw: p => {
+    for (const s of SIDES) { p.col('livery').box(0.87, 0.04, 0.45, 0, 0.56, 0); for (const x of [-0.41, -0.21, 0, 0.21, 0.41]) p.box(0.04, 0.13, 0.03, x, 0.6, s * 0.21); p.col('slate').box(0.8, 0.11, 0.008, 0, 0.605, s * 0.19); p.col('gold').box(0.86, 0.016, 0.006, 0, 0.6, s * 0.232); }
+    p.col('livery'); for (const e of SIDES) p.box(0.04, 0.14, 0.44, e * 0.41, 0.59);
+  } }, ...raised(named(coach, 'roof', 'hatch'), 0.17)],
+  // Taller vans, with a lit row under the roof.
+  mailvan: [...without(mailvan, 'roof', 'vents'), { name: 'upper', pivot: [0, 0.6, 0], draw: p => { p.col('brick').box(0.86, 0.16, 0.45, 0, 0.575); for (const s of SIDES) { p.col('gold').box(0.86, 0.02, 0.006, 0, 0.59, s * 0.228); p.col('bone'); for (const x of [-0.25, 0, 0.25]) p.box(0.14, 0.07, 0.006, x, 0.63, s * 0.229); } } }, ...raised(named(mailvan, 'roof', 'vents'), 0.16)],
+  // Boards all round the top, holding a fuller load.
+  hopper: [...hopper, { name: 'boards', pivot: [0, 0.55, 0], draw: p => { p.col('livery'); for (const s of SIDES) { p.box(0.9, 0.13, 0.022, 0, 0.51, s * 0.262); p.box(0.022, 0.13, 0.5, s * 0.44, 0.51); } p.col('wood').box(0.93, 0.03, 0.035, 0, 0.64, 0.262).box(0.93, 0.03, 0.035, 0, 0.64, -0.262).box(0.035, 0.03, 0.53, 0.44, 0.64).box(0.035, 0.03, 0.53, -0.44, 0.64); for (const x of [-0.3, 0, 0.3]) for (const s of SIDES) p.box(0.03, 0.16, 0.018, x, 0.49, s * 0.278); } }],
+  // Tall stakes with rails along them.
+  flat: [...flat, { name: 'stakes', pivot: [0, 0.4, 0], draw: p => { for (const s of SIDES) { p.col('wood'); for (const x of [-0.41, -0.14, 0.14, 0.41]) p.box(0.032, 0.24, 0.026, x, 0.39, s * 0.243); p.col('livery'); for (const y of [0.45, 0.59]) p.box(0.87, 0.03, 0.018, 0, y, s * 0.262); } } }],
+  boxcar: [...without(boxcar, 'roof', 'hatch', 'vent'), { name: 'upper', pivot: [0, 0.6, 0], draw: p => { p.use('flute').col('board').box(0.86, 0.17, 0.45, 0, 0.575).use('paper'); p.col('leafD'); for (const s of SIDES) { for (const x of [-0.425, 0, 0.425]) p.box(0.034, 0.17, 0.02, x, 0.575, s * 0.228); p.box(0.88, 0.028, 0.018, 0, 0.73, s * 0.228); } } }, ...raised(named(boxcar, 'roof', 'hatch', 'vent'), 0.17)],
+  // A fatter tank.
+  tanker: [...without(tanker, 'tank', 'straps', 'ladder', 'walkway', 'lid', 'plate'), { name: 'tank', pivot: [0, 0.46, 0], draw: p => {
+    p.col('grey').tubeX(14, 0.262, 0.262, -0.43, 0.43, 0.47);
+    p.col('cream'); for (const x of [-0.285, 0.285]) p.tubeX(14, 0.267, 0.267, x - 0.022, x + 0.022, 0.47);
+    p.col('wood'); for (const x of [-0.36, 0, 0.36]) p.tubeX(14, 0.274, 0.274, x - 0.02, x + 0.02, 0.47);
+    p.col('greyD').tubeX(14, 0.21, 0.262, -0.46, -0.43, 0.47).tubeX(14, 0.262, 0.21, 0.43, 0.46, 0.47);
+  } }, ...raised(named(tanker, 'walkway', 'lid'), 0.125)],
+};
+/** Each with two more axles and a gold line along the frame, so it's known at a glance. */
+export const BIG_WAGONS = Object.fromEntries(Object.entries(bigger).map(([id, m]) => [id, [...m, axle('wheels-back-2', -0.11, 0.072), axle('wheels-front-2', 0.11, 0.072), { name: 'gilt', pivot: [0, 0.17, 0], draw: (p: Paper) => p.col('gold').box(0.905, 0.022, 0.468, 0, 0.158) } as Part]])) as Record<WagonId, Model>;
+
 export const wagonRecipe = (id: WagonId): Recipe => whole(PAPER_WAGONS[id]);

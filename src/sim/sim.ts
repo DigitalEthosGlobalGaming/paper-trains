@@ -4,12 +4,12 @@
  * player's orders are heard: it never changes how fast trains run or what they earn.
  */
 import {
-  BRAKE, BUILDINGS, wantedAnyway, COSTS, DECOR, ENGINES, FUEL_STOP, GOODS, LIVERIES, LOAD, MAX_WAGONS, PAY, SHEET, START_MONEY, SUBSTATION, THINK, TOWN, ORDERS, PRIZES, BUILDS_WITH, SITES, siteNeed,
+  BRAKE, BUILDINGS, RARE, CITY, RARE_SITES, wantedAnyway, COSTS, DECOR, ENGINES, FUEL_STOP, GOODS, LIVERIES, LOAD, MAX_WAGONS, PAY, SHEET, START_MONEY, SUBSTATION, THINK, TOWN, ORDERS, PRIZES, BUILDS_WITH, SITES, siteNeed,
   TRACK, WAGONS, YARD, goodsFor, type BuildingId, type DecorId, type EngineId, type GoodId, type SignalKind, type StopKind, type WagonId,
 } from './data.ts';
 import { COST, key, newPast, remember, type Bucket } from './history.ts';
-import { cottageSpot, houses, nextBuilding, prettySpots, supplied } from './growth.ts';
-import { boost, earning, EVERYTHING, LOCKS, MILESTONE, MILESTONES, OLD_UNLOCKS, open, owns, reached, station, researchSeconds, type Researching, type Tally } from './progress.ts';
+import { cottageSpot, houses, isCity, nextBuilding, prettySpots, supplied } from './growth.ts';
+import { boost, earning, EVERYTHING, LOCKS, MILESTONE, MILESTONES, OLD_UNLOCKS, open, owns, reached, station, researchSeconds, QUEUE_MOST, FAST, BIG, packOpen, STATION_UPGRADES, type StationUpgrade, type Station, type Researching, type Tally } from './progress.ts';
 import { effort, grade, nextGrade, reach, slow, sloped } from './hills.ts';
 import { back, cell, cellOf, dist, going, goingNode, hash, Heap, len, node, nx, ny, nz, step } from './grid.ts';
 import { endOf, placeAt, speedAt, still, timeAt, type Motion } from './motion.ts';
@@ -43,10 +43,12 @@ export interface Town {
   site?: BuildingId; closed?: boolean; need?: Partial<Record<GoodId, number>>;
   /** Planks and stone brought to build with. */
   built?: number;
+  /** What has been built at its station, and what's being brought for now. */
+  upgrades?: StationUpgrade[]; building?: { what: StationUpgrade; got: Partial<Record<GoodId, number>> };
   ver: number;
 }
 export interface Lot { from: number; n: number; t: number }
-export interface Car { kind: WagonId; good?: GoodId; n: number; lots: Lot[] }
+export interface Car { kind: WagonId; good?: GoodId; n: number; lots: Lot[]; /** A larger one, which holds more. */ big?: boolean }
 export type TrainState = 'stored' | 'moving' | 'signal' | 'loading' | 'unloading' | 'waiting' | 'refuelling' | 'thinking' | 'stopped' | 'flagged';
 export interface Path { n: number[]; d: number[]; c: number[] }
 export interface Train {
@@ -109,6 +111,8 @@ export interface Player {
   /** Prestige to spend on research. */
   points: number;
   research?: Researching;
+  /** What's waiting to be researched after that, already paid for. */
+  queue?: string[];
   /** Squares their trains have carried goods. */
   far: number;
   /** Money and deliveries for each minute, newest last. */
@@ -130,8 +134,9 @@ export type Command =
   | { k: 'rename'; what: 'stop' | 'train'; id: number; name: string }
   | { k: 'undo' }
   | ({ k: 'terrain' } & Area)
-  | { k: 'buy'; depot: number; engine: EngineId; cars: WagonId[]; name?: string; routine?: string; on?: boolean; count?: number }
-  | { k: 'edit'; train: number; cars: WagonId[] }
+  | { k: 'buy'; depot: number; engine: EngineId; cars: WagonId[]; name?: string; routine?: string; on?: boolean; count?: number; big?: boolean }
+  | { k: 'edit'; train: number; cars: WagonId[]; big?: boolean }
+  | { k: 'upgrade'; town: number; what: StationUpgrade | '' }
   | { k: 'sell'; train: number }
   | { k: 'routine'; trains: number[]; text: string; /** Changed while it runs: carry on from where it was. */ keep?: boolean }
   | { k: 'run'; trains: number[]; on: boolean; restart?: boolean; /** A line of the routine to start at, counting from 1. */ from?: number }
@@ -139,6 +144,7 @@ export type Command =
   | { k: 'give'; sx: number; sy: number; money: number }
   | { k: 'guide'; step: number; signals?: boolean }
   | { k: 'research'; what: string }
+  | { k: 'unqueue'; what: string }
   | { k: 'cheat'; money?: number; unlock?: boolean; points?: number; hurry?: boolean };
 
 export type GameEvent =
@@ -147,6 +153,7 @@ export type GameEvent =
   | { k: 'flip'; t: number; sx: number; sy: number }
   | { k: 'milestone'; t: number; player: number; id: string }
   | { k: 'researched'; t: number; player: number; what: string }
+  | { k: 'upgraded'; t: number; town: number; what: StationUpgrade }
   | { k: 'jam'; t: number; trains: number[] }
   | { k: 'opened'; t: number; town: number }
   | { k: 'wanted'; t: number; town: number; good: GoodId; n: number }
@@ -317,18 +324,23 @@ export class Sim {
     for (const t of this.towns.values()) { tally(t.buildings); used.add(t.name); }
     for (const s of this.sheets.values()) for (const t of s.plan ?? []) { tally(t.buildings); used.add(t.name); }
     // A town or two, and a few industries standing on their own between them.
-    const towns = ring > 2 && hash(at, 1) > 0.5 ? 2 : 1, sites = ring === 1 ? 1 + Number(hash(at, 2) > 0.4) : 2 + Number(hash(at, 2) > 0.5);
+    let towns = ring > 2 && hash(at, 1) > 0.5 ? 2 : 1, sites = ring === 1 ? 1 + Number(hash(at, 2) > 0.4) : 2 + Number(hash(at, 2) > 0.5);
+    // Further out, now and then, a land of its own kind.
+    const roll = hash(at, 21), rare = ring >= 3 && roll < 0.22 ? this.rareSite(count, at) : undefined;
+    const land = rare ? 'rare' as const : ring >= 2 && roll >= 0.22 && roll < 0.38 ? 'city' as const : ring >= 2 && roll >= 0.38 && roll < 0.54 ? 'lake' as const : undefined;
+    if (land) { towns = land === 'city' ? 1 : 0; sites = land === 'city' ? 0 : 1; }
     const plan: TownPlan[] = [];
     const clear = gateRects(sx, sy);
     const S = SHEET.size;
-    const trades = chooseIndustries(ring, sites, count, at);
-    const hint: BuildingId = trades[0] ?? 'houses';
+    const trades = rare ? [rare] : chooseIndustries(ring, sites, count, at);
+    const hint: BuildingId = land === 'city' ? 'tenement' : trades[0] ?? 'houses';
     for (let i = 0; i < towns + trades.length; i++) {
       const site = i < trades.length ? trades[i] : undefined;
-      const ids: BuildingId[] = site ? [site] : ['houses'];
-      if (!site && hash(at, i, 4) > 0.45) ids.push('post');
-      if (!site && hash(at, i, 5) > 0.6) ids.push('houses');
-      const length = site || ring < 2 ? [6, 8][Math.floor(hash(at, i, 6) * 2)] : [6, 8, 8, 12][Math.floor(hash(at, i, 6) * 4)];
+      const city = !site && land === 'city';
+      const ids: BuildingId[] = site ? [site] : city ? CITY : ['houses'];
+      if (!site && !city && hash(at, i, 4) > 0.45) ids.push('post');
+      if (!site && !city && hash(at, i, 5) > 0.6) ids.push('houses');
+      const length = city ? 12 : site || ring < 2 ? [6, 8][Math.floor(hash(at, i, 6) * 2)] : [6, 8, 8, 12][Math.floor(hash(at, i, 6) * 4)];
       const along = hash(at, i, 7) > 0.5 ? 0 : 2;
       for (let tries = 0; tries < 80; tries++) {
         const x = sx * S + 9 + Math.floor(hash(at, i, 100 + tries) * (S - 18 - (along ? 0 : length))), y = sy * S + 9 + Math.floor(hash(at, i, 200 + tries) * (S - 18 - (along ? length : 0)));
@@ -346,12 +358,19 @@ export class Sim {
     }
     // Orders only ask for what can already be made.
     const able = this.producible();
-    const likely = [...able].filter(g => g !== 'passengers' && g !== 'mail');
+    const likely = [...able].filter(g => g !== 'passengers' && g !== 'mail' && !RARE.includes(g));
     const order: [GoodId, number][] = [];
     const a = likely[Math.floor(hash(at, 11) * likely.length)] ?? 'coal';
     order.push([a, SHEET.order]);
     if (ring > 1 && likely.length > 2) { const b = likely[Math.floor(hash(at, 12) * likely.length)]; if (b !== a) order.push([b, SHEET.order / 2]); }
-    return { sx, sy, open: false, biome: Math.floor(hash(at, 13) * 4), price: SHEET.price * (1 + 0.25 * (ring - 1)), order, paid: 0, got: {}, clear, hint, plan };
+    return { sx, sy, open: false, biome: Math.floor(hash(at, 13) * 4), price: SHEET.price * (1 + 0.25 * (ring - 1)), order, paid: 0, got: {}, clear, hint, plan, ...(land ? { land } : {}) };
+  }
+  /** The rare industry there's least of, among those that could be kept going with what's being made. */
+  private rareSite(count: Map<BuildingId, number>, seed: number): BuildingId | undefined {
+    const can = new Set<GoodId>(['passengers']);
+    for (const [b, n] of count) if (n) for (const [g] of BUILDINGS[b].outputs) can.add(g);
+    const fit = RARE_SITES.filter(id => BUILDINGS[id].inputs.every(([g]) => can.has(g)));
+    return fit.sort((a, b) => (count.get(a) ?? 0) - (count.get(b) ?? 0) || hash(seed, a.length, 31) - hash(seed, b.length, 31))[0];
   }
   /** Goods that some town could be making if it were supplied. */
   producible(): Set<GoodId> {
@@ -462,6 +481,23 @@ export class Sim {
     this.index(t);
     this.updateTown(t);
   }
+  /** After what a town wants has changed some other way than by its buildings. */
+  private reshelve(t: Town) {
+    this.counted(t);
+    for (const g in t.shelf) { const x = t.shelf[g as GoodId]!; x.n = flowAt(x, this.now); x.t = this.now; x.r = 0; }
+    this.setFlows(t);
+    this.index(t);
+    this.updateTown(t);
+  }
+  /** Puts up what a town has been waiting to build, once all of it has come. */
+  private raised(t: Town) {
+    const b = t.building;
+    if (!b || (Object.entries(STATION_UPGRADES[b.what].bill) as [GoodId, number][]).some(([g, n]) => (b.got[g] ?? 0) < n)) return;
+    (t.upgrades ??= []).push(b.what);
+    t.building = undefined;
+    this.news.events.push({ k: 'upgraded', t: this.now, town: t.id, what: b.what });
+    this.reshelve(t);
+  }
   /** Puts up a town's next building, if there's anywhere for it. Now and then a village or town rebuilds an old cottage instead. */
   private grow(t: Town) {
     const n = houses(t), what = nextBuilding(t, this.seed);
@@ -497,9 +533,12 @@ export class Sim {
       for (const [g, r, ] of d.outputs) out[g] = (out[g] ?? 0) + r;
     }
     for (const b of t.buildings) for (const [g, r] of BUILDINGS[b.id].inputs) if (!out[g] || wantedAnyway(g)) inn[g] = (inn[g] ?? 0) + r;
-    for (const g of Object.keys(t.shelf) as GoodId[]) if (!inn[g]) { delete t.shelf[g]; this.wants.get(g)?.delete(t.id); }
-    for (const g of Object.keys(inn) as GoodId[]) { t.shelf[g] ??= { n: 0, t: this.now, r: 0, cap: 0 }; t.shelf[g]!.cap = Math.round(inn[g]! * TOWN.shelf); }
-    for (const g of Object.keys(out) as GoodId[]) { t.wait[g] ??= { n: 0, t: this.now, r: 0, cap: 0 }; t.wait[g]!.cap = Math.round(out[g]! * TOWN.waiting); }
+    // What's still to come for something being built is wanted on top of the usual.
+    const left = owing(t), room = t.upgrades?.includes('store') ? 2 : 1;
+    const all = new Set([...Object.keys(inn), ...Object.keys(left)] as GoodId[]);
+    for (const g of Object.keys(t.shelf) as GoodId[]) if (!all.has(g)) { delete t.shelf[g]; this.wants.get(g)?.delete(t.id); }
+    for (const g of all) { t.shelf[g] ??= { n: 0, t: this.now, r: 0, cap: 0 }; t.shelf[g]!.cap = Math.round((inn[g] ?? 0) * TOWN.shelf * room) + (left[g] ?? 0); }
+    for (const g of Object.keys(out) as GoodId[]) { t.wait[g] ??= { n: 0, t: this.now, r: 0, cap: 0 }; t.wait[g]!.cap = Math.round(out[g]! * TOWN.waiting * room * output(t)); }
   }
 
   /** Works out what a town's buildings are doing, and when that will next change by itself. */
@@ -533,7 +572,7 @@ export class Sim {
         if (use === 'boost' && runs) boost = TOWN.boost;
         if (use === 'wants' || runs) { f.r -= r / 60; took[g] = (took[g] ?? 0) + r / 60; }
       }
-      if (runs) for (const [g, r] of d.outputs) { t.wait[g]!.r += (r / 60) * boost; made[g] = (made[g] ?? 0) + (r / 60) * boost; }
+      if (runs) for (const [g, r] of d.outputs) { const by = (r / 60) * boost * output(t); t.wait[g]!.r += by; made[g] = (made[g] ?? 0) + by; }
     });
     // With nowhere to put more, only as much gets made as is being used, and with none left, only as much used as is made.
     for (const g in t.wait) {
@@ -614,6 +653,10 @@ export class Sim {
     for (const u of things) if (!p.has.includes(u)) { p.has.push(u); opened = true; }
     if (opened) this.mended(p);
   }
+  private startResearch(p: Player, s: Station) {
+    p.research = { what: s.id, from: this.now, till: this.now + researchSeconds(s) };
+    this.queue.push(p.research.till, { k: 'research', id: p.id, v: 0 });
+  }
   private finishResearch(p: Player, quiet = false) {
     const s = station(p.research!.what);
     delete p.research;
@@ -623,6 +666,8 @@ export class Sim {
     // Upgrades reach the trains that are out on the table straight away.
     if (s.line === 'speed' || s.line === 'accel') for (const t of this.trains.values()) if (t.owner === p.id && !t.stored) { this.replan(t); this.poke(t.id); }
     if (!quiet) this.news.events.push({ k: 'researched', t: this.now, player: p.id, what: s.id });
+    const next = p.queue?.shift();
+    if (next) this.startResearch(p, station(next)!);
   }
   /** A routine that was waiting on something new can run now. */
   private mended(p: Player) { for (const t of this.trains.values()) if (t.owner === p.id && t.state === 'flagged') this.recompile(t); }
@@ -668,7 +713,7 @@ export class Sim {
       for (const p of this.players.values()) this.check(p);
       for (const t of this.towns.values()) {
         if (t.site) continue;
-        const before = t.fed ?? 0, ready = supplied(t);
+        const before = t.fed ?? 0, ready = !isCity(t) && supplied(t);
         if (ready) this.grow(t);
         if ((t.fed ?? 0) !== before) this.news.towns.add(t.id);
         this.ask(t);
@@ -698,12 +743,14 @@ export class Sim {
     const pull = n > e.pulls ? Math.sqrt(e.pulls / n) : 1;
     let ok: boolean;
     if (e.fuel === 'wire') { const i = Math.min(t.path.d.length - 1, this.indexAt(t, s)); ok = i >= 0 && this.powered.has(this.keyOf(t.path, i)); } else ok = this.fuelAt(t, s) > 1e-6;
-    return e.speed * boost(this.has(t.owner), 'speed') * pull * (ok ? 1 : 0.5) * this.hill(t, s);
+    const smooth = this.fastAt(t.path, Math.min(t.path.d.length - 1, this.indexAt(t, s))) ? FAST : 1;
+    return e.speed * boost(this.has(t.owner), 'speed') * pull * (ok ? 1 : 0.5) * this.hill(t, s) * smooth;
   }
   private has(owner: number) { return this.players.get(owner)?.has ?? []; }
   /** How much one of a player's wagons holds. */
-  holds(owner: number, kind: WagonId) { return holds(this.has(owner), kind); }
+  holds(owner: number, kind: WagonId, big?: boolean) { return holds(this.has(owner), kind, big); }
   private keyOf(p: Path, i: number) { const d = p.d[i]; return d < 4 ? going(p.n[i], d) : going(p.n[i + 1], back(d)); }
+  private fastAt(p: Path, i: number) { return i >= 0 && !!this.track.edges.get(this.keyOf(p, i))?.fast; }
   /** Which square of its path a distance is in. */
   private indexAt(t: Train, s: number) {
     const c = t.path.c;
@@ -748,6 +795,13 @@ export class Sim {
       at(nextGrade(t.path, s, this.size(t)) + EPS * 4);
       // Running faster downhill can bring the moment to ask a signal up behind it. It asks straight away.
       if (t.ai < t.path.n.length - 1 && !t.hold && !l.waitOn && this.decideAt(t) <= s + EPS) at(s + 0.05);
+    }
+    // Where fast track starts or ends, the top speed changes.
+    for (let i = this.indexAt(t, s) + 1; i < t.path.d.length && t.path.c[i] < m.x; i++) if (this.fastAt(t.path, i) !== this.fastAt(t.path, i - 1)) {
+      at(t.path.c[i] + EPS);
+      // Speeding up can bring the moment to ask a signal up behind it.
+      if (t.ai < t.path.n.length - 1 && !t.hold && !l.waitOn && this.decideAt(t) <= s + EPS) at(s + 0.05);
+      break;
     }
     if (e.fuel !== 'wire') {
       const f = this.fuelAt(t, s);
@@ -1380,7 +1434,7 @@ export class Sim {
     throw new Fail('that isn\'t something that can be true or false.');
   }
   carries(t: Train, g: GoodId) { let n = 0; for (const c of t.cars) if (c.good === g) n += c.n; return n; }
-  private fullness(t: Train) { let n = 0, room = 0; for (const c of t.cars) { n += c.n; room += this.holds(t.owner, c.kind); } return room ? (n / room) * 100 : 0; }
+  private fullness(t: Train) { let n = 0, room = 0; for (const c of t.cars) { n += c.n; room += this.holds(t.owner, c.kind, c.big); } return room ? (n / room) * 100 : 0; }
 
   /** The good a load or unload is about, while its "until" is being asked. */
   private only?: GoodId;
@@ -1392,7 +1446,7 @@ export class Sim {
         if (e.v === 'full') {
           const g = this.only;
           // A wagon with something else in it has no room for this good either.
-          return t.cars.every(c => (g && (c.kind !== GOODS[g].wagon || (c.n > 0 && c.good !== g))) || c.n >= this.holds(t.owner, c.kind));
+          return t.cars.every(c => (g && (c.kind !== GOODS[g].wagon || (c.n > 0 && c.good !== g))) || c.n >= this.holds(t.owner, c.kind, c.big));
         }
         if (e.v === 'empty') return this.aboard(t, this.only) === 0;
         if (e.v === 'cargo') return this.fullness(t);
@@ -1514,13 +1568,13 @@ export class Sim {
     const stop = this.track.stops.get(t.here);
     if (!s || !stop || (s.op !== 'load' && s.op !== 'unload')) return this.run(t, l);
     this.carried(t);
-    const units = Math.round(LOAD.tick / LOAD.unit);
+    const units = Math.round(LOAD.tick / LOAD.unit) * (stop.kind === 'platform' && this.towns.get(stop.of!)?.upgrades?.includes('crane') ? 2 : 1);
     let moved = 0, open = false;
     const town = stop.kind === 'platform' ? this.towns.get(stop.of!) : undefined;
     const shifted = new Map<GoodId, number>();
     if (s.op === 'load') {
       for (const c of t.cars) {
-        const room = this.holds(t.owner, c.kind) - c.n;
+        const room = this.holds(t.owner, c.kind, c.big) - c.n;
         if (room <= 0) continue;
         const goods = c.n ? [c.good!] : goodsFor(c.kind);
         let best: GoodId | undefined, most = 1 - EPS;
@@ -1565,13 +1619,15 @@ export class Sim {
           lot.n -= n; c.n -= n; budget -= n; moved += n; count += n; main = g;
           shifted.set(g, (shifted.get(g) ?? 0) + n);
           if (town) {
-            const f = town.shelf[g]!;
-            f.n = flowAt(f, this.now) + n;
+            const f = town.shelf[g]!, spent = Math.min(n, owing(town)[g] ?? 0);
+            if (spent) town.building!.got[g] = (town.building!.got[g] ?? 0) + spent;
+            f.n = flowAt(f, this.now) + n - spent;
+            f.cap -= spent;
             f.t = this.now;
             town.got = (town.got ?? 0) + n;
             if (!town.site && BUILDS_WITH.includes(g)) town.built = (town.built ?? 0) + n;
             if (town.closed) this.news.towns.add(town.id);
-            const paid = this.fare(g, n, lot, town);
+            const paid = Math.round(this.fare(g, n, lot, town) * (town.upgrades?.includes('grand') ? 1.5 : town.upgrades?.includes('hall') ? 1.25 : 1));
             sum += paid;
             this.count_(key('pay', g), paid);
             if (order) {
@@ -1604,6 +1660,7 @@ export class Sim {
         this.news.events.push({ k: 'pay', t: this.now, train: t.id, player: p.id, sum, good: main!, n: count, at: this.center(t) });
       }
       if (moved && town?.closed) this.open(town);
+      if (moved && town?.building) this.raised(town);
       if (moved) this.check(p);
       if (stop.kind === 'gate' && moved) this.maybeOpen([...this.sheets.values()].find(x => cell(x.sx, x.sy) === stop.of)!);
     }
@@ -1688,14 +1745,18 @@ export class Sim {
         for (const [, kind] of c.signals ?? []) if (!p.has.includes(kind)) return `${lockText(kind)} to unlock that signal`;
         const wire = c.edges.some((v, i) => i % 4 === 3 && v);
         if (wire && !p.has.includes('wire')) return `${lockText('wire')} to unlock wires`;
-        const plan = planTrack(board, who, c.edges, c.signals);
+        const plan = planTrack(board, who, c.edges, c.signals, k => p.has.includes(k));
         if (!plan.ok) return plan.why;
         if (plan.cost > p.money) return poor;
         if (!plan.edges.length && !plan.signals.length) return;
         this.spend(p, plan.cost);
         const fresh: number[] = [];
         for (const e of plan.edges) {
-          if (this.track.edges.has(e.k)) { this.track.setWire(e.k, true); this.op(['w', e.k, true]); this.news.edges.add(e.k); } else { this.putEdge(e); fresh.push(e.k); }
+          if (this.track.edges.has(e.k)) {
+            if (e.wire) { this.track.setWire(e.k, true); this.op(['w', e.k, true]); }
+            if (e.fast) { this.track.setFast(e.k); this.op(['e', this.track.edges.get(e.k)!]); }
+            this.news.edges.add(e.k);
+          } else { this.putEdge(e); fresh.push(e.k); }
         }
         for (const s of plan.signals) this.putSignal(s);
         this.remember(who, { edges: fresh, signals: plan.signals.map(s => s.at), cost: plan.cost });
@@ -1720,6 +1781,8 @@ export class Sim {
         if (lock && LOCKS[lock] && !p.has.includes(lock)) return `${lockText(lock)} to unlock that`;
         const look = c.kind === 'decor' ? c.look : undefined;
         if (c.kind === 'decor' && !(look && Object.hasOwn(DECOR, look))) return 'That made no sense';
+        const pack = look && DECOR[look].pack;
+        if (pack && !packOpen({ has: k => p.has.includes(k) }, pack)) return `${lockText(`pack_${pack}`)} to unlock that`;
         const why = planStop(board, c.kind, c.node, c.dir, look);
         if (why) return why;
         const cost = stopCost(c.kind, look);
@@ -1783,14 +1846,20 @@ export class Sim {
         if (!e || c.cars.length > MAX_WAGONS || c.cars.some(w => !WAGONS[w])) return 'That train can’t be built';
         if (LOCKS[c.engine] && !p.has.includes(c.engine)) return `${lockText(c.engine)} to unlock that engine`;
         const n = Math.max(1, Math.min(10, Math.floor(c.count ?? 1)));
-        const cost = (e.cost + c.cars.reduce((a, w) => a + WAGONS[w].cost, 0)) * n;
+        const no = c.big ? noBig(p, e.fuel) : undefined;
+        if (no) return no;
+        const cost = (e.cost + c.cars.reduce((a, w) => a + WAGONS[w].cost * (c.big ? 2 : 1), 0)) * n;
         const free = isFree(p, c.engine, c.cars.length, n, cost);
         if (cost > p.money && !free) return poor;
         if (!free) this.spend(p, cost);
         p.begun = true;
         this.news.players.add(who);
         let id = 0;
-        for (let i = 0; i < n; i++) id = this.newTrain(who, s, c.engine, c.cars, n > 1 && c.name ? `${c.name} ${i + 1}` : c.name, c.routine ?? '', !!c.on).id;
+        for (let i = 0; i < n; i++) {
+          const t = this.newTrain(who, s, c.engine, c.cars, n > 1 && c.name ? `${c.name} ${i + 1}` : c.name, c.routine ?? '', !!c.on);
+          if (c.big) for (const car of t.cars) car.big = true;
+          id = t.id;
+        }
         this.check(p);
         return { id };
       }
@@ -1800,10 +1869,21 @@ export class Sim {
         if (!t.stored) return 'Bring it into a depot first';
         if (c.cars.length > MAX_WAGONS || c.cars.some(w => !WAGONS[w])) return 'That train can’t be built';
         // Wagons already on it are kept, with whatever they hold.
-        const spare = t.cars.slice(), cars: Car[] = [];
+        const spare = t.cars.slice(), cars: Car[] = [], worth = (x: Car) => WAGONS[x.kind].cost * (x.big ? 2 : 1);
+        const big = c.big ?? t.cars.some(x => x.big);
+        const no = c.big && !t.cars.every(x => x.big) ? noBig(p, ENGINES[t.engine].fuel) : undefined;
+        if (no) return no;
         let cost = 0;
-        for (const kind of c.cars) { const i = spare.findIndex(x => x.kind === kind); if (i >= 0) cars.push(...spare.splice(i, 1)); else { cars.push({ kind, n: 0, lots: [] }); cost += WAGONS[kind].cost; } }
-        cost -= Math.round(spare.reduce((a, x) => a + WAGONS[x.kind].cost, 0) * PAY.refund);
+        for (const kind of c.cars) {
+          const i = spare.findIndex(x => x.kind === kind), was = i >= 0 ? spare.splice(i, 1)[0] : undefined;
+          const car: Car = was ?? { kind, n: 0, lots: [] };
+          if (was) cost -= worth(was);
+          if (big) car.big = true; else delete car.big;
+          cost += worth(car);
+          cars.push(car);
+        }
+        // Wagons taken off, or made small again, give back part of what they cost.
+        cost = Math.round(cost < 0 ? cost * PAY.refund : cost) - Math.round(spare.reduce((a, x) => a + worth(x), 0) * PAY.refund);
         if (cost > p.money) return poor;
         this.spend(p, cost);
         t.cars = cars;
@@ -1814,7 +1894,7 @@ export class Sim {
         const t = mine(c.train);
         if (!t) return 'That isn’t your train';
         if (!t.stored) return 'Bring it into a depot first';
-        this.spend(p, -Math.round((ENGINES[t.engine].cost + t.cars.reduce((a, x) => a + WAGONS[x.kind].cost, 0)) * PAY.refund));
+        this.spend(p, -Math.round((ENGINES[t.engine].cost + t.cars.reduce((a, x) => a + WAGONS[x.kind].cost * (x.big ? 2 : 1), 0)) * PAY.refund));
         const l = this.live.get(t.id)!;
         this.letGo(t, l);
         this.count(t, -1);
@@ -1901,16 +1981,46 @@ export class Sim {
         return;
       }
       case 'guide': if (c.signals) p.signalled = true; else p.guided = c.step; this.news.players.add(who); return;
+      case 'upgrade': {
+        const t = this.towns.get(c.town);
+        if (!t || t.closed) return 'Nothing can be built there yet';
+        if (!c.what) { t.building = undefined; this.reshelve(t); return; }
+        if (!Object.hasOwn(STATION_UPGRADES, c.what)) return 'That made no sense';
+        if (!p.has.includes(c.what)) return `${lockText(c.what)} first`;
+        if (t.upgrades?.includes(c.what) || t.building?.what === c.what) return;
+        const u = STATION_UPGRADES[c.what];
+        if ((u.at === 'site') !== !!t.site) return 'That can’t be built there';
+        if (u.after && !t.upgrades?.includes(u.after)) return `It needs ${u.after === 'machinery' ? '' : 'a '}${STATION_UPGRADES[u.after].name.toLowerCase()} first`;
+        if (t.building) return `${t.name} is still waiting for its ${STATION_UPGRADES[t.building.what].name.toLowerCase()}`;
+        t.building = { what: c.what, got: {} };
+        this.reshelve(t);
+        return;
+      }
       case 'research': {
         const s = typeof c.what === 'string' ? station(c.what) : undefined;
         if (!s) return 'There’s nothing like that to research';
         if (owns(p.has, s)) return;
-        if (p.research) return p.research.what === s.id ? undefined : `${station(p.research.what)?.name ?? 'Something'} is still being researched`;
-        if (!open(p.has, s)) return 'Reach the station before it first';
+        if (p.research?.what === s.id || p.queue?.includes(s.id)) return;
+        // What's being researched and what's waiting count as reached, since both will be by the time its turn comes.
+        const coming = [p.research?.what, ...(p.queue ?? [])].flatMap(id => (id ? station(id)!.gives : []));
+        if (!open([...p.has, ...coming], s)) return 'Reach the station before it first';
+        if (p.research && (p.queue?.length ?? 0) >= QUEUE_MOST) return 'The queue is full';
         if (s.cost > p.points) return 'Not enough Prestige';
         p.points -= s.cost;
-        p.research = { what: s.id, from: this.now, till: this.now + researchSeconds(s) };
-        this.queue.push(p.research.till, { k: 'research', id: who, v: 0 });
+        if (p.research) (p.queue ??= []).push(s.id); else this.startResearch(p, s);
+        this.news.players.add(who);
+        return;
+      }
+      case 'unqueue': {
+        const list = p.queue ?? [];
+        if (!list.includes(c.what)) return;
+        // Anything waiting that depended on it comes out too, and it's all paid back.
+        const has = [...p.has, ...(p.research ? station(p.research.what)!.gives : [])], kept: string[] = [];
+        for (const id of list) {
+          const s = station(id)!;
+          if (id !== c.what && open(has, s)) { kept.push(id); has.push(...s.gives); } else p.points += s.cost;
+        }
+        p.queue = kept;
         this.news.players.add(who);
         return;
       }
@@ -2015,7 +2125,7 @@ export class Sim {
     }
     if (u.back) {
       if (-u.cost > p.money) { l!.push(u); return 'Not enough money'; }
-      const plan = planTrack({ track: this.track, ground: this.ground }, p.id, u.back.edges.flatMap(e => [e.a, e.d, e.dz, Number(e.wire)]), u.back.signals.map(s => [s.at, s.kind]));
+      const plan = planTrack({ track: this.track, ground: this.ground }, p.id, u.back.edges.flatMap(e => [e.a, e.d, e.dz, Number(e.wire) | (e.fast ? 2 : 0)]), u.back.signals.map(s => [s.at, s.kind]));
       if (!plan.ok) return plan.why;
       this.spend(p, -u.cost);
       for (const e of plan.edges) this.putEdge(e);
@@ -2144,7 +2254,7 @@ export class Sim {
     if (step?.op === 'wait' && t.state === 'waiting' && !step.until && step.e.t === 'num') part = since / Math.max(EPS, step.e.v);
     else if (step?.op === 'refuel' && t.state === 'refuelling') part = 1 - (t.vm.wake - this.now) / LOAD.refuel;
     else if (step?.op === 'load' && t.state === 'loading') {
-      const cars = t.cars.filter(c => !step.good || c.kind === GOODS[step.good].wagon), room = cars.reduce((a, c) => a + this.holds(t.owner, c.kind), 0);
+      const cars = t.cars.filter(c => !step.good || c.kind === GOODS[step.good].wagon), room = cars.reduce((a, c) => a + this.holds(t.owner, c.kind, c.big), 0);
       part = Math.max(room ? this.aboard(t, step.good) / room : 0, timed(step.e));
     } else if (step?.op === 'unload' && t.state === 'unloading') part = Math.max(t.vm.from ? 1 - this.aboard(t, step.good) / t.vm.from : 0, timed(step.e));
     return { line: t.line, ...(part === undefined ? {} : { part: Math.round(Math.max(0, Math.min(1, part)) * 100) / 100 }), truths };
@@ -2156,9 +2266,9 @@ export class Sim {
   save() {
     const flat = <T,>(m: Map<unknown, T>) => [...m.values()];
     return {
-      v: 1, gone: [...this.gone], seed: this.seed, now: this.now, nextId: this.nextId, opened: this.opened,
+      v: 1, gen: 1, gone: [...this.gone], seed: this.seed, now: this.now, nextId: this.nextId, opened: this.opened,
       sheets: flat(this.sheets), towns: flat(this.towns), players: flat(this.players),
-      edges: flat(this.track.edges).map(e => [e.a, e.d, e.dz, e.owner, Number(e.wire), e.cost]),
+      edges: flat(this.track.edges).map(e => [e.a, e.d, e.dz, e.owner, Number(e.wire) | (e.fast ? 2 : 0), e.cost]),
       signals: flat(this.track.signals), stops: flat(this.track.stops), cells: [...this.track.cells],
       trains: flat(this.trains).map(t => ({ ...t, motion: { ...t.motion, phases: undefined }, via: this.live.get(t.id)!.via, thru: this.live.get(t.id)!.thru })),
       undos: [...this.undos],
@@ -2168,6 +2278,8 @@ export class Sim {
   static load(d: ReturnType<Sim['save']>, planner?: Planner): Sim {
     if (d?.v !== 1) throw new Error('This save is from another version of the game');
     d = structuredClone(d);
+    // Until 0.31 everyone could climb, bridge, tunnel and place any decoration. Nobody loses that.
+    if (!d.gen) for (const p of d.players) p.has = [...new Set([...(p.has ?? []), 'bridges', 'slopes', 'tunnels', 'pack_garden', 'pack_square', 'pack_evening', 'pack_fair', 'pack_country'])];
     const s = new Sim(d.seed, planner);
     s.now = d.now;
     s.nextId = d.nextId;
@@ -2177,7 +2289,7 @@ export class Sim {
     s.gone = new Set(d.gone);
     s.minute = d.minute ?? {};
     for (const x of d.sheets) { s.sheets.set(`${x.sx},${x.sy}`, x); if (x.open) s.lay(x); }
-    for (const [a, dir, dz, owner, wire, cost] of d.edges) { const e: Edge = { k: going(a, dir), a, b: step(a, dir, dz), d: dir, dz, owner, wire: !!wire, cost }; s.track.addEdge(e); s.op(['e', e]); }
+    for (const [a, dir, dz, owner, wire, cost] of d.edges) { const e: Edge = { k: going(a, dir), a, b: step(a, dir, dz), d: dir, dz, owner, wire: !!(wire & 1), ...(wire & 2 ? { fast: true } : {}), cost }; s.track.addEdge(e); s.op(['e', e]); }
     for (const x of d.signals) { s.track.setSignal(x); s.op(['s', x]); }
     for (const x of d.stops) { s.track.addStop(x); s.op(['p', { ...x, lots: undefined }]); }
     for (const [c, v] of d.cells) s.track.cells.set(c, v);
@@ -2249,13 +2361,26 @@ function pure(e: Expr): boolean {
 }
 const hasSeconds = (e: Expr): boolean => (e.t === 'num' ? e.u === 's' : e.t === 'not' ? hasSeconds(e.a) : e.t === 'bin' ? hasSeconds(e.a) || hasSeconds(e.b) : false);
 /** A wagon's room, with whatever its owner has researched. */
-export const holds = (has: readonly string[], kind: WagonId) => Math.round(WAGONS[kind].holds * boost(has, 'load'));
+export const holds = (has: readonly string[], kind: WagonId, big = false) => Math.round(WAGONS[kind].holds * boost(has, 'load') * (big ? BIG : 1));
 class Need { q: Ask; key: string; constructor(q: Ask, key: string) { this.q = q; this.key = key; } }
 class Late {}
 class Fail extends Error {}
 /** A place that was there and has been taken away. A routine goes on without it. */
 class Gone extends Fail {}
 class Halt {}
+/** What's still to be brought for whatever a town is building. */
+export function owing(t: Town): Partial<Record<GoodId, number>> {
+  const out: Partial<Record<GoodId, number>> = {}, b = t.building;
+  if (b) for (const [g, n] of Object.entries(STATION_UPGRADES[b.what].bill) as [GoodId, number][]) if (n > (b.got[g] ?? 0)) out[g] = n - (b.got[g] ?? 0);
+  return out;
+}
+/** How much more an upgraded industry makes. */
+const output = (t: Town) => (t.upgrades?.includes('masterworks') ? 2 : t.upgrades?.includes('machinery') ? 1.5 : 1);
+/** Why a player can't have larger wagons on an engine. */
+function noBig(p: Player, fuel: string) {
+  if (!p.has.includes('bigwagons')) return `${lockText('bigwagons')} first`;
+  if (fuel === 'coal') return 'Steam engines can’t pull larger wagons';
+}
 class Full { name: string; constructor(name: string) { this.name = name; } }
 export { TRACK, platformEnd, cellOf, nz, goingNode };
 export type SaveData = ReturnType<Sim['save']>;
